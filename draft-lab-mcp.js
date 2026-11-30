@@ -194,6 +194,16 @@ const TOOLS = [
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
   { name: "get_pending_trades", description: "Fetch the live incoming and outgoing pending Yahoo fantasy trade proposals for your own team in an AEO Draft Lab league. Returns the players on each side. Use this when asked about trade offers; this is NOT FantasyPros Trade Finder and does not place or approve trades.",
     inputSchema: { type: "object", properties: { league: { type: "string", description: "Draft Lab league profile slug, e.g. aeok-auction." } }, required: ["league"], additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: true } },
+  { name: "get_yahoo_hockey_snapshot", description: "Read your actual Yahoo NHL team roster, league scoring and lineup slots, FAAB and available waiver players through the existing Yahoo OAuth connection. Use view=roster for a compact team-only result, view=waivers to also get paginated available players. Default is a fresh Yahoo read, and failed reads cannot silently return stale data. Read-only: no lineup or claim transactions.",
+    inputSchema: { type: "object", properties: {
+      league: { type: "string", description: "Draft Lab league slug, discovered through list_yahoo_leagues." },
+      view: { type: "string", enum: ["roster", "waivers"], description: "roster=team and scoring only; waivers=also available candidates. Defaults to roster." },
+      refresh: { type: "boolean", description: "True/default fetches Yahoo live; false reads the last cached export, clearly marked as historical." },
+      available_status: { type: "string", enum: ["all", "W", "FA"], description: "Filter available players by waiver, free agency or all." },
+      offset: { type: "integer", minimum: 0, maximum: 400, description: "Offset into matching available candidates." },
+      limit: { type: "integer", minimum: 1, maximum: 200, description: "Maximum candidates returned per call; defaults to 100." }
+    }, required: ["league"], additionalProperties: false },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: true } }
 ];
 async function mcpPost(req, deps, access) {
@@ -208,20 +218,39 @@ async function mcpPost(req, deps, access) {
   const fail = (code, message) => response({ jsonrpc: "2.0", id: rpc.id, error: { code, message } });
   if (rpc.method === "initialize") {
     return send({ protocolVersion: "2025-11-25", capabilities: { tools: { listChanged: false } },
-      serverInfo: { name: "aeo-draft-lab", version: "1.0.0" }, instructions: "Read-only Yahoo fantasy trades. No trading actions are available." });
+      serverInfo: { name: "aeo-draft-lab", version: "1.1.0" }, instructions: "Read-only Yahoo fantasy trades, NHL rosters and waiver pools. No roster or transaction writes are available." });
   }
   if (rpc.method === "ping") return send({});
-  if (rpc.method === "tools/list") return send({ tools: TOOLS });
+  if (rpc.method === "tools/list") return send({ tools: TOOLS.filter(t =>
+    t.name === "list_yahoo_leagues" ||
+    (t.name === "get_pending_trades" && scopeAllowed(access.scope, SCOPE)) ||
+    (t.name === "get_yahoo_hockey_snapshot" && scopeAllowed(access.scope, ROSTER_SCOPE))) });
   if (rpc.method !== "tools/call") return fail(-32601, "Method not found");
   const toolName = rpc.params?.name;
   const args = rpc.params?.arguments || {};
   try {
     let data;
     if (toolName === "list_yahoo_leagues") data = await deps.listLeagues(access.subject);
-    else if (toolName === "get_pending_trades") {
+    else if (toolName === "get_pending_trades" && scopeAllowed(access.scope, SCOPE)) {
       if (typeof args.league !== "string" || !/^[a-z0-9-]{1,40}$/.test(args.league)) return fail(-32602, "A valid league slug is required");
       data = await deps.getTrades(args.league, access.subject);
-    } else return fail(-32602, "Unknown tool");
+    } else if (toolName === "get_yahoo_hockey_snapshot" && scopeAllowed(access.scope, ROSTER_SCOPE)) {
+      if (typeof args.league !== "string" || !/^[a-z0-9-]{1,40}$/.test(args.league)) return fail(-32602, "A valid league slug is required");
+      if (args.view != null && !["roster", "waivers"].includes(args.view)) return fail(-32602, "Invalid view");
+      if (args.refresh != null && typeof args.refresh !== "boolean") return fail(-32602, "Invalid refresh parameter");
+      if (args.available_status != null && !["all", "W", "FA"].includes(args.available_status)) return fail(-32602, "Invalid availability status");
+      if (args.offset != null && (!Number.isInteger(args.offset) || args.offset < 0 || args.offset > 400)) return fail(-32602, "Invalid offset");
+      if (args.limit != null && (!Number.isInteger(args.limit) || args.limit < 1 || args.limit > 200)) return fail(-32602, "Invalid limit");
+      const snapshot = await deps.getHockeySnapshot(args.league, access.subject, args.refresh !== false);
+      const view = args.view || "roster";
+      const offset = args.offset || 0, limit = args.limit || 100;
+      const selected = view === "waivers" ?
+        (snapshot.availablePlayers || []).filter(p => !args.available_status || args.available_status === "all" || p.availability_status === args.available_status) : [];
+      const { availablePlayers: _wholePool, ...base } = snapshot;
+      data = { ...base, view,
+        ...(view === "waivers" ? { availablePlayers: selected.slice(offset, offset + limit),
+          pagination: { offset, limit, matchedCount: selected.length, hasMore: offset + limit < selected.length } } : {}) };
+    } else return fail(-32602, "Unknown or unauthorized tool");
     return send({ content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data });
   } catch (err) {
     const message = String(err?.message || "Provider request failed").slice(0,300);
