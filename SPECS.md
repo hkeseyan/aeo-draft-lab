@@ -1056,3 +1056,21 @@ In-season → Waiver Lab → League data sources shows **Yahoo NHL: verified liv
 - The route requires admin permissions and enabled authentication (Google accounts or `AUTH_TOKEN`). Tokens and Yahoo OAuth credentials are never included in the export; the export is not anonymously link-shared.
 - This is a private export handoff for ChatGPT. The current ChatGPT conversation does **not** automatically acquire app-session cookies, so using the result here still requires pasting/uploading the copied JSON or an explicit separately authorized connector. Never put private league payloads into the public GitHub repository.
 - It **does not** establish how many weekly adds remain, read pending claims/future-day lineups, execute add/drop transactions, or prove projected goalie starts. Those require separate verified data or manager review before final waiver submission.
+
+
+## ChatGPT direct Yahoo NHL roster and waiver access (2026-11-30)
+
+The existing private Draft Lab MCP server at `/mcp` now supports **scoped, read-only roster access** in addition to pending trades. It reuses the **same Yahoo OAuth credentials** already held by Draft Lab. Google sign-in and an explicit ChatGPT OAuth consent remain mandatory; the user must reauthorize to grant the new scope. No Yahoo API tokens are disclosed to ChatGPT.
+
+### MCP OAuth scopes and tools
+
+- `trades:read`: `list_yahoo_leagues`, `get_pending_trades`. Older trade-only tokens remain valid for trades but **cannot** call the hockey tool.
+- `rosters:read`: `list_yahoo_leagues`, `get_yahoo_hockey_snapshot`. Hockey-only tokens cannot read pending trades.
+- Tokens with both scopes see all three read-only tools. The official ChatGPT OAuth client remains the sole permitted client; authorization/refresh retain the scopes actually consented. No write methods are exposed.
+
+Call `get_yahoo_hockey_snapshot({league:"public-points-league-1",view:"roster"})` for a fresh Yahoo NHL roster and actual scoring/roster rules, or `view:"waivers"` for the roster plus available players. League slugs can be discovered with `list_yahoo_leagues`; the other Yahoo prize examples are `public-points-league-2` and `yahoo-prize-cat-3175`. The default `refresh:true` **always** requests a live Yahoo snapshot and fails on Yahoo errors; `refresh:false` returns an explicitly marked cached export, never a silently substituted current roster. Waiver player output supports `available_status` (`all`, `W`, `FA`), `offset`, and `limit` (max 200) for manageable assistant calls. Yahoo discovery itself caps each status at 200, with truncation flags and source timestamps.
+
+The tool is read-only: no add/drop transaction, trade execution or lineup writes. It does not assert which queued claims are already submitted, remaining weekly acquisitions or confirmed goalie starts. After any transaction, validate the updated roster and next 2–3 days of lineups directly in Yahoo.
+
+The private ChatGPT plugin previously named `aeo-draft-lab-trades` should be updated (not cloned) to request both scopes, expose a hockey-waiver skill and explain required reauthorization. Repository code deployment and plugin release are separate; verify both independently.
+
