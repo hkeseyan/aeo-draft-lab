@@ -4,6 +4,12 @@
 const CLIENT = "https://chatgpt.com/oauth/client.json";
 const REDIRECT = "https://chatgpt.com/connector_platform_oauth_redirect";
 const SCOPE = "trades:read";
+const ROSTER_SCOPE = "rosters:read";
+const SCOPES = [SCOPE, ROSTER_SCOPE];
+const ALLOWED_SCOPES = new Set(SCOPES);
+function scopeAllowed(scope, required) {
+  return String(scope || "").split(/\s+/).includes(required);
+}
 const CONSENT_COOKIE = "aeo_mcp_consent";
 const RETURN_COOKIE = "aeo_mcp_return";
 const JSON_HEADERS = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
@@ -63,10 +69,10 @@ function authorizeParameters(url, origin) {
   if (!/^[A-Za-z0-9_-]{43,128}$/.test(challenge)) return null;
   if (q.get("resource") !== resource) return null;
   const scopes = (q.get("scope") || "").split(/\s+/).filter(Boolean);
-  if (scopes.length !== 1 || scopes[0] !== SCOPE) return null;
+  if (!scopes.length || scopes.some(scope => !ALLOWED_SCOPES.has(scope)) || new Set(scopes).size !== scopes.length) return null;
   const state = q.get("state") || "";
   if (state.length > 2048) return null;
-  return { clientId: CLIENT, redirectUri: REDIRECT, resource, challenge, state, scope: SCOPE };
+  return { clientId: CLIENT, redirectUri: REDIRECT, resource, challenge, state, scope: scopes.join(" ") };
 }
 function responseToClient(params, origin, additional) {
   const target = new URL(params.redirectUri);
@@ -75,14 +81,14 @@ function responseToClient(params, origin, additional) {
   target.searchParams.set("iss", origin);
   return redirect(target.toString(), [setCookie(CONSENT_COOKIE, "", 0, "Strict")]);
 }
-async function issueTokens(kv, origin, subject) {
+async function issueTokens(kv, origin, subject, scope = SCOPE) {
   const accessToken = randomToken(), refreshToken = randomToken();
-  const base = { subject, clientId: CLIENT, resource: origin + "/mcp", scope: SCOPE };
+  const base = { subject, clientId: CLIENT, resource: origin + "/mcp", scope };
   await Promise.all([
     kv.put("mcp:access:" + await digest(accessToken), JSON.stringify({ ...base, expiresAt: Date.now() + ACCESS_TTL * 1000 }), { expirationTtl: ACCESS_TTL }),
     kv.put("mcp:refresh:" + await digest(refreshToken), JSON.stringify({ ...base, expiresAt: Date.now() + REFRESH_TTL * 1000 }), { expirationTtl: REFRESH_TTL })
   ]);
-  return response({ access_token: accessToken, token_type: "Bearer", expires_in: ACCESS_TTL, refresh_token: refreshToken, scope: SCOPE },
+  return response({ access_token: accessToken, token_type: "Bearer", expires_in: ACCESS_TTL, refresh_token: refreshToken, scope },
     200, { Pragma: "no-cache" });
 }
 async function oauthToken(req, kv, origin) {
@@ -101,7 +107,7 @@ async function oauthToken(req, kv, origin) {
         rec.redirectUri !== form.get("redirect_uri") || rec.resource !== origin + "/mcp" ||
         rec.challenge !== await pkce(verifier)) return OAuthError("invalid_grant");
     await kv.delete(key);
-    return issueTokens(kv, origin, rec.subject);
+    return issueTokens(kv, origin, rec.subject, rec.scope);
   }
   if (grant === "refresh_token") {
     const token = String(form.get("refresh_token") || "");
@@ -109,9 +115,10 @@ async function oauthToken(req, kv, origin) {
     const key = "mcp:refresh:" + await digest(token);
     const rec = await kv.get(key, { type: "json" });
     if (!rec || rec.expiresAt < Date.now() || rec.clientId !== CLIENT ||
-        rec.resource !== origin + "/mcp" || rec.scope !== SCOPE) return OAuthError("invalid_grant");
+        rec.resource !== origin + "/mcp" || !rec.scope ||
+        rec.scope.split(/\s+/).some(scope => !ALLOWED_SCOPES.has(scope))) return OAuthError("invalid_grant");
     await kv.delete(key);
-    return issueTokens(kv, origin, rec.subject);
+    return issueTokens(kv, origin, rec.subject, rec.scope);
   }
   return OAuthError("unsupported_grant_type");
 }
@@ -126,7 +133,7 @@ async function oauthAuthorize(req, env, kv, origin, deps) {
       const relativeReturn = url.pathname + url.search;
       if (relativeReturn.length > 2500) return html("OAuth request is too long.", 400);
       return html("<!doctype html><meta charset='utf-8'><title>Draft Lab sign-in</title>" +
-        "<h2>Sign in to Draft Lab</h2><p>Only the connected Draft Lab owner can authorize read-only Yahoo trade access.</p>" +
+        "<h2>Sign in to Draft Lab</h2><p>Only the Draft Lab owner can authorize read-only Yahoo fantasy data access.</p>" +
         "<p><a href='/auth/google/start'>Sign in with Google</a></p>", 200,
         { "Set-Cookie": setCookie(RETURN_COOKIE, relativeReturn, 600) });
     }
@@ -134,10 +141,14 @@ async function oauthAuthorize(req, env, kv, origin, deps) {
     const consent = randomToken();
     await kv.put("mcp:consent:" + await digest(consent),
       JSON.stringify({ params, subject: me.id, expiresAt: Date.now() + 600000 }), { expirationTtl: 600 });
+    const accessDescription = [
+      scopeAllowed(params.scope, SCOPE) ? "pending Yahoo fantasy trade offers" : "",
+      scopeAllowed(params.scope, ROSTER_SCOPE) ? "Yahoo NHL rosters, scoring settings and available players" : ""
+    ].filter(Boolean).join(" and ");
     return html("<!doctype html><html><head><meta charset='utf-8'><title>Authorize Draft Lab</title></head><body>" +
       "<h2>Connect AEO Draft Lab to ChatGPT?</h2><p>Signed in as " + escapeHtml(me.email || me.name || "Draft Lab administrator") + ".</p>" +
-      "<p>This grants ChatGPT <strong>read-only access to your pending Yahoo fantasy trade offers</strong> in connected Draft Lab leagues.</p>" +
-      "<p>ChatGPT will not receive your Yahoo credentials. Accepting, rejecting, or proposing trades is not supported.</p>" +
+      "<p>This grants ChatGPT <strong>read-only access to " + escapeHtml(accessDescription) + "</strong> in connected Draft Lab leagues.</p>" +
+      "<p>ChatGPT will not receive your Yahoo credentials. Roster changes, waiver claims, and trade actions are not supported.</p>" +
       "<form method='post' action='/oauth/authorize'><input type='hidden' name='consent' value='" + consent + "'>" +
       "<button type='submit' name='decision' value='approve'>Authorize read-only access</button> " +
       "<button type='submit' name='decision' value='deny'>Cancel</button></form></body></html>",
@@ -163,7 +174,7 @@ async function oauthAuthorize(req, env, kv, origin, deps) {
 }
 function challenge(origin) {
   return response({ error: "unauthorized" }, 401, {
-    "WWW-Authenticate": 'Bearer resource_metadata="' + origin + '/.well-known/oauth-protected-resource/mcp", scope="' + SCOPE + '"'
+    "WWW-Authenticate": 'Bearer resource_metadata="' + origin + '/.well-known/oauth-protected-resource/mcp", scope="' + SCOPES.join(" ") + '"'
   });
 }
 async function mcpAccess(req, kv, origin) {
@@ -171,7 +182,8 @@ async function mcpAccess(req, kv, origin) {
   if (!match) return null;
   const rec = await kv.get("mcp:access:" + await digest(match[1]), { type: "json" });
   if (!rec || rec.expiresAt < Date.now() || rec.clientId !== CLIENT ||
-      rec.resource !== origin + "/mcp" || rec.scope !== SCOPE) return null;
+      rec.resource !== origin + "/mcp" || !rec.scope ||
+      rec.scope.split(/\s+/).some(scope => !ALLOWED_SCOPES.has(scope))) return null;
   const user = await kv.get("user:" + rec.subject, { type: "json" });
   if (!user || !user.admin) return null;
   return rec;
@@ -227,12 +239,12 @@ export async function handleDraftLabMcp(req, env, url, deps) {
   if (url.origin !== origin) return response({ error: "invalid origin" }, 400);
   const path = url.pathname, kv = env.MOCKS;
   if (path === "/.well-known/oauth-protected-resource" || path === "/.well-known/oauth-protected-resource/mcp") {
-    return response({ resource: origin + "/mcp", authorization_servers: [origin], scopes_supported: [SCOPE] });
+    return response({ resource: origin + "/mcp", authorization_servers: [origin], scopes_supported: SCOPES });
   }
   if (path === "/.well-known/oauth-authorization-server") {
     return response({ issuer: origin, authorization_endpoint: origin + "/oauth/authorize",
       token_endpoint: origin + "/oauth/token", response_types_supported: ["code"],
-      grant_types_supported: ["authorization_code","refresh_token"], scopes_supported: [SCOPE],
+      grant_types_supported: ["authorization_code","refresh_token"], scopes_supported: SCOPES,
       code_challenge_methods_supported: ["S256"], token_endpoint_auth_methods_supported: ["none"],
       client_id_metadata_document_supported: true, authorization_response_iss_parameter_supported: true });
   }
