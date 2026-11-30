@@ -1211,6 +1211,38 @@ async function syncLeagueSnapshot(env, kv, originUrl, profile, options = {}) {
   return snapshot;
 }
 __name(syncLeagueSnapshot, "syncLeagueSnapshot");
+// The MCP and browser export paths share the same explicit live-data contract.
+// Read-only. No Yahoo API write endpoints are called.
+async function yahooHockeySnapshotForAssistant(env, kv, originUrl, leagueSlug, refresh = true) {
+  const profile = await kv.get(leagueProfileKey(leagueSlug), { type: "json" });
+  if (!profile) throw new Error("Draft Lab league profile not found.");
+  if (profile.platform !== "yahoo" || profile.sport !== "nhl")
+    throw new Error("Select a Yahoo NHL league from list_yahoo_leagues.");
+  const exportKey = `hockeyWaiverExport:${profile.id}`;
+  if (!refresh) {
+    const saved = await kv.get(exportKey, { type: "json" });
+    if (!saved) throw new Error("No cached Yahoo NHL export available. Request refresh=true.");
+    return { ...saved, cached: true, freshForCurrentRequest: false,
+      cacheAgeMs: Math.max(0, Date.now() - Date.parse(saved.syncedAt)) };
+  }
+  const snapshot = await syncLeagueSnapshot(env, kv, originUrl, profile, { poolLimitPerStatus: 200 });
+  if (!snapshot.sourceStatus?.yahoo?.ok || !snapshot.freshness?.roster?.current ||
+      !snapshot.freshness?.available?.current || snapshot.coverage?.roster !== "yahoo" ||
+      snapshot.coverage?.available !== "yahoo") {
+    const reason = snapshot.sourceStatus?.yahoo?.error || "Yahoo roster/waiver-pool response was not authoritative and fresh.";
+    throw new Error(reason + " Historical fallback must not be treated as a live read.");
+  }
+  const key = snapshot.sourceStatus.yahoo.yahooLeagueKey;
+  if (!/^\d+\.l\.\d+$/.test(key || "")) throw new Error("Invalid Yahoo NHL league key.");
+  const token = await getYahooAccessToken(env, kv, originUrl);
+  if (!token) throw new Error("Yahoo is not connected. Reconnect Yahoo inside AEO Draft Lab.");
+  const rawSettings = await yahooJson(token, `league/${key}/settings`);
+  const exported = buildYahooHockeyWaiverExport(profile, snapshot, rawSettings);
+  await kv.put(exportKey, JSON.stringify(exported));
+  return { ...exported, cached: false, freshForCurrentRequest: true };
+}
+__name(yahooHockeySnapshotForAssistant, "yahooHockeySnapshotForAssistant");
+
 async function saveInSeasonReport(kv, lg, report, me = null) {
   const reportKey = me ? scoped(inSeasonReportKey(lg, report.id), me) : inSeasonReportKey(lg, report.id);
   const reportsKey = me ? scoped(inSeasonReportsKey(lg), me) : inSeasonReportsKey(lg);
@@ -1633,7 +1665,9 @@ var worker_default = {
           const profile = await env.MOCKS.get(leagueProfileKey(slug), { type: "json" });
           if (!profile) throw new Error("Draft Lab league profile not found.");
           return yahooPendingTradesLive(env, env.MOCKS, url, profile);
-        }
+        },
+        getHockeySnapshot: (slug, _subject, refresh) =>
+          yahooHockeySnapshotForAssistant(env, env.MOCKS, url, slug, refresh)
       });
     }
     if (path === "/auth/google/start") {
