@@ -23,7 +23,23 @@ const deps = {
   getTrades: async league => { calls.push(league); return {
     source: "Yahoo Fantasy Sports API", verifiedLiveYahoo: true, leagueKey: "449.l.868349",
     team: { name: "Pennybags" }, count: 1, offers: [{ giving: ["X"], receiving: ["Y"] }]
-  }; }
+  }; },
+  getHockeySnapshot: async (league, subject, refresh) => {
+    calls.push("hockey:" + league + ":" + subject + ":" + refresh);
+    return {
+      verifiedLiveYahoo: true, freshForCurrentRequest: refresh, cached: !refresh,
+      syncedAt: "2026-11-30T08:00:00Z", myTeam: { name: "My Hockey Team" },
+      league: { draftLabId: league, yahooLeagueKey: "476.l.135526", sport: "nhl", scoringMode: "h2h-points" },
+      settings: { rosterPositions: [{ position: "D", count: 4 }], statModifiers: [{ statId: "1", points: 6 }] },
+      roster: [{ name: "My Center", pos: "C", roster_slot: "BN" }],
+      availablePlayers: [
+        { name: "Waiver Wing", availability_status: "W" },
+        { name: "Free Agent Wing", availability_status: "FA" },
+        { name: "Waiver Defender", availability_status: "W" }
+      ],
+      availablePool: { returnedCount: 3 }, warnings: []
+    };
+  }
 };
 const invoke = async (path, init = {}, override = deps, e = env) =>
   handleDraftLabMcp(new Request(origin + path, init), e, new URL(origin + path), override);
@@ -107,6 +123,12 @@ res = await handleDraftLabMcp(rpc("tools/call", { name: "get_pending_trades", ar
 const trade = (await res.json()).result.structuredContent;
 assert.equal(trade.team.name, "Pennybags");
 assert.deepEqual(calls, ["aeok-auction"]);
+// Previously issued trade-only grants MUST NOT gain roster-read capabilities.
+res = await handleDraftLabMcp(rpc("tools/call", { name: "get_yahoo_hockey_snapshot", arguments: { league: "public-points-league-1" } }),
+  env, new URL(origin + "/mcp"), deps);
+assert.equal((await res.json()).error.code, -32602);
+assert.deepEqual(calls, ["aeok-auction"]);
+
 res = await handleDraftLabMcp(rpc("tools/call", { name: "accept_trade", arguments: {} }),
   env, new URL(origin + "/mcp"), deps);
 assert.equal((await res.json()).error.code, -32602, "no transaction writes");
@@ -126,4 +148,80 @@ res = await invoke("/oauth/authorize?" + wrongClient);
 assert.equal(res.status, 400);
 res = await handleDraftLabMcp(new Request("https://wrong.example/mcp"), env, new URL("https://wrong.example/mcp"), deps);
 assert.equal(res.status, 400);
-console.log("Draft Lab MCP OAuth, PKCE, read-only tool and security tests passed.");
+
+// New explicit roster consent grants only requested scopes. OAuth tokens from
+// the old trade-only version cannot access this new data.
+const hockeyParams = new URLSearchParams(params);
+hockeyParams.set("scope", "rosters:read");
+let hockeyAuth = await invoke("/oauth/authorize?" + hockeyParams);
+assert.equal(hockeyAuth.status, 200);
+assert.ok((await hockeyAuth.clone().text()).includes("Yahoo NHL rosters"));
+const hockeyCookie = hockeyAuth.headers.get("set-cookie").split(";")[0];
+const hockeyConsent = /name='consent' value='([a-f0-9]+)'/.exec(await hockeyAuth.text())?.[1];
+hockeyAuth = await invoke("/oauth/authorize", { method: "POST",
+  headers: { cookie: hockeyCookie, "Content-Type": "application/x-www-form-urlencoded", Origin: origin },
+  body: new URLSearchParams({ consent: hockeyConsent, decision: "approve" })
+});
+assert.equal(hockeyAuth.status, 302);
+const hockeyCode = new URL(hockeyAuth.headers.get("location")).searchParams.get("code");
+const hockeyForm = new URLSearchParams({ grant_type: "authorization_code", client_id: params.get("client_id"),
+  redirect_uri: params.get("redirect_uri"), code: hockeyCode, resource: origin + "/mcp", code_verifier: verifier
+});
+hockeyAuth = await invoke("/oauth/token", { method: "POST", body: hockeyForm });
+assert.equal(hockeyAuth.status, 200);
+const hockeyToken = await hockeyAuth.json();
+assert.equal(hockeyToken.scope, "rosters:read");
+const hockeyRpc = (method, rpcParams = {}) => new Request(origin + "/mcp", {
+  method: "POST", headers: { Authorization: "Bearer " + hockeyToken.access_token, "Content-Type": "application/json" },
+  body: JSON.stringify({ jsonrpc: "2.0", method, params: rpcParams, id: 35 })
+});
+res = await handleDraftLabMcp(hockeyRpc("tools/list"), env, new URL(origin + "/mcp"), deps);
+assert.deepEqual((await res.json()).result.tools.map(t=>t.name), ["list_yahoo_leagues","get_yahoo_hockey_snapshot"]);
+res = await handleDraftLabMcp(hockeyRpc("tools/call", { name: "get_pending_trades", arguments: { league: "aeok-auction" } }), env, new URL(origin + "/mcp"), deps);
+assert.equal((await res.json()).error.code, -32602, "roster-only scope must not see trades");
+res = await handleDraftLabMcp(hockeyRpc("tools/call", { name: "get_yahoo_hockey_snapshot", arguments: { league: "public-points-league-1" } }), env, new URL(origin + "/mcp"), deps);
+let hockey = (await res.json()).result.structuredContent;
+assert.equal(hockey.myTeam.name, "My Hockey Team");
+assert.equal(hockey.roster[0].name, "My Center");
+assert.equal(hockey.availablePlayers, undefined, "compact roster response excludes available pool");
+assert.equal(hockey.freshForCurrentRequest, true);
+res = await handleDraftLabMcp(hockeyRpc("tools/call", { name: "get_yahoo_hockey_snapshot", arguments: {
+  league: "public-points-league-1", view: "waivers", available_status: "W", offset: 1, limit: 1, refresh: false
+} }), env, new URL(origin + "/mcp"), deps);
+hockey = (await res.json()).result.structuredContent;
+assert.deepEqual(hockey.availablePlayers.map(p=>p.name), ["Waiver Defender"]);
+assert.deepEqual(hockey.pagination, { offset: 1, limit: 1, matchedCount: 2, hasMore: false });
+assert.equal(hockey.cached, true);
+res = await handleDraftLabMcp(hockeyRpc("tools/call", { name: "get_yahoo_hockey_snapshot", arguments: { league: "public-points-league-1", limit: 500 } }), env, new URL(origin + "/mcp"), deps);
+assert.equal((await res.json()).error.code, -32602);
+assert.ok(calls.includes("hockey:public-points-league-1:owner-id:true"));
+assert.ok(calls.includes("hockey:public-points-league-1:owner-id:false"));
+
+// Combined-scope consent is supported for a unified fantasy plugin.
+const bothParams = new URLSearchParams(params);
+bothParams.set("scope", "trades:read rosters:read");
+let bothAuth = await invoke("/oauth/authorize?" + bothParams);
+assert.equal(bothAuth.status, 200);
+const bothCookie = bothAuth.headers.get("set-cookie").split(";")[0];
+const bothConsent = /name='consent' value='([a-f0-9]+)'/.exec(await bothAuth.text())?.[1];
+bothAuth = await invoke("/oauth/authorize", { method: "POST",
+  headers: { cookie: bothCookie, "Content-Type": "application/x-www-form-urlencoded", Origin: origin },
+  body: new URLSearchParams({ consent: bothConsent, decision: "approve" })
+});
+const bothForm = new URLSearchParams({ grant_type: "authorization_code", client_id: params.get("client_id"),
+  redirect_uri: params.get("redirect_uri"), code: new URL(bothAuth.headers.get("location")).searchParams.get("code"),
+  resource: origin + "/mcp", code_verifier: verifier
+});
+bothAuth = await invoke("/oauth/token", { method: "POST", body: bothForm });
+assert.equal(bothAuth.status, 200);
+const bothToken = await bothAuth.json();
+assert.equal(bothToken.scope, "trades:read rosters:read");
+const bothRpc = new Request(origin + "/mcp", { method: "POST",
+  headers: { Authorization: "Bearer " + bothToken.access_token, "Content-Type": "application/json" },
+  body: JSON.stringify({ jsonrpc: "2.0", method: "tools/list", id: 50 })
+});
+res = await handleDraftLabMcp(bothRpc, env, new URL(origin + "/mcp"), deps);
+assert.deepEqual((await res.json()).result.tools.map(t=>t.name),
+  ["list_yahoo_leagues","get_pending_trades","get_yahoo_hockey_snapshot"]);
+
+console.log("Draft Lab MCP OAuth, independent trade/roster consent, read-only tool and security tests passed.");
