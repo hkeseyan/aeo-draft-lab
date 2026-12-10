@@ -219,6 +219,7 @@
       <button type="button" data-view="inseason">Waiver Lab</button>
       <button type="button" data-view="season-trades">Trade Lab</button>
       <button type="button" data-view="roto">Roto standings</button>
+      <button type="button" data-view="report">League report</button>
       <button type="button" data-view="h2h">H2H matchups <span class="nav-planned">Planned</span></button>
       <button type="button" data-view="radar">Add Radar</button>
       <button type="button" data-view="room">Draft Room</button>
@@ -517,6 +518,25 @@
         <div class="scroll" style="margin-top:8px"><table id="backupTable"><thead><tr><th>When</th><th></th></tr></thead><tbody></tbody></table></div>
       </details>
     </div>
+  </section>
+
+  <!-- IN-SEASON / LEAGUE REPORT -->
+  <section class="view" id="view-report" aria-label="League report">
+    <div class="card" id="reportAuctionCard" style="display:none">
+      <h2>Auction review</h2>
+      <p class="small muted">Price vs. your own target value for everything bought this auction, by team.</p>
+      <div class="scroll"><table id="reportAuctionTeams"><thead><tr><th>Team</th><th>Spent</th><th>Value</th><th>Surplus</th></tr></thead><tbody></tbody></table></div>
+      <div class="row" style="margin-top:12px;gap:24px;flex-wrap:wrap">
+        <div><h3 class="small">Biggest bargains</h3><ul id="reportAuctionBargains" class="small"></ul></div>
+        <div><h3 class="small">Biggest overpays</h3><ul id="reportAuctionOverpays" class="small"></ul></div>
+      </div>
+    </div>
+    <div class="card" id="reportRotoCard" style="display:none">
+      <h2>Projected roto standings</h2>
+      <p class="small muted">Today's rosters, best-first game allocation. See Roto standings for the full scenario tools.</p>
+      <div class="scroll"><table id="reportRotoStandings"><thead><tr><th>Team</th><th>Points</th><th>Rank</th></tr></thead><tbody></tbody></table></div>
+    </div>
+    <div class="card" id="reportEmptyCard" style="display:none"><p class="small muted">Nothing to report yet for this league.</p></div>
   </section>
 
   <!-- IN-SEASON / FAAB -->
@@ -918,6 +938,7 @@
 <script src="/auction-values.js"></script>
 <script src="/roto-forecast.js"></script>
 <script src="/roto-ui.js"></script>
+<script src="/auction-review.js"></script>
 <script>
 // ---------- LEAGUE CONFIG ----------
 // LEAGUE / mySlot are set per active league profile by applyLeagueProfile() (see LEAGUES registry + INIT below).
@@ -6103,6 +6124,45 @@ function nbaAuctionTierMap(players){
 }
 function auctionMarketValues(){ return isNbaRotoAuction()?nbaAuctionRemainingValues(true):scaleAuctionValuesToRemainingBudget(auctionOpponentBaseValues()); }
 function auctionTargetValues(){ return isNbaRotoAuction()?nbaAuctionRemainingValues(false):scaleAuctionValuesToRemainingBudget(auctionTargetBaseValues()); }
+
+// ---------- LEAGUE REPORT (Phase P0/P1 of docs/ASSISTANT_ARCHITECTURE.md) ----------
+// Reuses already-computed live state (auctionPicks/auctionTargetValues for the
+// auction half, the roto forecast model for the standings half) rather than
+// recomputing valuations here. Minimal by design: a fuller report (keeper
+// analysis, category gaps, trade partners) is tracked in FEEDBACK.md.
+function leagueReportAvailable(){
+  return (isNbaRotoAuction()&&auctionPicks.length>0)||(typeof rotoForecastEnabled==='function'&&rotoForecastEnabled());
+}
+function renderLeagueReport(){
+  const showAuction=isNbaRotoAuction()&&auctionPicks.length>0;
+  el('reportAuctionCard').style.display=showAuction?'':'none';
+  if(showAuction){
+    const purchases=auctionPicks.map(pick=>{
+      const p=PLAYERS.find(x=>x.id===pick.playerId);
+      return {team:teamLabel(SLOT_OWNER[pick.owner]||('T'+pick.owner)),player:p?p.name:'Unknown',cost:pick.price};
+    });
+    // auctionTargetValues()/auctionMarketValues() only price the remaining
+    // pool (they shrink to nothing once a draft completes), so the review
+    // uses the budget-wide fallback curve instead -- stable before, during
+    // and after the auction, which is what a retrospective review needs.
+    const values=Object.fromEntries(PLAYERS.map(p=>[p.name,auctionFallbackValues().get(p.id)]));
+    const review=AuctionReview.reviewAuction(purchases,values);
+    el('reportAuctionTeams').querySelector('tbody').innerHTML=review.teams.map(t=>
+      `<tr><td>${faabEsc(t.team)}</td><td>$${t.spent}</td><td>$${t.value}</td><td class="${t.surplus>=0?'val-good':'val-bad'}">${t.surplus>=0?'+':''}$${t.surplus}</td></tr>`
+    ).join('');
+    el('reportAuctionBargains').innerHTML=review.bargains.map(r=>`<li>${faabEsc(r.player)} $${r.cost} <span class="small muted">(+$${r.surplus} vs. target)</span></li>`).join('');
+    el('reportAuctionOverpays').innerHTML=review.overpays.map(r=>`<li>${faabEsc(r.player)} $${r.cost} <span class="small muted">($${r.surplus} vs. target)</span></li>`).join('');
+  }
+  const showRoto=typeof rotoForecastEnabled==='function'&&rotoForecastEnabled();
+  el('reportRotoCard').style.display=showRoto?'':'none';
+  if(showRoto){
+    const model=rotoForecastModel();
+    el('reportRotoStandings').querySelector('tbody').innerHTML=model.standings.map(t=>
+      `<tr><td>${faabEsc(t.name||t.id)}</td><td>${t.points==null?'—':t.points.toFixed(1)}</td><td>${t.rank??'—'}</td></tr>`
+    ).join('');
+  }
+  el('reportEmptyCard').style.display=(!showAuction&&!showRoto)?'':'none';
+}
 function recordAuctionSale(){
   const raw=el('auctionPlayerInput').value.trim(), owner=el('auctionWinner').value, price=+el('auctionPrice').value;
   const p=findPlayer(raw); if(!p||p.drafted){el('auctionStatus').textContent='Choose an available player.';return;}
@@ -8908,6 +8968,7 @@ const APP_PAGES={
   inseason:{area:'inseason',label:'Waiver Lab'},
   'season-trades':{area:'inseason',label:'Trade Lab'},
   roto:{area:'inseason',label:'Roto standings'},
+  report:{area:'inseason',label:'League report'},
   h2h:{area:'inseason',label:'H2H matchups'},
   radar:{area:'inseason',label:'Add Radar'},
   room:{area:'draft',label:'Draft Room'},
@@ -8927,6 +8988,7 @@ function appPageAvailable(view){
   if(roomOnly())return view==='room';
   if(!ME.admin&&ADMIN_ONLY_VIEWS.includes(view))return false;
   if(view==='roto')return isCategoryLeague()&&LEAGUE.scoringMode==='roto';
+  if(view==='report')return leagueReportAvailable();
   if(view==='h2h')return LEAGUE.scoringMode!=='roto'&&LEAGUE.leagueType!=='guillotine';
   if(view==='radar')return radarVisible();
   if(view==='ranker')return SPORT.id==='nfl';
@@ -8986,6 +9048,7 @@ function showAppPage(view,{historyMode='push',load=true}={}){
     if(view==='season-trades')loadYahooPendingTrades();
     if(view==='ranker')loadRanker();
     if(view==='roto'&&typeof renderRotoForecast==='function')renderRotoForecast();
+    if(view==='report')renderLeagueReport();
   }
   return true;
 }
