@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {JSDOM} from 'jsdom';
 
-let source=fs.readFileSync('public/index.html','utf8').replace(/<script src="\/auction-values\.js"><\/script>/,()=>'<script>'+fs.readFileSync('public/auction-values.js','utf8')+'</script>');
+let source=fs.readFileSync('public/index.html','utf8');
+for(const file of ['auction-values','roto-forecast','roto-ui','auction-review'])source=source.replace(`<script src="/${file}.js"></script>`,()=>'<script>'+fs.readFileSync(`public/${file}.js`,'utf8')+'</script>');
 const puts=[],history=[],setups=new Map(),errors=[];
 let cloud=[];
 const dom=new JSDOM(source,{url:'https://example.test/',runScripts:'dangerously',pretendToBeVisual:true,beforeParse(w){
@@ -178,6 +179,20 @@ await ev('fetchCloudLeagues()');
 assert.equal(puts.length,0,'roster migration must be one-time');
 assert.ok(ev(`(()=>{const t=auctionTargetValues(),m=auctionMarketValues();return available().every(p=>{const b=nbaAuctionBidGuide(p,t,m);return b.target<=b.stretch&&b.stretch<=auctionTeamState(mySlot).maxBid})})()`));
 assert.ok(ev(`(()=>{for(let i=0;i<46;i++){if(!simAuctionSale()||OWNERS.some(o=>!auctionTeamState(OWNER_SLOT[o]).valid))return false;}return auctionPicks.length===47&&OWNERS.every(o=>auctionTeamState(OWNER_SLOT[o]).used===18)&&!simAuctionSale()})()`));
+
+// League report: a completed auction shows price-vs-value by team, bargains
+// and overpays, plus the roto standings model, all from already-live state.
+assert.equal(ev('leagueReportAvailable()'),true);
+ev('showAppPage("report")');
+assert.equal(ev('ACTIVE_PAGE'),'report');
+assert.equal(w.document.querySelector('#reportAuctionCard').style.display,'');
+assert.equal(w.document.querySelectorAll('#reportAuctionTeams tbody tr').length,6);
+assert.equal(w.document.querySelectorAll('#reportAuctionBargains li').length,5);
+assert.equal(w.document.querySelectorAll('#reportAuctionOverpays li').length,5);
+assert.equal(w.document.querySelector('#reportRotoCard').style.display,'');
+assert.ok(w.document.querySelectorAll('#reportRotoStandings tbody tr').length>0);
+assert.equal(w.document.querySelector('#reportEmptyCard').style.display,'none');
+
 assert.deepEqual(errors,[]);
 dom.window.close();
 console.log('Game of Zones: final keepers, existing-league migration, category tiers, exact budgets, persistence and complete auction passed.');
