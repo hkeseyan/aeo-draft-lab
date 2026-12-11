@@ -5,10 +5,23 @@ import {JSDOM} from 'jsdom';
 let source=fs.readFileSync('public/index.html','utf8');
 for(const file of ['auction-values','roto-forecast','roto-ui','auction-review'])source=source.replace(`<script src="/${file}.js"></script>`,()=>'<script>'+fs.readFileSync(`public/${file}.js`,'utf8')+'</script>');
 const puts=[],history=[],setups=new Map(),errors=[];
-let cloud=[];
+let cloud=[],draftResults=null;
+// Real official Yahoo results for the completed Game of Zones 2026 auction
+// (same TSV tests/auction-review.test.mjs checks), reshaped as the
+// /api/yahoo/draft-results route returns them.
+const realTsv=fs.readFileSync('docs/game-of-zones-2026-auction-results.tsv','utf8').trim().split('\n');
+const realHeader=realTsv[0].split('\t');
+const realResults=realTsv.slice(1).map(line=>{
+  const cols=line.split('\t'),row=Object.fromEntries(realHeader.map((h,i)=>[h,cols[i]]));
+  return {pick:null,round:null,teamKey:row.team,team:row.team,playerKey:row.player,name:row.player,cost:Number(row.cost),keeper:!!row.keeper};
+});
 const dom=new JSDOM(source,{url:'https://example.test/',runScripts:'dangerously',pretendToBeVisual:true,beforeParse(w){
   w.fetch=async(raw,options={})=>{
     const url=new URL(String(raw),'https://example.test/'),p=url.pathname,key=url.searchParams.get('league'),method=options.method||'GET',body=options.body?JSON.parse(options.body):null;
+    if(p==='/api/yahoo/draft-results'){
+      if(!draftResults)return {ok:false,status:401,json:async()=>({error:'Yahoo account not connected.'}),text:async()=>'{}'};
+      return {ok:true,status:200,json:async()=>draftResults,text:async()=>JSON.stringify(draftResults)};
+    }
     let result={};
     if(p==='/api/me')result={accountsEnabled:false,signedIn:false,admin:true,user:null};
     else if(p==='/api/leagues')result=cloud;
@@ -180,17 +193,42 @@ assert.equal(puts.length,0,'roster migration must be one-time');
 assert.ok(ev(`(()=>{const t=auctionTargetValues(),m=auctionMarketValues();return available().every(p=>{const b=nbaAuctionBidGuide(p,t,m);return b.target<=b.stretch&&b.stretch<=auctionTeamState(mySlot).maxBid})})()`));
 assert.ok(ev(`(()=>{for(let i=0;i<46;i++){if(!simAuctionSale()||OWNERS.some(o=>!auctionTeamState(OWNER_SLOT[o]).valid))return false;}return auctionPicks.length===47&&OWNERS.every(o=>auctionTeamState(OWNER_SLOT[o]).used===18)&&!simAuctionSale()})()`));
 
-// League report: a completed auction shows price-vs-value by team, bargains
-// and overpays, plus the roto standings model, all from already-live state.
+// League report: available for any NBA roto auction league regardless of
+// whether official results have been synced yet (auctionPicks, the in-app
+// draft-room simulator's own state, is NOT the source -- a real auction run
+// on Yahoo never populates it). Before syncing, it says so rather than
+// silently showing nothing or stale draft-room state.
 assert.equal(ev('leagueReportAvailable()'),true);
 ev('showAppPage("report")');
 assert.equal(ev('ACTIVE_PAGE'),'report');
 assert.equal(w.document.querySelector('#reportAuctionCard').style.display,'');
+assert.match(w.document.querySelector('#reportAuctionStatus').textContent,/No cached official auction results/);
+assert.equal(w.document.querySelectorAll('#reportAuctionTeams tbody tr').length,0);
+assert.equal(w.document.querySelector('#reportAuctionSync').style.display,'');
+
+// Syncing pulls the real official Yahoo results (not the draft room's own
+// simulated picks) and reviews price vs. a budget-wide target value.
+draftResults={key:'fixture-nba.l.fixture',source:'Yahoo official draft results',fetchedAt:'2026-11-01T12:00:00Z',teams:[],results:realResults,count:realResults.length};
+await ev('loadLeagueReportAuctionResults()');
+assert.match(w.document.querySelector('#reportAuctionStatus').textContent,/Official Yahoo results.*47 purchases/);
 assert.equal(w.document.querySelectorAll('#reportAuctionTeams tbody tr').length,6);
 assert.equal(w.document.querySelectorAll('#reportAuctionBargains li').length,5);
 assert.equal(w.document.querySelectorAll('#reportAuctionOverpays li').length,5);
+await new Promise(r=>setTimeout(r,700));
+const savedAuction=setups.get('fixture-existing-goz').rotoForecast.auction;
+assert.equal(savedAuction.results.length,108,'cached results persist with the league setup');
+
+// Switching leagues must not leak one league's cached official results into
+// another's report (same isolation roto-forecast.test.mjs checks for ROTO_FORECAST).
+ev('applyLeagueProfile("yahoo-nba-public-cat")');
+await new Promise(r=>setTimeout(r,100));
+assert.equal(ev('ROTO_FORECAST.auction'),undefined);
+ev('applyLeagueProfile("fixture-existing-goz")');
+await new Promise(r=>setTimeout(r,100));
+
 assert.equal(w.document.querySelector('#reportRotoCard').style.display,'');
 assert.ok(w.document.querySelectorAll('#reportRotoStandings tbody tr').length>0);
+assert.equal(w.document.querySelectorAll('#reportRotoStandings thead th').length,6+ev('rotoForecastCategories().length'),'category columns match the full Roto standings page');
 assert.equal(w.document.querySelector('#reportEmptyCard').style.display,'none');
 
 assert.deepEqual(errors,[]);
