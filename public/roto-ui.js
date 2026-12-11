@@ -45,6 +45,16 @@ function rotoForecastModel(){
   const teams=input.teams.map(t=>RotoForecast.projectTeam(t,input.slots,input.categories,coverage));
   return {...input,coverage,teams,standings:RotoForecast.standings(teams,input.categories)};
 }
+// Shared by the full Roto standings page and the minimal League report page
+// so both show the same per-category breakdown from one render path.
+function rotoStandingsTableHtml(model){
+  const esc=faabEsc,fmt=v=>Number.isFinite(v)?v.toFixed(1):'—',n=model.teams.length;
+  const header='<tr><th>Rank</th><th>Team</th><th>Roto points</th><th>Counted GP</th><th>Bench GP</th><th>Unfilled</th>'+model.categories.map(c=>`<th>${esc(c.key)}</th>`).join('')+'</tr>';
+  return '<thead>'+header+'</thead><tbody>'+model.standings.map(t=>`<tr data-roto-team="${esc(t.id)}"><td>${t.rank??'—'}</td><td>${t.mine?'★ ':''}${esc(t.name)}${t.partial?' <span class="muted small">partial</span>':''}</td><td><b>${fmt(t.points)}</b></td><td>${fmt(t.games)}</td><td>${fmt(t.replacementGames)}</td><td>${fmt(t.unfilled)}</td>`+model.categories.map(c=>{
+    const pts=t.categoryPoints[c.key],style=Number.isFinite(pts)?nhlCatColor(n>1?(pts-(n+1)/2)/((n-1)/2):0):'';
+    return `<td style="${style}" title="${esc(c.label)}: rank ${t.categoryRanks[c.key]??'—'}; ${fmt(pts)} standings points"><b>${Number.isFinite(t.values[c.key])?nhlCatFormat(c.key,t.values[c.key]):'—'}</b><div class="small">${fmt(pts)} pts</div></td>`;
+  }).join('')+'</tr>').join('')+'</tbody>';
+}
 function renderRotoForecast(){
   const card=el('rotoForecastCard');if(!card)return;
   card.style.display=rotoForecastEnabled()?'':'none';if(!rotoForecastEnabled()||typeof RotoForecast==='undefined')return;
@@ -64,12 +74,7 @@ function renderRotoForecast(){
   const projection=SPORT.id==='nba'?('NBA pool '+(profile.poolDataRevision||'embedded prior')+(isNbaRotoAuction()?' · injury/role review '+NBA_ROTO_REVIEW.asOf:'')):'NHL embedded projection prior';
   el('rotoForecastStatus').textContent=(model.snapshot?'Yahoo roster snapshot · '+new Date(model.snapshot.fetchedAt).toLocaleString():'Current draft / mock rosters')+' · '+projection+'. '+warnings.join(' ');
   el('rotoForecastMethod').textContent=`Full-season capacity estimate; ${LEAGUE.lineupPeriod==='weekly'?'weekly':'daily'} lineup assumption. ${model.cap} games per starting spot${LEAGUE.maxGamesPlayed?' (league cap)':' (season opportunity, not a league cap)'}. A legal primary lineup contributes its projected GP; rostered bench players can fill ${Math.round(model.coverage*100)}% of the uncovered capacity. Each player has one GP budget across all eligible positions. Shooting percentages pool attempts; hockey GAA is games-weighted and SV% pools shots. All actual scoring categories count equally, including punted categories and TO. This is not a calendar forecast or banked-actuals-plus-remaining-season forecast; no unrostered replacements are assumed.`;
-  const header='<tr><th>Rank</th><th>Team</th><th>Roto points</th><th>Counted GP</th><th>Bench GP</th><th>Unfilled</th>'+model.categories.map(c=>`<th>${esc(c.key)}</th>`).join('')+'</tr>';
-  const n=model.teams.length;
-  el('rotoStandingsTable').innerHTML='<thead>'+header+'</thead><tbody>'+model.standings.map(t=>`<tr data-roto-team="${esc(t.id)}"><td>${t.rank??'—'}</td><td>${t.mine?'★ ':''}${esc(t.name)}${t.partial?' <span class="muted small">partial</span>':''}</td><td><b>${fmt(t.points)}</b></td><td>${fmt(t.games)}</td><td>${fmt(t.replacementGames)}</td><td>${fmt(t.unfilled)}</td>`+model.categories.map(c=>{
-    const pts=t.categoryPoints[c.key],style=Number.isFinite(pts)?nhlCatColor(n>1?(pts-(n+1)/2)/((n-1)/2):0):'';
-    return `<td style="${style}" title="${esc(c.label)}: rank ${t.categoryRanks[c.key]??'—'}; ${fmt(pts)} standings points"><b>${Number.isFinite(t.values[c.key])?nhlCatFormat(c.key,t.values[c.key]):'—'}</b><div class="small">${fmt(pts)} pts</div></td>`;
-  }).join('')+'</tr>').join('')+'</tbody>';
+  el('rotoStandingsTable').innerHTML=rotoStandingsTableHtml(model);
   const select=el('rotoPlanTeam'),wanted=model.teams.some(t=>t.id===ROTO_FORECAST.team)?ROTO_FORECAST.team:model.teams.find(t=>t.mine)?.id;
   select.innerHTML=model.teams.map(t=>`<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('');
   if(model.teams.some(t=>t.id===wanted))select.value=wanted;

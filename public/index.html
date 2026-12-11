@@ -524,7 +524,9 @@
   <section class="view" id="view-report" aria-label="League report">
     <div class="card" id="reportAuctionCard" style="display:none">
       <h2>Auction review</h2>
-      <p class="small muted">Price vs. your own target value for everything bought this auction, by team.</p>
+      <p class="small muted">Every real purchase this auction (not keepers) vs. a budget-wide target value built from your rankings and league scarcity. A team "surplus" sums value minus price paid across its purchases -- positive means the room generally paid less than it was worth by this measure; it is a market read, not a claim about a team's actual roster strength.</p>
+      <div class="row small" style="margin-bottom:8px;flex-wrap:wrap"><button class="btn ghost small" id="reportAuctionSync" style="display:none">Sync official results from Yahoo</button></div>
+      <div class="small muted" id="reportAuctionStatus" style="margin-bottom:8px"></div>
       <div class="scroll"><table id="reportAuctionTeams"><thead><tr><th>Team</th><th>Spent</th><th>Value</th><th>Surplus</th></tr></thead><tbody></tbody></table></div>
       <div class="row" style="margin-top:12px;gap:24px;flex-wrap:wrap">
         <div><h3 class="small">Biggest bargains</h3><ul id="reportAuctionBargains" class="small"></ul></div>
@@ -533,8 +535,8 @@
     </div>
     <div class="card" id="reportRotoCard" style="display:none">
       <h2>Projected roto standings</h2>
-      <p class="small muted">Today's rosters, best-first game allocation. See Roto standings for the full scenario tools.</p>
-      <div class="scroll"><table id="reportRotoStandings"><thead><tr><th>Team</th><th>Points</th><th>Rank</th></tr></thead><tbody></tbody></table></div>
+      <p class="small muted">Today's rosters, full-season capacity estimate (not a calendar forecast). Each category column shows the projected total and the roto points it's currently worth; color shows where a team ranks in that category, from last (red) to first (green). Edit per-player projected games and test trades in the full Roto standings page.</p>
+      <div class="scroll"><table id="reportRotoStandings"></table></div>
     </div>
     <div class="card" id="reportEmptyCard" style="display:none"><p class="small muted">Nothing to report yet for this league.</p></div>
   </section>
@@ -6126,42 +6128,62 @@ function auctionMarketValues(){ return isNbaRotoAuction()?nbaAuctionRemainingVal
 function auctionTargetValues(){ return isNbaRotoAuction()?nbaAuctionRemainingValues(false):scaleAuctionValuesToRemainingBudget(auctionTargetBaseValues()); }
 
 // ---------- LEAGUE REPORT (Phase P0/P1 of docs/ASSISTANT_ARCHITECTURE.md) ----------
-// Reuses already-computed live state (auctionPicks/auctionTargetValues for the
-// auction half, the roto forecast model for the standings half) rather than
-// recomputing valuations here. Minimal by design: a fuller report (keeper
-// analysis, category gaps, trade partners) is tracked in FEEDBACK.md.
+// Reuses already-computed live state (the roto forecast model for the
+// standings half) and the real official Yahoo auction results (for the
+// auction half -- auctionPicks is the in-app draft-room simulator's own
+// state, never populated by a real-world auction run on Yahoo, so it can't
+// be the source here). Minimal by design: a fuller report (keeper analysis,
+// category gaps, trade partners) is tracked in FEEDBACK.md.
+let LEAGUE_REPORT_AUCTION_LOADING=false;
 function leagueReportAvailable(){
-  return (isNbaRotoAuction()&&auctionPicks.length>0)||(typeof rotoForecastEnabled==='function'&&rotoForecastEnabled());
+  return isNbaRotoAuction()||(typeof rotoForecastEnabled==='function'&&rotoForecastEnabled());
 }
 function renderLeagueReport(){
-  const showAuction=isNbaRotoAuction()&&auctionPicks.length>0;
+  const showAuction=isNbaRotoAuction();
   el('reportAuctionCard').style.display=showAuction?'':'none';
-  if(showAuction){
-    const purchases=auctionPicks.map(pick=>{
-      const p=PLAYERS.find(x=>x.id===pick.playerId);
-      return {team:teamLabel(SLOT_OWNER[pick.owner]||('T'+pick.owner)),player:p?p.name:'Unknown',cost:pick.price};
-    });
-    // auctionTargetValues()/auctionMarketValues() only price the remaining
-    // pool (they shrink to nothing once a draft completes), so the review
-    // uses the budget-wide fallback curve instead -- stable before, during
-    // and after the auction, which is what a retrospective review needs.
-    const values=Object.fromEntries(PLAYERS.map(p=>[p.name,auctionFallbackValues().get(p.id)]));
-    const review=AuctionReview.reviewAuction(purchases,values);
-    el('reportAuctionTeams').querySelector('tbody').innerHTML=review.teams.map(t=>
-      `<tr><td>${faabEsc(t.team)}</td><td>$${t.spent}</td><td>$${t.value}</td><td class="${t.surplus>=0?'val-good':'val-bad'}">${t.surplus>=0?'+':''}$${t.surplus}</td></tr>`
-    ).join('');
-    el('reportAuctionBargains').innerHTML=review.bargains.map(r=>`<li>${faabEsc(r.player)} $${r.cost} <span class="small muted">(+$${r.surplus} vs. target)</span></li>`).join('');
-    el('reportAuctionOverpays').innerHTML=review.overpays.map(r=>`<li>${faabEsc(r.player)} $${r.cost} <span class="small muted">($${r.surplus} vs. target)</span></li>`).join('');
-  }
+  if(showAuction)renderLeagueReportAuction();
   const showRoto=typeof rotoForecastEnabled==='function'&&rotoForecastEnabled();
   el('reportRotoCard').style.display=showRoto?'':'none';
-  if(showRoto){
-    const model=rotoForecastModel();
-    el('reportRotoStandings').querySelector('tbody').innerHTML=model.standings.map(t=>
-      `<tr><td>${faabEsc(t.name||t.id)}</td><td>${t.points==null?'—':t.points.toFixed(1)}</td><td>${t.rank??'—'}</td></tr>`
-    ).join('');
-  }
+  if(showRoto)el('reportRotoStandings').innerHTML=rotoStandingsTableHtml(rotoForecastModel());
   el('reportEmptyCard').style.display=(!showAuction&&!showRoto)?'':'none';
+}
+function renderLeagueReportAuction(){
+  const profile=LEAGUES[CURRENT_LEAGUE_ID]||{};
+  const sync=el('reportAuctionSync');
+  sync.style.display=ME.admin&&!GUEST_MODE&&profile.platform==='yahoo'?'':'none';
+  sync.disabled=LEAGUE_REPORT_AUCTION_LOADING;sync.onclick=loadLeagueReportAuctionResults;
+  const cached=ROTO_FORECAST.auction;
+  const teamsBody=el('reportAuctionTeams').querySelector('tbody'),bargains=el('reportAuctionBargains'),overpays=el('reportAuctionOverpays');
+  if(!cached||!cached.results){
+    el('reportAuctionStatus').textContent=LEAGUE_REPORT_AUCTION_LOADING?'Loading official Yahoo auction results…':
+      profile.platform==='yahoo'?'No cached official auction results yet. Click "Sync official results from Yahoo" above.':'This league is not connected through Yahoo, so there is no official auction ledger to read.';
+    teamsBody.innerHTML='';bargains.innerHTML='';overpays.innerHTML='';
+    return;
+  }
+  const purchases=cached.results.filter(r=>!r.keeper&&r.cost!=null).map(r=>({team:r.team,player:r.name,cost:r.cost}));
+  // The budget-wide fallback curve, not auctionTargetValues()/auctionMarketValues():
+  // those only price the remaining draft pool and are empty once a draft is
+  // complete, which is exactly when a retrospective review needs them.
+  const values=Object.fromEntries(PLAYERS.map(p=>[p.name,auctionFallbackValues().get(p.id)]));
+  const review=AuctionReview.reviewAuction(purchases,values);
+  el('reportAuctionStatus').textContent=`Official Yahoo results · fetched ${new Date(cached.fetchedAt).toLocaleString()} · ${purchases.length} purchases`+(review.totals.unvalued?`, ${review.totals.unvalued} not matched to our player pool (excluded from value/surplus)`:'')+'.';
+  teamsBody.innerHTML=review.teams.map(t=>
+    `<tr><td>${faabEsc(t.team)}</td><td>$${t.spent}</td><td>$${t.value}</td><td class="${t.surplus>=0?'val-good':'val-bad'}">${t.surplus>=0?'+':''}$${t.surplus}</td></tr>`
+  ).join('');
+  bargains.innerHTML=review.bargains.map(r=>`<li>${faabEsc(r.player)} $${r.cost} <span class="small muted">(+$${r.surplus} vs. target)</span></li>`).join('');
+  overpays.innerHTML=review.overpays.map(r=>`<li>${faabEsc(r.player)} $${r.cost} <span class="small muted">($${r.surplus} vs. target)</span></li>`).join('');
+}
+async function loadLeagueReportAuctionResults(){
+  if(LEAGUE_REPORT_AUCTION_LOADING)return;
+  const leagueId=CURRENT_LEAGUE_ID;LEAGUE_REPORT_AUCTION_LOADING=true;renderLeagueReportAuction();
+  try{
+    const r=await fetch('/api/yahoo/draft-results?league='+encodeURIComponent(leagueId),{headers:tokenHdr()}),data=await r.json();
+    if(leagueId!==CURRENT_LEAGUE_ID)return;
+    if(!r.ok)throw Error(data.error||'Draft results request failed.');
+    ROTO_FORECAST.auction={results:data.results,fetchedAt:data.fetchedAt};
+    saveSetup();
+  }catch(e){if(leagueId===CURRENT_LEAGUE_ID)el('reportAuctionStatus').textContent=e.message+' The previous results are retained.';}
+  finally{LEAGUE_REPORT_AUCTION_LOADING=false;if(leagueId===CURRENT_LEAGUE_ID)renderLeagueReportAuction();}
 }
 function recordAuctionSale(){
   const raw=el('auctionPlayerInput').value.trim(), owner=el('auctionWinner').value, price=+el('auctionPrice').value;
