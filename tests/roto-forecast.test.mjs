@@ -58,7 +58,7 @@ assert.equal(baseball.values.ERA,3);
 
 let html=fs.readFileSync('public/index.html','utf8');
 for(const script of ['auction-values','roto-forecast','roto-ui'])html=html.replace(`<script src="/${script}.js"></script>`,()=>'<script>'+fs.readFileSync(`public/${script}.js`,'utf8')+'</script>');
-const errors=[],saves=[];let snapshot=null;
+const errors=[],saves=[];let snapshot=null,nbaSchedules=null;
 const dom=new JSDOM(html,{url:'https://example.test/',runScripts:'dangerously',pretendToBeVisual:true,beforeParse(w){
   w.fetch=async(raw,options={})=>{
     const u=String(raw);let data={};
@@ -67,6 +67,13 @@ const dom=new JSDOM(html,{url:'https://example.test/',runScripts:'dangerously',p
     else if(u.startsWith('/api/yahoo/roto-rosters'))data=snapshot;
     else if(u.startsWith('/api/setup')&&options.method==='PUT')saves.push(JSON.parse(options.body));
     else if(u.includes('/history')||u.startsWith('/api/mocks'))data=[];
+    else if(u.startsWith('/api/nba/schedule')){
+      // Mirrors the real route's contract: a team only ever appears with a
+      // real, non-empty schedule; one ESPN can't resolve is simply absent
+      // (the real route errors rather than returning an empty array for it).
+      const teams=new URL(u,'https://example.test/').searchParams.get('teams').split(',');
+      data={teams:Object.fromEntries(teams.filter(t=>nbaSchedules&&nbaSchedules[t]?.length).map(t=>[t,nbaSchedules[t]]))};
+    }
     return {ok:true,status:200,json:async()=>data,text:async()=>JSON.stringify(data)};
   };
   w.addEventListener('error',e=>errors.push(e.message));
@@ -92,6 +99,28 @@ assert.equal(ev('ROTO_FORECAST.games["live-a|n.2"]'),20);
 await new Promise(r=>setTimeout(r,700));
 assert.equal(saves.at(-1).rotoForecast.games['live-a|n.2'],20);
 const cfg=ev('getConfig()');assert.equal(cfg.rotoForecast.source,'yahoo');
+
+// Lineup Budget: once a team's real remaining schedule is known, it replaces
+// the flat season horizon as the player's cap, and a stale override above
+// the new (smaller) cap is clamped down automatically on the very next render
+// -- nobody has to notice and fix it by hand as games get played.
+nbaSchedules={UTH:['2026-12-20','2026-12-22','2026-12-24','2026-12-26','2026-12-28']};
+ev('NBA_SCHEDULE={}');ev('renderRotoForecast()');
+await new Promise(r=>setTimeout(r,50));
+assert.equal(ev('ROTO_LAST_MODEL.teams.find(t=>t.id==="live-a").players.find(p=>p.id==="n.2").scheduleCap'),5);
+assert.equal(w.document.querySelector('[data-roto-gp="n.2"]').max,'5');
+assert.equal(w.document.querySelector('[data-roto-gp="n.2"]').value,'5.0','the stale plan of 20 is clamped to the real 5 remaining in what is actually used and shown');
+assert.equal(ev('ROTO_FORECAST.games["live-a|n.2"]'),20,'the original stored intent is left alone -- it is reinterpreted at read time, not overwritten, so it is not lost if the cap ever changes again');
+assert.match(w.document.querySelector('#rotoPlayerGames').textContent,/Max/);
+// A lower manual plan survives until Max is clicked, which resets to the
+// full cap -- the one-click "start him every remaining game" shortcut.
+w.document.querySelector('[data-roto-gp="n.2"]').value='2';
+w.document.querySelector('[data-roto-gp="n.2"]').dispatchEvent(new w.Event('change'));
+assert.equal(ev('ROTO_FORECAST.games["live-a|n.2"]'),2);
+w.document.querySelector('[data-roto-max="n.2"]').click();
+assert.equal(ev('ROTO_FORECAST.games["live-a|n.2"]'),5);
+assert.equal(w.document.querySelector('[data-roto-gp="n.2"]').value,'5.0');
+
 ev('applyLeagueProfile("yahoo-nhl-public-roto")');
 assert.equal(ev('ROTO_FORECAST.source'),undefined,'league switches isolate scenarios');
 assert.equal(w.document.querySelector('#rotoForecastCard').style.display,'');

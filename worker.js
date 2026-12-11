@@ -1547,6 +1547,31 @@ __name(runScheduledLeagueRefresh, "runScheduledLeagueRefresh");
 // ast, stl, blk, to, tpm, fgm?, fga?, ftm?, fta?}. League scoring and the blend
 // weights belong to the browser, exactly as for the NHL preseason feed.
 var NBA_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
+// Our embedded pool's team code -> ESPN's team slug, verified live 2026-12-11
+// against ESPN's own team list, Fantrax's public getPlayerIds feed, and a real
+// production Yahoo roster sync (leagueSnapshot:game-of-zones-dynasty); NBA.com's
+// own site blocked every request tried (Akamai 403), so it isn't a source here.
+// No source collides two different teams onto the same code -- only spelling/
+// length varies, and only for these seven -- so an identity map covers the rest.
+var NBA_TEAM_ESPN_SLUG = {
+  GSW: "gs", NOR: "no", NOP: "no", NO: "no", NYK: "ny", NY: "ny",
+  PHO: "phx", PHX: "phx", SAS: "sa", SA: "sa", UTH: "utah", UTA: "utah", WAS: "wsh", WSH: "wsh"
+};
+function nbaEspnSlug(team) {
+  const code = String(team || "").toUpperCase();
+  return NBA_TEAM_ESPN_SLUG[code] || code.toLowerCase();
+}
+__name(nbaEspnSlug, "nbaEspnSlug");
+async function nbaTeamSchedule(team) {
+  const slug = nbaEspnSlug(team);
+  const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams/${slug}/schedule`, { headers: { "User-Agent": NBA_UA } });
+  if (!r.ok) throw new Error(`ESPN schedule for ${team} returned ${r.status}`);
+  const data = await r.json();
+  const games = (data.events || []).map((e) => String(e.date || "").slice(0, 10)).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+  if (!games.length) throw new Error(`ESPN returned no games for ${team} (slug ${slug})`);
+  return games;
+}
+__name(nbaTeamSchedule, "nbaTeamSchedule");
 function nbaText(html) {
   return String(html || "").replace(/<[^>]*>/g, " ").replace(/&amp;/g, "&").replace(/&#39;|&#039;/g, "'").replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ").trim();
 }
@@ -2261,6 +2286,32 @@ var worker_default = {
         } catch (e) {
           return J({ error: "NHL schedule fetch failed: " + e.message }, 502);
         }
+      }
+      if (path === "/api/nba/schedule") {
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        // Each team's own cache entry is reused across every request that touches
+        // that team, not keyed to the full requested set -- a full NBA schedule
+        // changes rarely enough that a day-long cache is plenty, and per-team
+        // caching means two different rosters sharing a team only fetch it once.
+        const teams = [...new Set((url.searchParams.get("teams") || "").toUpperCase().split(",").map((t) => t.trim()).filter(Boolean))].slice(0, 30);
+        if (!teams.length) return J({ error: "Pass ?teams=TEAM1,TEAM2,..." }, 400);
+        const errors = {};
+        const results = await Promise.all(teams.map(async (team) => {
+          const cacheKey = `nba:sched:${team}`;
+          const cached = await kv.get(cacheKey, { type: "json" });
+          if (cached) return [team, cached];
+          try {
+            const games = await nbaTeamSchedule(team);
+            await kv.put(cacheKey, JSON.stringify(games), { expirationTtl: 24 * 60 * 60 });
+            return [team, games];
+          } catch (e) {
+            errors[team] = e.message;
+            return [team, null];
+          }
+        }));
+        const out = { fetchedAt: new Date().toISOString(), teams: Object.fromEntries(results.filter(([, games]) => games)) };
+        if (Object.keys(errors).length) out.errors = errors;
+        return J(out, Object.keys(out.teams).length ? 200 : 502);
       }
       if (path.startsWith("/api/import/sleeper/")) {
         const denied = requireAdmin();

@@ -871,6 +871,7 @@
         <label class="small">Scoring label <input type="text" id="lgScoring" style="min-width:120px"></label>
         <label class="small">Draft date <input type="text" id="lgDraftDate" style="width:110px"></label>
         <label class="small">Keeper deadline <input type="text" id="lgKeeperDeadline" style="width:110px"></label>
+        <label class="small" title="This fantasy league's own last scored date, not the pro season's -- used by Lineup Budget to cap each player's remaining games">Season end date <input type="date" id="lgSeasonEndDate" style="width:140px"></label>
         <label class="small" id="lgMaxKeepersRow">Max keepers <input type="number" id="lgMaxKeepers" min="0" max="10" style="width:65px"></label>
         <label class="small" id="lgKeeperCostTypeRow">Keeper cost <select id="lgKeeperCostType"><option value="round">Round</option><option value="dollar">Dollar</option></select></label>
         <label class="small">My slot <input type="number" id="lgMySlot" min="1" max="32" style="width:65px"></label>
@@ -7789,6 +7790,7 @@ function loadLeagueIntoForm(id){
   el('lgScoring').value=p.scoringLabel||'';
   el('lgDraftDate').value=p.draftDateLabel||'';
   el('lgKeeperDeadline').value=p.keeperDeadlineLabel||'';
+  el('lgSeasonEndDate').value=p.seasonEndDate||'';
   el('lgMaxKeepers').value=(p.maxKeepers!=null)?p.maxKeepers:'';
   el('lgKeeperCostType').value=p.keeperCostType||'round';
   el('lgAuctionBudget').value=p.auctionBudget||200;el('lgRosterSize').value=p.rosterSize||p.rounds||16;el('lgIrSlots').value=p.irSlots||0;el('lgMinBid').value=p.minBid||1;
@@ -7949,6 +7951,7 @@ function collectLeagueForm(){
     scoringLabel: el('lgScoring').value.trim()||'TBD',
     draftDateLabel: el('lgDraftDate').value.trim()||'TBD',
     keeperDeadlineLabel: el('lgKeeperDeadline').value.trim()||'TBD',
+    seasonEndDate: el('lgSeasonEndDate').value||null,
     sport: el('lgSport') ? el('lgSport').value : (existing.sport||'nfl'),
     starters,
     // Was hardcoded to football's flex, which silently reverted any league with a
@@ -7992,7 +7995,7 @@ function newLeagueForm(){
   if(el('lgSport')) el('lgSport').value=ACTIVE_SPORT;
   el('lgLeagueType').value='keeper'; updateLgKeeperFieldsVisibility();
   el('lgSuperflex').checked=false; el('lgOfficialDraft').checked=false; el('lgScoring').value='TBD'; el('lgDraftDate').value='TBD';
-  el('lgKeeperDeadline').value='TBD'; el('lgMaxKeepers').value=''; el('lgKeeperCostType').value='round';
+  el('lgKeeperDeadline').value='TBD'; el('lgMaxKeepers').value=''; el('lgKeeperCostType').value='round'; el('lgSeasonEndDate').value='';
   el('lgMySlot').value=''; el('lgOwners').value=''; el('lgRostersRaw').value=''; el('lgPlayersCsv').value='';
   renderStartersInputs(ACTIVE_SPORT==='nfl'?{QB:1,RB:2,WR:2,TE:1,FLEX:1,K:1,DST:1}:{});
   renderOwnerSlotInputs([], {}, '');
