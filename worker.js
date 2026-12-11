@@ -38,6 +38,7 @@ var inSeasonTicketsKey = /* @__PURE__ */ __name((lg) => `inseasonTickets:${lg}`,
 var inSeasonTicketKey = /* @__PURE__ */ __name((lg, id) => `inseasonTicket:${lg}:${id}`, "inSeasonTicketKey");
 var leagueSourceConfigKey = /* @__PURE__ */ __name((lg) => `leagueSource:${lg}`, "leagueSourceConfigKey");
 var leagueSnapshotKey = /* @__PURE__ */ __name((lg) => `leagueSnapshot:${lg}`, "leagueSnapshotKey");
+var auctionResultsKey = /* @__PURE__ */ __name((lg) => `auctionResults:${lg}`, "auctionResultsKey");
 var rankingsKey = /* @__PURE__ */ __name((sport) => `rankings:${sport}`, "rankingsKey");
 var faabCalibrationKey = /* @__PURE__ */ __name((lg) => `faabCalibration:${lg}`, "faabCalibrationKey");
 var FAAB_CALIBRATION_VERSION = "off-with-their-heads-through-2026-09-30-v2";
@@ -1135,6 +1136,28 @@ async function yahooFaabSnapshot(env, kv, originUrl, profile, options = {}) {
   };
 }
 __name(yahooFaabSnapshot, "yahooFaabSnapshot");
+// Official draft/auction results -- a completed auction's prices never change,
+// so unlike yahooFaabSnapshot (which needs the connected user's own team),
+// this only needs the stored app-level Yahoo token, not a per-request session.
+// That's what lets it run from the scheduled refresh as well as the admin route.
+async function yahooDraftResultsSnapshot(env, kv, originUrl, profile, suppliedKey) {
+  const token = await getYahooAccessToken(env, kv, originUrl);
+  if (!token) throw new Error("Yahoo account not connected.");
+  const key = suppliedKey || await resolveYahooLeagueKey(token, profile);
+  if (!/^\d+\.l\.\d+$/.test(key)) throw new Error("invalid Yahoo league key");
+  const [draftRaw, teamsRaw] = await Promise.all([yahooJson(token, `league/${key}/draftresults`), yahooJson(token, `league/${key}/teams`)]);
+  const teams = collectYahooEntities(teamsRaw, "team").filter((t) => t.team_key).map((t) => ({ key: t.team_key, name: t.name || "", mine: String(t.is_owned_by_current_login || "") === "1" }));
+  const teamNames = new Map(teams.map((t) => [t.key, t.name]));
+  const picks = collectYahooEntities(draftRaw, "draft_result").filter((p) => p.player_key && p.team_key);
+  const playerKeys = [...new Set(picks.map((p) => p.player_key))];
+  const batches = [];
+  for (let i = 0; i < playerKeys.length; i += 25) batches.push(playerKeys.slice(i, i + 25));
+  const playerRaw = await Promise.all(batches.map((keys) => yahooJson(token, `players;player_keys=${keys.join(",")}`)));
+  const names = new Map(playerRaw.flatMap((raw) => collectYahooEntities(raw, "player")).filter((p) => p.player_key).map((p) => [p.player_key, p.name]));
+  const results = picks.map((p) => ({ pick: Number(p.pick) || null, round: Number(p.round) || null, teamKey: p.team_key, team: teamNames.get(p.team_key) || p.team_key, playerKey: p.player_key, name: names.get(p.player_key) || p.player_key, cost: p.cost != null && p.cost !== "" && Number.isFinite(Number(p.cost)) ? Number(p.cost) : null, keeper: String(p.is_keeper || "") === "1" })).sort((a, b) => (a.pick || 0) - (b.pick || 0));
+  return { key, source: "Yahoo official draft results", fetchedAt: new Date().toISOString(), teams, results, count: results.length };
+}
+__name(yahooDraftResultsSnapshot, "yahooDraftResultsSnapshot");
 async function syncLeagueSnapshot(env, kv, originUrl, profile, options = {}) {
   const config = await kv.get(leagueSourceConfigKey(profile.id), { type: "json" }) || {};
   const previous = await kv.get(leagueSnapshotKey(profile.id), { type: "json" }) || {};
@@ -1498,12 +1521,23 @@ async function runScheduledLeagueRefresh(env) {
   const originUrl = new URL(env.PUBLIC_ORIGIN || "https://aeo-draft-lab.hkeseyan.workers.dev");
   for (const profile of profiles) {
     const config = await kv.get(leagueSourceConfigKey(profile.id), { type: "json" }) || {};
-    if (config.enabled === false) continue;
-    if (!config.fantasyProsLeagueKey && !profile.yahooLeagueId && !profile.yahooLeagueKey && profile.leagueType !== "guillotine") continue;
-    try {
-      await syncLeagueSnapshot(env, kv, originUrl, profile);
-    } catch (e) {
-      console.error({ event: "scheduled_league_refresh_failed", leagueId: profile.id, error: e.message });
+    if (config.enabled !== false && (config.fantasyProsLeagueKey || profile.yahooLeagueId || profile.yahooLeagueKey || profile.leagueType === "guillotine")) {
+      try {
+        await syncLeagueSnapshot(env, kv, originUrl, profile);
+      } catch (e) {
+        console.error({ event: "scheduled_league_refresh_failed", leagueId: profile.id, error: e.message });
+      }
+    }
+    // A real auction's prices are a one-time historical fact once the draft is
+    // complete, not an in-season data source -- cached independently of the
+    // FAAB/waiver source config above so it never needs a manual admin sync.
+    if (profile.platform === "yahoo" && profile.draftType === "auction" && (profile.yahooLeagueKey || profile.yahooLeagueId)) {
+      try {
+        const payload = await yahooDraftResultsSnapshot(env, kv, originUrl, profile);
+        await kv.put(auctionResultsKey(profile.id), JSON.stringify(payload));
+      } catch (e) {
+        console.error({ event: "scheduled_auction_results_failed", leagueId: profile.id, error: e.message });
+      }
     }
   }
 }
@@ -2928,24 +2962,19 @@ var worker_default = {
         const suppliedKey = url.searchParams.get("key");
         if (suppliedKey && !/^\d+\.l\.\d+$/.test(suppliedKey)) return J({ error: "invalid Yahoo league key" }, 400);
         try {
-          const token = await getYahooAccessToken(env, kv, url);
-          if (!token) return J({ error: "Yahoo account not connected." }, 401);
           const profile = suppliedKey ? null : await kv.get(leagueProfileKey(lg), { type: "json" });
           if (!suppliedKey && !profile) return J({ error: "Draft Lab league profile not found." }, 404);
-          const key = suppliedKey || await resolveYahooLeagueKey(token, profile);
-          if (!/^\d+\.l\.\d+$/.test(key)) return J({ error: "invalid Yahoo league key" }, 400);
-          const [draftRaw, teamsRaw] = await Promise.all([yahooJson(token, `league/${key}/draftresults`), yahooJson(token, `league/${key}/teams`)]);
-          const teams = collectYahooEntities(teamsRaw, "team").filter(t => t.team_key).map(t => ({ key: t.team_key, name: t.name || "", mine: String(t.is_owned_by_current_login || "") === "1" }));
-          const teamNames = new Map(teams.map(t => [t.key, t.name]));
-          const picks = collectYahooEntities(draftRaw, "draft_result").filter(p => p.player_key && p.team_key);
-          const playerKeys = [...new Set(picks.map(p => p.player_key))];
-          const batches = [];
-          for (let i = 0; i < playerKeys.length; i += 25) batches.push(playerKeys.slice(i, i + 25));
-          const playerRaw = await Promise.all(batches.map(keys => yahooJson(token, `players;player_keys=${keys.join(',')}`)));
-          const names = new Map(playerRaw.flatMap(raw => collectYahooEntities(raw, "player")).filter(p => p.player_key).map(p => [p.player_key, p.name]));
-          const results = picks.map(p => ({ pick: Number(p.pick) || null, round: Number(p.round) || null, teamKey: p.team_key, team: teamNames.get(p.team_key) || p.team_key, playerKey: p.player_key, name: names.get(p.player_key) || p.player_key, cost: p.cost != null && p.cost !== '' && Number.isFinite(Number(p.cost)) ? Number(p.cost) : null, keeper: String(p.is_keeper || '') === '1' })).sort((a,b) => (a.pick || 0) - (b.pick || 0));
-          return J({ key, source: "Yahoo official draft results", fetchedAt: new Date().toISOString(), teams, results, count: results.length });
+          const payload = await yahooDraftResultsSnapshot(env, kv, url, profile, suppliedKey);
+          // Only cache under this league's own id -- an explicit ?key= override
+          // (used to probe an arbitrary Yahoo league) isn't necessarily this one.
+          if (!suppliedKey) await kv.put(auctionResultsKey(lg), JSON.stringify(payload));
+          return J(payload);
         } catch (e) { return J({ error: "Yahoo draft results request failed: " + e.message }, 502); }
+      }
+      if (path === "/api/auction-results") {
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        const cached = await kv.get(auctionResultsKey(lg), { type: "json" });
+        return cached ? J(cached) : J({ error: "No official auction results cached yet for this league." }, 404);
       }
       if (path === "/api/yahoo/league-settings") {
         const denied = requireAdmin();

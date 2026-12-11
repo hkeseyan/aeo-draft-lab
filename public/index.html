@@ -6134,6 +6134,13 @@ function auctionTargetValues(){ return isNbaRotoAuction()?nbaAuctionRemainingVal
 // state, never populated by a real-world auction run on Yahoo, so it can't
 // be the source here). Minimal by design: a fuller report (keeper analysis,
 // category gaps, trade partners) is tracked in FEEDBACK.md.
+// Auction results auto-load from the server's shared, public cache -- the
+// worker's scheduled refresh keeps it current for any Yahoo auction league
+// with no admin click ever required (a completed auction's prices are a
+// one-time historical fact, not something that needs a live per-request
+// session). The admin-only Sync button is a manual override for an
+// immediate forced refresh; it updates the same shared cache.
+let LEAGUE_REPORT_AUCTION={}; // leagueId -> {results,fetchedAt} | {error}
 let LEAGUE_REPORT_AUCTION_LOADING=false;
 function leagueReportAvailable(){
   return isNbaRotoAuction()||(typeof rotoForecastEnabled==='function'&&rotoForecastEnabled());
@@ -6151,12 +6158,17 @@ function renderLeagueReportAuction(){
   const profile=LEAGUES[CURRENT_LEAGUE_ID]||{};
   const sync=el('reportAuctionSync');
   sync.style.display=ME.admin&&!GUEST_MODE&&profile.platform==='yahoo'?'':'none';
-  sync.disabled=LEAGUE_REPORT_AUCTION_LOADING;sync.onclick=loadLeagueReportAuctionResults;
-  const cached=ROTO_FORECAST.auction;
+  sync.disabled=LEAGUE_REPORT_AUCTION_LOADING;sync.onclick=()=>loadLeagueReportAuctionResults(true);
   const teamsBody=el('reportAuctionTeams').querySelector('tbody'),bargains=el('reportAuctionBargains'),overpays=el('reportAuctionOverpays');
-  if(!cached||!cached.results){
-    el('reportAuctionStatus').textContent=LEAGUE_REPORT_AUCTION_LOADING?'Loading official Yahoo auction results…':
-      profile.platform==='yahoo'?'No cached official auction results yet. Click "Sync official results from Yahoo" above.':'This league is not connected through Yahoo, so there is no official auction ledger to read.';
+  const cached=LEAGUE_REPORT_AUCTION[CURRENT_LEAGUE_ID];
+  if(!cached){
+    if(!LEAGUE_REPORT_AUCTION_LOADING)loadLeagueReportAuctionResults(false);
+    el('reportAuctionStatus').textContent='Loading official auction results…';
+    teamsBody.innerHTML='';bargains.innerHTML='';overpays.innerHTML='';
+    return;
+  }
+  if(cached.error){
+    el('reportAuctionStatus').textContent=cached.error;
     teamsBody.innerHTML='';bargains.innerHTML='';overpays.innerHTML='';
     return;
   }
@@ -6173,16 +6185,18 @@ function renderLeagueReportAuction(){
   bargains.innerHTML=review.bargains.map(r=>`<li>${faabEsc(r.player)} $${r.cost} <span class="small muted">(+$${r.surplus} vs. target)</span></li>`).join('');
   overpays.innerHTML=review.overpays.map(r=>`<li>${faabEsc(r.player)} $${r.cost} <span class="small muted">($${r.surplus} vs. target)</span></li>`).join('');
 }
-async function loadLeagueReportAuctionResults(){
+async function loadLeagueReportAuctionResults(forceAdminSync){
   if(LEAGUE_REPORT_AUCTION_LOADING)return;
   const leagueId=CURRENT_LEAGUE_ID;LEAGUE_REPORT_AUCTION_LOADING=true;renderLeagueReportAuction();
   try{
-    const r=await fetch('/api/yahoo/draft-results?league='+encodeURIComponent(leagueId),{headers:tokenHdr()}),data=await r.json();
+    const path=forceAdminSync?'/api/yahoo/draft-results':'/api/auction-results';
+    const r=await fetch(path+'?league='+encodeURIComponent(leagueId),{headers:forceAdminSync?tokenHdr():{}}),data=await r.json();
     if(leagueId!==CURRENT_LEAGUE_ID)return;
-    if(!r.ok)throw Error(data.error||'Draft results request failed.');
-    ROTO_FORECAST.auction={results:data.results,fetchedAt:data.fetchedAt};
-    saveSetup();
-  }catch(e){if(leagueId===CURRENT_LEAGUE_ID)el('reportAuctionStatus').textContent=e.message+' The previous results are retained.';}
+    if(!r.ok){
+      LEAGUE_REPORT_AUCTION[leagueId]={error:forceAdminSync?(data.error||'Sync failed.'):
+        'No official auction results cached yet.'+(ME.admin?' Click "Sync official results from Yahoo" above, or wait for the next scheduled refresh (every few hours).':' Ask the league admin to sync, or wait for the next scheduled refresh.')};
+    }else LEAGUE_REPORT_AUCTION[leagueId]={results:data.results,fetchedAt:data.fetchedAt};
+  }catch(e){if(leagueId===CURRENT_LEAGUE_ID)LEAGUE_REPORT_AUCTION[leagueId]={error:e.message};}
   finally{LEAGUE_REPORT_AUCTION_LOADING=false;if(leagueId===CURRENT_LEAGUE_ID)renderLeagueReportAuction();}
 }
 function recordAuctionSale(){
