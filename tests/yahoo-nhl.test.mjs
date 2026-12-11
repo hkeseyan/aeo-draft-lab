@@ -7,7 +7,8 @@ const kv = {
     if (key !== 'yahooAuth:default') return null;
     const value = { access_token: 'test-token', expires_at: Date.now() + 600000 };
     return options?.type === 'json' ? value : JSON.stringify(value);
-  }
+  },
+  async put() {}
 };
 const oldFetch = globalThis.fetch;
 const seen = [];

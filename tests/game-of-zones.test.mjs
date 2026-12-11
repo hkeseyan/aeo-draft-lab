@@ -5,7 +5,7 @@ import {JSDOM} from 'jsdom';
 let source=fs.readFileSync('public/index.html','utf8');
 for(const file of ['auction-values','roto-forecast','roto-ui','auction-review'])source=source.replace(`<script src="/${file}.js"></script>`,()=>'<script>'+fs.readFileSync(`public/${file}.js`,'utf8')+'</script>');
 const puts=[],history=[],setups=new Map(),errors=[];
-let cloud=[],draftResults=null;
+let cloud=[],adminDraftResults=null,publicAuctionCache=null;
 // Real official Yahoo results for the completed Game of Zones 2026 auction
 // (same TSV tests/auction-review.test.mjs checks), reshaped as the
 // /api/yahoo/draft-results route returns them.
@@ -19,8 +19,13 @@ const dom=new JSDOM(source,{url:'https://example.test/',runScripts:'dangerously'
   w.fetch=async(raw,options={})=>{
     const url=new URL(String(raw),'https://example.test/'),p=url.pathname,key=url.searchParams.get('league'),method=options.method||'GET',body=options.body?JSON.parse(options.body):null;
     if(p==='/api/yahoo/draft-results'){
-      if(!draftResults)return {ok:false,status:401,json:async()=>({error:'Yahoo account not connected.'}),text:async()=>'{}'};
-      return {ok:true,status:200,json:async()=>draftResults,text:async()=>JSON.stringify(draftResults)};
+      if(!adminDraftResults)return {ok:false,status:401,json:async()=>({error:'Yahoo account not connected.'}),text:async()=>'{}'};
+      publicAuctionCache=adminDraftResults; // mirrors worker.js caching the admin sync into the shared public read
+      return {ok:true,status:200,json:async()=>adminDraftResults,text:async()=>JSON.stringify(adminDraftResults)};
+    }
+    if(p==='/api/auction-results'){
+      if(!publicAuctionCache)return {ok:false,status:404,json:async()=>({error:'No official auction results cached yet for this league.'}),text:async()=>'{}'};
+      return {ok:true,status:200,json:async()=>publicAuctionCache,text:async()=>JSON.stringify(publicAuctionCache)};
     }
     let result={};
     if(p==='/api/me')result={accountsEnabled:false,signedIn:false,admin:true,user:null};
@@ -196,35 +201,45 @@ assert.ok(ev(`(()=>{for(let i=0;i<46;i++){if(!simAuctionSale()||OWNERS.some(o=>!
 // League report: available for any NBA roto auction league regardless of
 // whether official results have been synced yet (auctionPicks, the in-app
 // draft-room simulator's own state, is NOT the source -- a real auction run
-// on Yahoo never populates it). Before syncing, it says so rather than
-// silently showing nothing or stale draft-room state.
+// on Yahoo never populates it). With nothing cached server-side yet (no
+// admin click, no scheduled run), it auto-attempts the public cache, finds
+// nothing, and says so rather than silently showing nothing.
 assert.equal(ev('leagueReportAvailable()'),true);
 ev('showAppPage("report")');
+await new Promise(r=>setTimeout(r,50)); // let the auto-triggered fetch settle
 assert.equal(ev('ACTIVE_PAGE'),'report');
 assert.equal(w.document.querySelector('#reportAuctionCard').style.display,'');
-assert.match(w.document.querySelector('#reportAuctionStatus').textContent,/No cached official auction results/);
+assert.match(w.document.querySelector('#reportAuctionStatus').textContent,/No official auction results cached yet/);
 assert.equal(w.document.querySelectorAll('#reportAuctionTeams tbody tr').length,0);
 assert.equal(w.document.querySelector('#reportAuctionSync').style.display,'');
 
-// Syncing pulls the real official Yahoo results (not the draft room's own
-// simulated picks) and reviews price vs. a budget-wide target value.
-draftResults={key:'fixture-nba.l.fixture',source:'Yahoo official draft results',fetchedAt:'2026-11-01T12:00:00Z',teams:[],results:realResults,count:realResults.length};
-await ev('loadLeagueReportAuctionResults()');
+// The admin Sync button pulls the real official Yahoo results (not the
+// draft room's own simulated picks), reviews price vs. a budget-wide target
+// value, and writes through to the same shared cache the scheduled refresh
+// uses -- so a manual click is never the only way in.
+adminDraftResults={key:'fixture-nba.l.fixture',source:'Yahoo official draft results',fetchedAt:'2026-11-01T12:00:00Z',teams:[],results:realResults,count:realResults.length};
+await ev('loadLeagueReportAuctionResults(true)');
 assert.match(w.document.querySelector('#reportAuctionStatus').textContent,/Official Yahoo results.*47 purchases/);
 assert.equal(w.document.querySelectorAll('#reportAuctionTeams tbody tr').length,6);
 assert.equal(w.document.querySelectorAll('#reportAuctionBargains li').length,5);
 assert.equal(w.document.querySelectorAll('#reportAuctionOverpays li').length,5);
-await new Promise(r=>setTimeout(r,700));
-const savedAuction=setups.get('fixture-existing-goz').rotoForecast.auction;
-assert.equal(savedAuction.results.length,108,'cached results persist with the league setup');
+assert.ok(publicAuctionCache,"the manual sync wrote through to the shared cache the scheduled job also populates");
 
-// Switching leagues must not leak one league's cached official results into
-// another's report (same isolation roto-forecast.test.mjs checks for ROTO_FORECAST).
+// A brand-new visit to this same league's report (no admin click involved
+// at all) now auto-loads straight from that shared cache -- this is what
+// lets the scheduled server-side refresh keep everyone current with zero
+// manual syncing, ever, once the first sync (by anyone, or the schedule) has run.
+ev('delete LEAGUE_REPORT_AUCTION["fixture-existing-goz"]');
+ev('renderLeagueReport()');
+await new Promise(r=>setTimeout(r,50));
+assert.match(w.document.querySelector('#reportAuctionStatus').textContent,/Official Yahoo results.*47 purchases/);
+
+// Switching leagues and back must not clear this league's own cached entry.
 ev('applyLeagueProfile("yahoo-nba-public-cat")');
 await new Promise(r=>setTimeout(r,100));
-assert.equal(ev('ROTO_FORECAST.auction'),undefined);
 ev('applyLeagueProfile("fixture-existing-goz")');
 await new Promise(r=>setTimeout(r,100));
+assert.equal(ev('LEAGUE_REPORT_AUCTION["fixture-existing-goz"].results.length'),108);
 
 assert.equal(w.document.querySelector('#reportRotoCard').style.display,'');
 assert.ok(w.document.querySelectorAll('#reportRotoStandings tbody tr').length>0);
