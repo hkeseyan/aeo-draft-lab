@@ -105,13 +105,18 @@ function rotoStandingsTableHtml(model,sortKey=ROTO_STANDINGS_SORT){
   const esc=faabEsc,fmt=v=>Number.isFinite(v)?v.toFixed(1):'—',n=model.teams.length;
   const header='<tr><th>Rank</th><th>Team</th>'+
     `<th class="sortcol${sortKey==='points'?' active':''}" data-sort="points" title="Click to sort by total roto points">Roto points</th>`+
-    '<th>Counted GP</th><th>Bench GP</th><th>Unfilled</th>'+
+    '<th title="Total games this team\'s projection actually counts toward the standings -- for every team here, mine or a rival\'s, this can never exceed that team\'s own season-long slot capacity (see Unfilled).">Counted GP</th>'+
+    '<th title="The portion of Counted GP that came from bench backfill rather than a primary starting spot -- still fully counted, not games lost.">Bench GP</th>'+
+    '<th title="Season-long roster-slot capacity this team\'s projection is NOT using (shown with each team\'s own total capacity below it). Can never go negative for any team -- no team is ever credited with more games than its own roster slots can hold.">Unfilled</th>'+
     model.categories.map(c=>`<th class="sortcol${sortKey==='cat:'+c.key?' active':''}" data-sort="cat:${esc(c.key)}" title="Click to sort by ${esc(c.label)}, best first">${esc(c.key)}</th>`).join('')+'</tr>';
   const sorted=rotoStandingsSortedTeams(model,sortKey);
-  return '<thead>'+header+'</thead><tbody>'+sorted.map(t=>`<tr data-roto-team="${esc(t.id)}"><td>${t.rank??'—'}</td><td>${t.mine?'★ ':''}${esc(t.name)}${t.partial?' <span class="muted small">partial</span>':''}</td><td><b>${fmt(t.points)}</b></td><td>${fmt(t.games)}</td><td>${fmt(t.replacementGames)}</td><td>${fmt(t.unfilled)}</td>`+model.categories.map(c=>{
+  return '<thead>'+header+'</thead><tbody>'+sorted.map(t=>{
+    const capacity=model.teams.find(x=>x.id===t.id)?.usage?.reduce((s,u)=>s+u.capacity,0);
+    return `<tr data-roto-team="${esc(t.id)}"><td>${t.rank??'—'}</td><td>${t.mine?'★ ':''}${esc(t.name)}${t.partial?' <span class="muted small">partial</span>':''}</td><td><b>${fmt(t.points)}</b></td><td>${fmt(t.games)}</td><td>${fmt(t.replacementGames)}</td><td>${fmt(t.unfilled)}${Number.isFinite(capacity)?`<div class="small muted">of ${fmt(capacity)} GP cap</div>`:''}</td>`+model.categories.map(c=>{
     const pts=t.categoryPoints[c.key],style=Number.isFinite(pts)?nhlCatColor(n>1?(pts-(n+1)/2)/((n-1)/2):0):'';
     return `<td style="${style}" title="${esc(c.label)}: rank ${t.categoryRanks[c.key]??'—'}; ${fmt(pts)} standings points"><b>${Number.isFinite(t.values[c.key])?nhlCatFormat(c.key,t.values[c.key]):'—'}</b><div class="small">${fmt(pts)} pts</div></td>`;
-  }).join('')+'</tr>').join('')+'</tbody>';
+    }).join('')+'</tr>';
+  }).join('')+'</tbody>';
 }
 function wireRotoStandingsSort(tableEl,rerender){
   tableEl.querySelectorAll('th.sortcol').forEach(th=>th.onclick=()=>{ROTO_STANDINGS_SORT=th.dataset.sort;rerender();});

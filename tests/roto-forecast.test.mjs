@@ -111,6 +111,18 @@ w.document.querySelector('#rotoStandingsTable [data-sort="points"]').click();
 const expectedPointsOrder=JSON.parse(ev('JSON.stringify(ROTO_LAST_MODEL.standings.map(t=>t.id))'));
 assert.deepEqual([...w.document.querySelectorAll('#rotoStandingsTable [data-roto-team]')].map(tr=>String(tr.dataset.rotoTeam)),expectedPointsOrder);
 
+// No team here -- mine or a rival's -- can ever be credited with more games
+// than its own roster slots can hold: Unfilled must never go negative, and
+// a rival's own season-long slot capacity is visible right in the standings
+// table (next to Unfilled) so that's checkable for any rival at a glance,
+// not just by switching the single-team selector to look at it alone.
+for(const t of JSON.parse(ev('JSON.stringify(ROTO_LAST_MODEL.standings)')))assert.ok(t.unfilled>=-0.01,`${t.name} unfilled games went negative: ${t.unfilled}`);
+const rivalId=JSON.parse(ev('JSON.stringify(ROTO_LAST_MODEL.standings.find(t=>!t.mine).id)'));
+const rivalCapacity=ev(`ROTO_LAST_MODEL.teams.find(t=>t.id===${JSON.stringify(rivalId)}).usage.reduce((s,u)=>s+u.capacity,0)`);
+const rivalCell=w.document.querySelector(`#rotoStandingsTable [data-roto-team="${rivalId}"]`).children[5];
+assert.match(rivalCell.innerHTML,new RegExp(`of ${rivalCapacity.toFixed(1)} GP cap`));
+assert.match(w.document.querySelectorAll('#rotoStandingsTable th')[5].title,/no team is ever credited with more games than its own roster slots can hold/);
+
 // Distance from competition: pure series math first -- a tied leader has
 // nothing "ahead" of it, and a category where fewer than two teams have a
 // real value renders as an explicit empty track rather than crashing.
