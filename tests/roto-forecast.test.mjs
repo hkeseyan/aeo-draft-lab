@@ -97,6 +97,72 @@ await new Promise(r=>setTimeout(r,50));
 assert.equal(w.document.querySelector('#rotoForecastCard').style.display,'');
 assert.equal(w.document.querySelectorAll('#rotoStandingsTable [data-roto-team]').length,6);
 assert.match(w.document.querySelector('#rotoForecastStatus').textContent,/Incomplete rosters/);
+
+// Clicking a category header re-sorts the standings rows by it, best first,
+// so "where do I rank in PTS" is just reading down to your own row.
+assert.equal(w.document.querySelector('#rotoStandingsTable [data-sort="points"]').classList.contains('active'),true);
+const expectedPtsOrder=JSON.parse(ev('JSON.stringify(ROTO_LAST_MODEL.standings.slice().sort((a,b)=>(b.values.PTS??-Infinity)-(a.values.PTS??-Infinity)).map(t=>t.id))'));
+w.document.querySelector('#rotoStandingsTable [data-sort="cat:PTS"]').click();
+const actualPtsOrder=[...w.document.querySelectorAll('#rotoStandingsTable [data-roto-team]')].map(tr=>String(tr.dataset.rotoTeam));
+assert.deepEqual(actualPtsOrder,expectedPtsOrder);
+assert.equal(w.document.querySelector('#rotoStandingsTable [data-sort="cat:PTS"]').classList.contains('active'),true);
+assert.equal(w.document.querySelector('#rotoStandingsTable [data-sort="points"]').classList.contains('active'),false);
+w.document.querySelector('#rotoStandingsTable [data-sort="points"]').click();
+const expectedPointsOrder=JSON.parse(ev('JSON.stringify(ROTO_LAST_MODEL.standings.map(t=>t.id))'));
+assert.deepEqual([...w.document.querySelectorAll('#rotoStandingsTable [data-roto-team]')].map(tr=>String(tr.dataset.rotoTeam)),expectedPointsOrder);
+
+// No team here -- mine or a rival's -- can ever be credited with more games
+// than its own roster slots can hold: Unfilled must never go negative, and
+// a rival's own season-long slot capacity is visible right in the standings
+// table (next to Unfilled) so that's checkable for any rival at a glance,
+// not just by switching the single-team selector to look at it alone.
+for(const t of JSON.parse(ev('JSON.stringify(ROTO_LAST_MODEL.standings)')))assert.ok(t.unfilled>=-0.01,`${t.name} unfilled games went negative: ${t.unfilled}`);
+const rivalId=JSON.parse(ev('JSON.stringify(ROTO_LAST_MODEL.standings.find(t=>!t.mine).id)'));
+const rivalCapacity=ev(`ROTO_LAST_MODEL.teams.find(t=>t.id===${JSON.stringify(rivalId)}).usage.reduce((s,u)=>s+u.capacity,0)`);
+const rivalCell=w.document.querySelector(`#rotoStandingsTable [data-roto-team="${rivalId}"]`).children[5];
+assert.match(rivalCell.innerHTML,new RegExp(`of ${rivalCapacity.toFixed(1)} GP cap`));
+assert.match(w.document.querySelectorAll('#rotoStandingsTable th')[5].title,/no team is ever credited with more games than its own roster slots can hold/);
+
+// Distance from competition: pure series math first -- a tied leader has
+// nothing "ahead" of it, and a category where fewer than two teams have a
+// real value renders as an explicit empty track rather than crashing.
+const [ptsSeries,ftSeries]=JSON.parse(ev(`JSON.stringify(rotoDistanceSeries(
+  [{id:'b',name:'B',mine:false,values:{PTS:9,'FT%':null},points:9},
+   {id:'a',name:'A',mine:true,values:{PTS:10,'FT%':.8},points:10},
+   {id:'c',name:'C',mine:false,values:{PTS:10,'FT%':null},points:10},
+   {id:'d',name:'D',mine:false,values:{PTS:7,'FT%':null},points:7}],
+  [{key:'PTS'},{key:'FT%'}],'a'))`));
+assert.equal(ptsSeries.mine.value,10);
+assert.equal(ptsSeries.ahead,null,'nothing is ahead of a tied leader');
+assert.equal(ptsSeries.behind.id,'b');
+assert.deepEqual(ptsSeries.tiedWith.map(e=>e.id),['c']);
+assert.equal(ftSeries.empty,true,'fewer than two teams with a real value is an explicit empty track, not a crash');
+
+// Same thing wired into the live chart against the real fixture above: one
+// track per category plus TOTAL, and "our" marker on every track where we
+// actually have a comparable value (derived from the model, since which
+// categories clear that bar depends on this fixture's own roster data).
+const distModel=JSON.parse(ev('JSON.stringify(ROTO_LAST_MODEL)'));
+const myId=distModel.teams.find(t=>t.mine).id,mine=distModel.standings.find(t=>t.id===myId);
+const expectedTracks=distModel.categories.length+1;
+const expectedMineTracks=[...distModel.categories.map(c=>c.key),'TOTAL'].filter(key=>{
+  if(key==='TOTAL')return true;
+  return Number.isFinite(mine.values[key])&&distModel.standings.filter(t=>Number.isFinite(t.values[key])).length>=2;
+}).length;
+assert.equal(w.document.querySelectorAll('#rotoDistChart .roto-dist-track').length,expectedTracks);
+assert.equal(w.document.querySelectorAll('#rotoDistChart .roto-dist-mine').length,expectedMineTracks);
+assert.match(w.document.querySelector('#rotoDistStatus').textContent,/Projected full-season standings/);
+
+// "Current" (actual season-to-date) has no live Yahoo standings pull built
+// yet -- it must say so plainly and fall back to showing Projection, never
+// relabel projected numbers as actual.
+const distMode=w.document.querySelector('#rotoDistMode');
+distMode.value='current';distMode.dispatchEvent(new w.Event('change'));
+assert.match(w.document.querySelector('#rotoDistStatus').textContent,/aren.t connected yet/);
+assert.equal(w.document.querySelectorAll('#rotoDistChart .roto-dist-track').length,expectedTracks,'falls back to the projection chart rather than an empty one');
+distMode.value='projection';distMode.dispatchEvent(new w.Event('change'));
+assert.match(w.document.querySelector('#rotoDistStatus').textContent,/Projected full-season standings/);
+
 const beforePicks=ev('JSON.stringify(auctionPicks)');
 snapshot={source:'Yahoo current rosters',fetchedAt:'2026-10-31T12:00:00Z',teams:[
   {id:'live-a',name:'My live team',mine:true,players:[{name:'Nikola Jokic',player_key:'n.1',pos:'C'},{name:'Keyonte George',player_key:'n.2',pos:'PG'},{name:'Paul George',player_key:'n.3',pos:'SG/SF'}]},

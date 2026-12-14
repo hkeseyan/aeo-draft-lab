@@ -85,15 +85,123 @@ function rotoForecastModel(){
   const teams=input.teams.map(t=>RotoForecast.projectTeam(t,input.slots,input.categories,coverage));
   return {...input,coverage,teams,standings:RotoForecast.standings(teams,input.categories)};
 }
+// Click a category header (or "Roto points") to re-sort rows by it, so "where
+// do I rank in this category" is just scanning down to your own row -- shared
+// state since the full Roto standings page and the minimal League report page
+// both render this same table and should agree on how it's currently sorted.
+let ROTO_STANDINGS_SORT='points';
+function rotoStandingsSortedTeams(model,sortKey){
+  if(sortKey==='points')return model.standings;
+  const key=sortKey.slice(4),cat=model.categories.find(c=>c.key===key);
+  return model.standings.slice().sort((a,b)=>{
+    const av=a.values[key],bv=b.values[key];
+    if(av==null&&bv==null)return 0;if(av==null)return 1;if(bv==null)return -1;
+    return cat&&cat.lowerBetter?av-bv:bv-av;
+  });
+}
 // Shared by the full Roto standings page and the minimal League report page
 // so both show the same per-category breakdown from one render path.
-function rotoStandingsTableHtml(model){
+function rotoStandingsTableHtml(model,sortKey=ROTO_STANDINGS_SORT){
   const esc=faabEsc,fmt=v=>Number.isFinite(v)?v.toFixed(1):'—',n=model.teams.length;
-  const header='<tr><th>Rank</th><th>Team</th><th>Roto points</th><th>Counted GP</th><th>Bench GP</th><th>Unfilled</th>'+model.categories.map(c=>`<th>${esc(c.key)}</th>`).join('')+'</tr>';
-  return '<thead>'+header+'</thead><tbody>'+model.standings.map(t=>`<tr data-roto-team="${esc(t.id)}"><td>${t.rank??'—'}</td><td>${t.mine?'★ ':''}${esc(t.name)}${t.partial?' <span class="muted small">partial</span>':''}</td><td><b>${fmt(t.points)}</b></td><td>${fmt(t.games)}</td><td>${fmt(t.replacementGames)}</td><td>${fmt(t.unfilled)}</td>`+model.categories.map(c=>{
+  const header='<tr><th>Rank</th><th>Team</th>'+
+    `<th class="sortcol${sortKey==='points'?' active':''}" data-sort="points" title="Click to sort by total roto points">Roto points</th>`+
+    '<th title="Total games this team\'s projection actually counts toward the standings -- for every team here, mine or a rival\'s, this can never exceed that team\'s own season-long slot capacity (see Unfilled).">Counted GP</th>'+
+    '<th title="The portion of Counted GP that came from bench backfill rather than a primary starting spot -- still fully counted, not games lost.">Bench GP</th>'+
+    '<th title="Season-long roster-slot capacity this team\'s projection is NOT using (shown with each team\'s own total capacity below it). Can never go negative for any team -- no team is ever credited with more games than its own roster slots can hold.">Unfilled</th>'+
+    model.categories.map(c=>`<th class="sortcol${sortKey==='cat:'+c.key?' active':''}" data-sort="cat:${esc(c.key)}" title="Click to sort by ${esc(c.label)}, best first">${esc(c.key)}</th>`).join('')+'</tr>';
+  const sorted=rotoStandingsSortedTeams(model,sortKey);
+  return '<thead>'+header+'</thead><tbody>'+sorted.map(t=>{
+    const capacity=model.teams.find(x=>x.id===t.id)?.usage?.reduce((s,u)=>s+u.capacity,0);
+    return `<tr data-roto-team="${esc(t.id)}"><td>${t.rank??'—'}</td><td>${t.mine?'★ ':''}${esc(t.name)}${t.partial?' <span class="muted small">partial</span>':''}</td><td><b>${fmt(t.points)}</b></td><td>${fmt(t.games)}</td><td>${fmt(t.replacementGames)}</td><td>${fmt(t.unfilled)}${Number.isFinite(capacity)?`<div class="small muted">of ${fmt(capacity)} GP cap</div>`:''}</td>`+model.categories.map(c=>{
     const pts=t.categoryPoints[c.key],style=Number.isFinite(pts)?nhlCatColor(n>1?(pts-(n+1)/2)/((n-1)/2):0):'';
     return `<td style="${style}" title="${esc(c.label)}: rank ${t.categoryRanks[c.key]??'—'}; ${fmt(pts)} standings points"><b>${Number.isFinite(t.values[c.key])?nhlCatFormat(c.key,t.values[c.key]):'—'}</b><div class="small">${fmt(pts)} pts</div></td>`;
-  }).join('')+'</tr>').join('')+'</tbody>';
+    }).join('')+'</tr>';
+  }).join('')+'</tbody>';
+}
+function wireRotoStandingsSort(tableEl,rerender){
+  tableEl.querySelectorAll('th.sortcol').forEach(th=>th.onclick=()=>{ROTO_STANDINGS_SORT=th.dataset.sort;rerender();});
+}
+
+// ---------- DISTANCE FROM COMPETITION ----------
+// Yahoo's own "Distance from Competition" widget: one vertical track per
+// category (plus a TOTAL track for roto points), showing your team's value,
+// the nearest team ahead/behind, everyone else as unlabeled ticks, and the
+// league's best/worst at the ends. "Projection" reuses the existing roto
+// model -- no new data needed. "Current" (actual season-to-date stats) needs
+// a live Yahoo standings pull that doesn't exist yet; see rotoDistCurrentData.
+let ROTO_DIST_MODE='projection';
+function fmtCatValue(key,v){
+  if(!Number.isFinite(v))return '—';
+  return key==='TOTAL'?v.toFixed(1):(nhlCatFormat(key,v)||v.toFixed(1));
+}
+function rotoDistanceSeries(standings,categories,teamId){
+  const series=categories.map(c=>({key:c.key,label:c.label,lowerBetter:!!c.lowerBetter,
+    entries:standings.map(t=>({id:t.id,name:t.name,mine:t.id===teamId,value:t.values[c.key]})).filter(e=>Number.isFinite(e.value))}));
+  series.push({key:'TOTAL',label:'Total',lowerBetter:false,
+    entries:standings.map(t=>({id:t.id,name:t.name,mine:t.id===teamId,value:t.points})).filter(e=>Number.isFinite(e.value))});
+  return series.map(s=>{
+    if(s.entries.length<2)return {key:s.key,label:s.label,empty:true};
+    const dir=s.lowerBetter?1:-1; // ascending (lowest first) when lower is better, so index 0 is always "best"
+    const sorted=s.entries.slice().sort((a,b)=>dir*(a.value-b.value));
+    const mineIdx=sorted.findIndex(e=>e.mine),mine=mineIdx<0?null:sorted[mineIdx];
+    const bestRaw=sorted[0].value,worstRaw=sorted[sorted.length-1].value;
+    const norm=v=>bestRaw===worstRaw?.5:(s.lowerBetter?(worstRaw-v)/(worstRaw-bestRaw):(v-worstRaw)/(bestRaw-worstRaw));
+    let ahead=null,behind=null,tiedWith=[];
+    if(mine){
+      tiedWith=sorted.filter(e=>!e.mine&&Math.abs(e.value-mine.value)<1e-9);
+      for(let i=mineIdx-1;i>=0;i--){if(Math.abs(sorted[i].value-mine.value)>1e-9){ahead=sorted[i];break;}}
+      for(let i=mineIdx+1;i<sorted.length;i++){if(Math.abs(sorted[i].value-mine.value)>1e-9){behind=sorted[i];break;}}
+    }
+    return {key:s.key,label:s.label,lowerBetter:s.lowerBetter,best:sorted[0],worst:sorted[sorted.length-1],mine,ahead,behind,tiedWith,
+      others:sorted.filter(e=>e!==mine&&e!==ahead&&e!==behind),norm};
+  });
+}
+function rotoDistanceChartHtml(standings,categories,teamId){
+  const esc=faabEsc;
+  return '<div class="roto-dist-row">'+rotoDistanceSeries(standings,categories,teamId).map(s=>{
+    if(s.empty)return `<div class="roto-dist-track"><div class="roto-dist-bar" style="display:flex;align-items:center;justify-content:center" title="Not enough teams have a value for this category yet">—</div><div class="roto-dist-label">${esc(s.key)}</div></div>`;
+    const pct=v=>(Math.max(0,Math.min(1,v))*100).toFixed(1)+'%';
+    const marks=[];
+    if(s.mine){
+      const minePos=s.norm(s.mine.value);
+      if(s.ahead){
+        const p=s.norm(s.ahead.value);
+        marks.push(`<div class="roto-dist-ribbon ahead" style="bottom:${pct(minePos)};height:calc(${pct(p)} - ${pct(minePos)})"></div>`);
+        marks.push(`<div class="roto-dist-mark ahead" style="bottom:${pct(p)}" title="${esc(s.ahead.name)}">${esc(fmtCatValue(s.key,s.ahead.value))}</div>`);
+      }
+      if(s.behind){
+        const p=s.norm(s.behind.value);
+        marks.push(`<div class="roto-dist-ribbon behind" style="bottom:${pct(p)};height:calc(${pct(minePos)} - ${pct(p)})"></div>`);
+        marks.push(`<div class="roto-dist-mark behind" style="bottom:${pct(p)}" title="${esc(s.behind.name)}">${esc(fmtCatValue(s.key,s.behind.value))}</div>`);
+      }
+    }
+    s.others.forEach(e=>marks.push(`<div class="roto-dist-tick" style="bottom:${pct(s.norm(e.value))}" title="${esc(e.name)}: ${esc(fmtCatValue(s.key,e.value))}"></div>`));
+    if(s.mine)marks.push(`<div class="roto-dist-mine${s.tiedWith.length?' tied':''}" style="bottom:${pct(s.norm(s.mine.value))}" title="${s.tiedWith.length?'Tied with '+s.tiedWith.map(e=>e.name).join(', '):'Your team'}">${esc(fmtCatValue(s.key,s.mine.value))}</div>`);
+    return `<div class="roto-dist-track"><div class="roto-dist-endlabel">${esc(fmtCatValue(s.key,s.best.value))}</div><div class="roto-dist-bar">${marks.join('')}</div><div class="roto-dist-endlabel">${esc(fmtCatValue(s.key,s.worst.value))}</div><div class="roto-dist-label" title="${esc(s.label)}">${esc(s.key)}</div></div>`;
+  }).join('')+'</div>';
+}
+// Real season-to-date stats per team per category don't exist in this app
+// yet -- that needs a live Yahoo league-standings pull, a separate piece of
+// work (tracked in FEEDBACK.md), not something to fake with projected
+// numbers relabeled as "actual".
+function rotoDistCurrentData(){ return null; }
+function renderRotoDistanceChart(model,team){
+  const mode=el('rotoDistMode');mode.value=ROTO_DIST_MODE;
+  mode.onchange=()=>{ROTO_DIST_MODE=mode.value;renderRotoDistanceChart(ROTO_LAST_MODEL,model.teams.find(t=>t.id===el('rotoPlanTeam').value));};
+  const status=el('rotoDistStatus'),chart=el('rotoDistChart');
+  if(ROTO_DIST_MODE==='current'){
+    const current=rotoDistCurrentData();
+    if(!current){
+      status.textContent='Actual season-to-date standings aren’t connected yet for this league -- this needs a live Yahoo standings pull that hasn’t been built. Showing Projection instead.';
+      chart.innerHTML=rotoDistanceChartHtml(model.standings,model.categories,team.id);
+      return;
+    }
+    status.textContent='Actual season-to-date standings.';
+    chart.innerHTML=rotoDistanceChartHtml(current.standings,current.categories,team.id);
+    return;
+  }
+  status.textContent='Projected full-season standings (same model as the table above).';
+  chart.innerHTML=rotoDistanceChartHtml(model.standings,model.categories,team.id);
 }
 function renderRotoForecast(){
   const card=el('rotoForecastCard');if(!card)return;
@@ -118,11 +226,13 @@ function renderRotoForecast(){
   el('rotoForecastStatus').textContent=(model.snapshot?'Yahoo roster snapshot · '+new Date(model.snapshot.fetchedAt).toLocaleString():'Current draft / mock rosters')+' · '+projection+'. '+warnings.join(' ');
   el('rotoForecastMethod').textContent=`Full-season capacity estimate; ${LEAGUE.lineupPeriod==='weekly'?'weekly':'daily'} lineup assumption. ${model.cap} games per starting spot${LEAGUE.maxGamesPlayed?' (league cap)':' (season opportunity, not a league cap)'}. A legal primary lineup contributes its planned starts; rostered bench players can additionally fill ${Math.round(model.coverage*100)}% of whatever capacity the primary lineup leaves open ("Bench fill GP" below) -- bench-fill games count exactly the same toward standings as primary ones; it is a breakdown of how a game got counted, never a discount on it. The ${Math.round(model.coverage*100)}% is this model's single assumption for how often a correctly-positioned bench player is actually available to backfill an opening in practice, not a per-player guarantee -- raise it to 100% to assume perfect backfill instead. Each player has one GP budget across all eligible positions. Shooting percentages pool attempts; hockey GAA is games-weighted and SV% pools shots. All actual scoring categories count equally, including punted categories and TO. This is not a calendar forecast or banked-actuals-plus-remaining-season forecast; no unrostered replacements are assumed.`;
   el('rotoStandingsTable').innerHTML=rotoStandingsTableHtml(model);
+  wireRotoStandingsSort(el('rotoStandingsTable'),renderRotoForecast);
   const select=el('rotoPlanTeam'),wanted=model.teams.some(t=>t.id===ROTO_FORECAST.team)?ROTO_FORECAST.team:model.teams.find(t=>t.mine)?.id;
   select.innerHTML=model.teams.map(t=>`<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('');
   if(model.teams.some(t=>t.id===wanted))select.value=wanted;
   select.onchange=()=>{ROTO_FORECAST.team=select.value;renderRotoForecast();saveSetup();};
   const team=model.teams.find(t=>t.id===select.value);if(!team)return;
+  renderRotoDistanceChart(model,team);
   el('rotoPositionUsage').textContent=team.usage.map(s=>`${s.key}: ${fmt(s.used)} / ${s.capacity} projected games`).join(' · ');
   // Lineup Budget: this is the one number that's always exact and never
   // depends on how the allocator split anything across slots or bench fill
