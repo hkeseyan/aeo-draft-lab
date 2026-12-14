@@ -116,7 +116,7 @@ function renderRotoForecast(){
   if(SPORT.id==='nba'&&!model.seasonEndDate)warnings.push('No season end date set for this league (Leagues tab) -- Lineup Budget is showing games remaining in the full NBA season, not this fantasy league’s.');
   const projection=SPORT.id==='nba'?('NBA pool '+(profile.poolDataRevision||'embedded prior')+(isNbaRotoAuction()?' · injury/role review '+NBA_ROTO_REVIEW.asOf:'')):'NHL embedded projection prior';
   el('rotoForecastStatus').textContent=(model.snapshot?'Yahoo roster snapshot · '+new Date(model.snapshot.fetchedAt).toLocaleString():'Current draft / mock rosters')+' · '+projection+'. '+warnings.join(' ');
-  el('rotoForecastMethod').textContent=`Full-season capacity estimate; ${LEAGUE.lineupPeriod==='weekly'?'weekly':'daily'} lineup assumption. ${model.cap} games per starting spot${LEAGUE.maxGamesPlayed?' (league cap)':' (season opportunity, not a league cap)'}. A legal primary lineup contributes its projected GP; rostered bench players can fill ${Math.round(model.coverage*100)}% of the uncovered capacity. Each player has one GP budget across all eligible positions. Shooting percentages pool attempts; hockey GAA is games-weighted and SV% pools shots. All actual scoring categories count equally, including punted categories and TO. This is not a calendar forecast or banked-actuals-plus-remaining-season forecast; no unrostered replacements are assumed.`;
+  el('rotoForecastMethod').textContent=`Full-season capacity estimate; ${LEAGUE.lineupPeriod==='weekly'?'weekly':'daily'} lineup assumption. ${model.cap} games per starting spot${LEAGUE.maxGamesPlayed?' (league cap)':' (season opportunity, not a league cap)'}. A legal primary lineup contributes its planned starts; rostered bench players can additionally fill ${Math.round(model.coverage*100)}% of whatever capacity the primary lineup leaves open ("Bench fill GP" below) -- bench-fill games count exactly the same toward standings as primary ones; it is a breakdown of how a game got counted, never a discount on it. The ${Math.round(model.coverage*100)}% is this model's single assumption for how often a correctly-positioned bench player is actually available to backfill an opening in practice, not a per-player guarantee -- raise it to 100% to assume perfect backfill instead. Each player has one GP budget across all eligible positions. Shooting percentages pool attempts; hockey GAA is games-weighted and SV% pools shots. All actual scoring categories count equally, including punted categories and TO. This is not a calendar forecast or banked-actuals-plus-remaining-season forecast; no unrostered replacements are assumed.`;
   el('rotoStandingsTable').innerHTML=rotoStandingsTableHtml(model);
   const select=el('rotoPlanTeam'),wanted=model.teams.some(t=>t.id===ROTO_FORECAST.team)?ROTO_FORECAST.team:model.teams.find(t=>t.mine)?.id;
   select.innerHTML=model.teams.map(t=>`<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('');
@@ -124,6 +124,16 @@ function renderRotoForecast(){
   select.onchange=()=>{ROTO_FORECAST.team=select.value;renderRotoForecast();saveSetup();};
   const team=model.teams.find(t=>t.id===select.value);if(!team)return;
   el('rotoPositionUsage').textContent=team.usage.map(s=>`${s.key}: ${fmt(s.used)} / ${s.capacity} projected games`).join(' · ');
+  // Lineup Budget: this is the one number that's always exact and never
+  // depends on how the allocator split anything across slots or bench fill
+  // -- the roster's total planned player-games vs. the roster's total
+  // season-long slot capacity. Once the total is over capacity, Unfilled is
+  // already pinned at (or near) 0 and changing any single player won't move
+  // it -- that's a roster-wide fact, not something to chase player by player.
+  const plannedTotal=team.players.reduce((s,p)=>s+p.games,0),slotCapacity=team.usage.reduce((s,u)=>s+u.capacity,0),over=plannedTotal-slotCapacity;
+  el('rotoGamesBudget').innerHTML=over>0.05
+    ?`<b class="val-bad">${fmt(over)} games over budget.</b> This roster's players are planned for ${fmt(plannedTotal)} total games, but these lineup slots can only use ${fmt(slotCapacity)} all season. Past that point, cutting any one player's plan won't move Unfilled -- someone else with spare capacity backfills it. Cut the roster-wide total, not one player, if you want Unfilled to move.`
+    :`${fmt(slotCapacity-plannedTotal)} games of season-long slot capacity still open (planned ${fmt(plannedTotal)} of ${fmt(slotCapacity)}).`;
   // Lineup Budget: "Remaining" is the hard, schedule-derived cap (read-only,
   // shrinks on its own as games get played -- nothing to persist for that
   // part). "Planned starts" is the editable, separate number of those games
@@ -134,7 +144,7 @@ function renderRotoForecast(){
   // room to honor it in full, red means roster crowding is already cutting
   // this player's starts -- the same max-flow allocation the standings use,
   // not a separate judgment call.
-  el('rotoPlayerGames').innerHTML='<thead><tr><th>Player</th><th>Remaining</th><th>Planned starts</th><th>Counted GP</th><th>Bench fill GP</th><th>Position allocation</th></tr></thead><tbody>'+team.players.map(p=>{
+  el('rotoPlayerGames').innerHTML='<thead><tr><th>Player</th><th>Remaining</th><th>Planned starts</th><th title="Total games this player actually contributes to the standings -- already includes Bench fill GP, not separate from it">Counted GP</th><th title="The portion of Counted GP (at left) that came from bench backfill rather than a primary starting spot. Still fully counted -- not games lost or sitting idle.">Bench fill GP</th><th>Position allocation</th></tr></thead><tbody>'+team.players.map(p=>{
     const ratio=p.games>0?p.countedGames/p.games:1;
     const rowColor=p.games<=0?'':ratio>=.95?'background:rgba(34,197,94,.12)':ratio>=.6?'background:rgba(245,158,11,.14)':'background:rgba(239,68,68,.14)';
     const remaining=SPORT.id==='nba'?(p.scheduleCap!=null?p.scheduleCap:null):null;
