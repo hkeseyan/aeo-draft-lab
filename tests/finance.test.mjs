@@ -92,6 +92,8 @@ assert.equal(summarizeFinance(ledger).payouts[0].duesOpenCents, 5000);
 
 const contact = { ...ledger.participants[0], aliases: '=CONCAT("test","name")', notes: 'Line one,\nline two' };
 assert.deepEqual(readFinanceCsv('A title,\r\n,' + financeCsv('participants', [contact]).replaceAll('\r\n', '\r\n,')), ['participants', [contact]]);
+const txCsv = financeCsv('transactions', [ledger.transactions[0]]);
+assert.equal(readFinanceCsv(txCsv.replace('2026-01-20', '1/20/2026'))[1][0].date, '2026-01-20');
 assert.equal(centsFromDollars('15.01'), 1501);
 assert.throws(() => centsFromDollars('0.005'), /decimal places/);
 
