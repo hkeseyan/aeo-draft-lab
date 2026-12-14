@@ -106,6 +106,18 @@ assert.equal(ev('ROTO_FORECAST.source'),'yahoo');
 assert.equal(ev('JSON.stringify(auctionPicks)'),beforePicks);
 assert.match(w.document.querySelector('#rotoForecastStatus').textContent,/Yahoo roster snapshot/);
 assert.equal(w.document.querySelectorAll('#rotoPlayerGames tbody tr').length,3);
+
+// Lineup Budget: a roster-wide "games over/open" total, independent of how
+// the allocator split anything across slots or bench fill -- the one number
+// that's always exact and explains why one player's edit can stop moving
+// Unfilled once the whole roster is over capacity.
+const plannedTotal=ev('ROTO_LAST_MODEL.teams.find(t=>t.id==="live-a").players.reduce((s,p)=>s+p.games,0)');
+const slotCapacity=ev('ROTO_LAST_MODEL.teams.find(t=>t.id==="live-a").usage.reduce((s,u)=>s+u.capacity,0)');
+const budgetText=w.document.querySelector('#rotoGamesBudget').textContent;
+const delta=Math.abs(plannedTotal-slotCapacity).toFixed(1);
+if(plannedTotal>slotCapacity+0.05){assert.match(budgetText,/games over budget/);assert.ok(budgetText.includes(delta),`expected ${delta} over in "${budgetText}"`);}
+else{assert.match(budgetText,/season-long slot capacity still open/);assert.ok(budgetText.includes(delta),`expected ${delta} open in "${budgetText}"`);}
+
 const input=w.document.querySelector('[data-roto-gp="n.2"]');input.value='20';input.dispatchEvent(new w.Event('change'));
 assert.equal(ev('ROTO_FORECAST.games["live-a|n.2"]'),20);
 await new Promise(r=>setTimeout(r,700));
