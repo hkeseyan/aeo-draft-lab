@@ -61,7 +61,8 @@ function rotoForecastInput(){
       // that team's schedule has loaded, or for sports without this yet (NHL).
       const scheduleCap=SPORT.id==='nba'?nbaGamesRemaining(p.team,profile.seasonEndDate):null;
       const playerCap=scheduleCap!=null?Math.min(horizon,scheduleCap):horizon;
-      const games=typeof override==='number'&&Number.isFinite(override)?Math.max(0,Math.min(playerCap,override)):Math.max(0,Math.min(playerCap,gp));
+      const manualPlan=typeof override==='number'&&Number.isFinite(override);
+      const games=manualPlan?Math.max(0,Math.min(playerCap,override)):Math.max(0,Math.min(playerCap,gp));
       const st={...(p.st||{})};
       if(SPORT.id==='nhl'&&nhlCatGroup(p)==='goalie'){
         st._shotsAgainst=(+st.sv||0)+(+st.ga||0);
@@ -72,7 +73,7 @@ function rotoForecastInput(){
       Object.keys(st).forEach(k=>{st[k]=gp>0?Number(st[k])*games/gp:0;});
       const positions=row.pos?row.pos.split(/[\/,]/).map(x=>x.trim().toUpperCase()):null;
       const eligibleSlots=slots.filter(s=>positions?(positions.includes(s.key)||(slotGroup(s.key)||[]).some(pos=>positions.includes(pos))):playerFillsPos(p,s.key)).map(s=>s.key);
-      return [{id,name:p.name,team:p.team||'',games,sourceGames:gp,cap:playerCap,scheduleCap,stats:st,eligibleSlots,group:SPORT.id==='nba'?'player':nhlCatGroup(p),priority:100/Math.sqrt(p.myRank||p.ecr||p.adp||999),status:row.status||p.review?.status||'',rosterSlot:row.roster_slot||''}];
+      return [{id,name:p.name,team:p.team||'',games,forced:manualPlan,sourceGames:gp,cap:playerCap,scheduleCap,stats:st,eligibleSlots,group:SPORT.id==='nba'?'player':nhlCatGroup(p),priority:100/Math.sqrt(p.myRank||p.ecr||p.adp||999),status:row.status||p.review?.status||'',rosterSlot:row.roster_slot||''}];
     });
     return {...t,players,partial:t.players.length<(LEAGUE.rosterSize||LEAGUE.rounds),unmatched:t.players.length-players.length};
   });
