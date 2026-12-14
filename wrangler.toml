@@ -21,6 +21,14 @@ run_worker_first = ["/api/*", "/auth/*", "/oauth/*", "/.well-known/*", "/mcp"]
 binding = "MOCKS"
 id = "1d439dfe62f1412da95101491c170cef"
 
+[[durable_objects.bindings]]
+name = "FINANCE_LEDGER"
+class_name = "FinanceLedger"
+
+[[migrations]]
+tag = "finance-ledger-v1"
+new_sqlite_classes = ["FinanceLedger"]
+
 # Optional: restrict mock history to a single shared secret.
 # Set with `npx wrangler secret put AUTH_TOKEN` (do not put real secrets in this file).
 # [vars]

@@ -939,8 +939,11 @@
   <!-- COMMISH -->
   <section class="view" id="view-commish">
     <div class="card">
-      <h2>Commissioner mode</h2>
-      <p class="small muted">Per-league membership tracking — returning status, dues, contact info. Separate from Teams & Keepers (that's rosters/keepers; this is league administration). Saves to the cloud per league, same as everything else.</p>
+      <h2>League accounting</h2>
+      <div id="leagueFinance"></div>
+    </div>
+    <details class="card">
+      <summary>Current league membership and previous dues totals</summary>
       <div class="scroll">
         <table style="width:100%;border-collapse:collapse">
           <thead><tr class="small muted">
@@ -955,7 +958,7 @@
         </table>
       </div>
       <div class="small muted" id="commishStatus" style="margin-top:8px"></div>
-    </div>
+    </details>
   </section>
 </main>
 <script src="/auction-values.js"></script>
@@ -9477,43 +9480,73 @@ async function restoreBackup(ts){
 async function apiSetup(method,body,leagueId=CURRENT_LEAGUE_ID){const r=await fetch('/api/setup?league='+encodeURIComponent(leagueId),{method,headers:{'Content-Type':'application/json',...(typeof tokenHdr==='function'?tokenHdr():{})},body:body?JSON.stringify(body):undefined});if(!r.ok)throw new Error('HTTP '+r.status);const t=await r.text();return t?JSON.parse(t):null;}
 
 // ---------- COMMISH (membership: returning/dues/contact) ----------
-let COMMISH={};
-async function apiCommish(method,body){const r=await fetch('/api/commish?league='+encodeURIComponent(CURRENT_LEAGUE_ID),{method,headers:{'Content-Type':'application/json',...tokenHdr()},body:body?JSON.stringify(body):undefined});if(!r.ok)throw new Error('HTTP '+r.status);const t=await r.text();return t?JSON.parse(t):null;}
+let COMMISH=Object.create(null);
+async function apiCommish(method,body,leagueId=CURRENT_LEAGUE_ID){const r=await fetch('/api/commish?league='+encodeURIComponent(leagueId),{method,headers:{'Content-Type':'application/json',...tokenHdr()},body:body?JSON.stringify(body):undefined});if(!r.ok)throw new Error('HTTP '+r.status);const t=await r.text();return t?JSON.parse(t):null;}
+let financePanel;
+async function showLeagueFinance(){
+  const node=el('leagueFinance');
+  if(!node)return;
+  if(!ME.signedIn){node.textContent='Sign in as the administrator to open league accounting.';return;}
+  try{
+    if(!financePanel){
+      const {mountLeagueFinance}=await import('/league-finance-ui.js');
+      financePanel ||= mountLeagueFinance(node,{
+        headers:tokenHdr,
+        currentLeague:()=>LEAGUES[CURRENT_LEAGUE_ID],
+        snapshot:async id=>{
+          const r=await fetch('/api/league-data?league='+encodeURIComponent(id),{headers:tokenHdr()});
+          if(r.status===404)return null;
+          if(!r.ok)throw new Error('Could not read the saved league snapshot.');
+          return r.json();
+        }
+      });
+    }
+    await financePanel.load();
+  }catch(e){node.textContent=e.message;}
+}
 function commishRowFor(owner){ return COMMISH[owner]=COMMISH[owner]||{returning:'unsure',duesOwed:0,duesPaid:0,contact:'',notes:''}; }
 function renderCommish(){
   const tb=el('commishTable'); if(!tb)return;
+  if(ACTIVE_PAGE==='commish')showLeagueFinance();
+  const safe=value=>String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[ch]);
   tb.innerHTML=OWNERS.map(owner=>{
     const r=commishRowFor(owner);
+    const ownerText=safe(owner);
     return `<tr>
-      <td>${owner===ME_OWNER?'★ ':''}${owner}</td>
-      <td style="text-align:center"><select data-cm-returning="${owner}">
+      <td>${owner===ME_OWNER?'★ ':''}${ownerText}</td>
+      <td style="text-align:center"><select data-cm-returning="${ownerText}">
         <option value="yes" ${r.returning==='yes'?'selected':''}>Yes</option>
         <option value="no" ${r.returning==='no'?'selected':''}>No</option>
         <option value="unsure" ${r.returning==='unsure'?'selected':''}>Unsure</option>
       </select></td>
-      <td style="text-align:center"><input type="number" min="0" step="1" data-cm-owed="${owner}" value="${r.duesOwed}" style="width:70px"></td>
-      <td style="text-align:center"><input type="number" min="0" step="1" data-cm-paid="${owner}" value="${r.duesPaid}" style="width:70px"></td>
-      <td><input type="text" data-cm-contact="${owner}" value="${r.contact}" placeholder="email/phone" style="width:100%"></td>
-      <td><input type="text" data-cm-notes="${owner}" value="${r.notes}" placeholder="" style="width:100%"></td>
+      <td style="text-align:center">${Number(r.duesOwed)||0}</td>
+      <td style="text-align:center">${Number(r.duesPaid)||0}</td>
+      <td><input type="text" data-cm-contact="${ownerText}" value="${safe(r.contact)}" placeholder="email/phone" style="width:100%"></td>
+      <td><input type="text" data-cm-notes="${ownerText}" value="${safe(r.notes)}" placeholder="" style="width:100%"></td>
     </tr>`;
   }).join('');
   tb.querySelectorAll('[data-cm-returning]').forEach(inp=>inp.onchange=()=>{commishRowFor(inp.dataset.cmReturning).returning=inp.value; saveCommish();});
-  tb.querySelectorAll('[data-cm-owed]').forEach(inp=>inp.onchange=()=>{commishRowFor(inp.dataset.cmOwed).duesOwed=+inp.value||0; saveCommish();});
-  tb.querySelectorAll('[data-cm-paid]').forEach(inp=>inp.onchange=()=>{commishRowFor(inp.dataset.cmPaid).duesPaid=+inp.value||0; saveCommish();});
   tb.querySelectorAll('[data-cm-contact]').forEach(inp=>inp.onchange=()=>{commishRowFor(inp.dataset.cmContact).contact=inp.value; saveCommish();});
   tb.querySelectorAll('[data-cm-notes]').forEach(inp=>inp.onchange=()=>{commishRowFor(inp.dataset.cmNotes).notes=inp.value; saveCommish();});
 }
-let _commishSaveT=null;
+const commishSaveTimers=new Map();
 function saveCommish(){
   if(!canSave())return;
-  if(_commishSaveT)clearTimeout(_commishSaveT);
-  _commishSaveT=setTimeout(async()=>{
-    try{ await apiCommish('PUT',COMMISH); const s=el('commishStatus'); if(s)s.textContent='☁ Saved '+new Date().toLocaleTimeString(); }
-    catch(e){ const s=el('commishStatus'); if(s)s.textContent='⚠ Not saved to cloud: '+e.message; }
-  },600);
+  const leagueId=CURRENT_LEAGUE_ID, records=structuredClone(COMMISH);
+  clearTimeout(commishSaveTimers.get(leagueId));
+  commishSaveTimers.set(leagueId,setTimeout(async()=>{
+    commishSaveTimers.delete(leagueId);
+    const s=el('commishStatus');
+    try{ await apiCommish('PUT',records,leagueId); if(s&&leagueId===CURRENT_LEAGUE_ID)s.textContent='☁ Saved '+new Date().toLocaleTimeString(); }
+    catch(e){ if(s&&leagueId===CURRENT_LEAGUE_ID)s.textContent='⚠ Not saved to cloud: '+e.message; }
+  },600));
 }
 async function loadCommish(){
-  try{ COMMISH=await apiCommish('GET')||{}; }catch(e){ COMMISH={}; }
+  const leagueId=CURRENT_LEAGUE_ID;
+  let saved;
+  try{ saved=await apiCommish('GET'); }catch(e){}
+  if(leagueId!==CURRENT_LEAGUE_ID)return;
+  COMMISH=Object.assign(Object.create(null),saved);
   renderCommish();
 }
 let _saveT=null;

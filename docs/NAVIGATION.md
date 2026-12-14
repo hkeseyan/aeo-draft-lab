@@ -9,6 +9,8 @@ The app has two navigation levels. The first selects an area of work; the second
 | Commissioner | Leagues; Members & dues; Data |
 | Tools | Overview; Player Ranker (NFL) |
 
+**Commissioner → Members & dues** includes [league accounting](LEAGUE_FINANCE.md) for commissioner finances and the administrator’s personal portfolio. The ledger spans league seasons. The selected Draft Lab league supplies team names when mapping a roster.
+
 Trade Lab and H2H matchup projections have clearly marked planned pages. No new valuation or matchup engine is implied by those navigation entries. Draft Trades continues editing keeper rights, draft rosters and draft-pick ownership; it does not submit in-season player trades. Player Ranker retains its existing private NFL preference ledger; community aggregation and additional sports are separate future work. Tools Overview can open the existing NFL ranker from another sport, explicitly switching to NFL.
 
 ## In-season roto
