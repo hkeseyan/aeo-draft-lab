@@ -64,6 +64,13 @@ export function readFinanceCsv(text) {
     if (!id?.trim()) throw new Error('Missing record ID in CSV row ' + (index + 1));
     const entries = fields.map((key, i) => {
       const value = input[i];
+      if (key === 'date') {
+        const usDate = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(value.trim());
+        if (usDate) {
+          const [, month, day, year] = usDate;
+          return [key, [year, month.padStart(2, '0'), day.padStart(2, '0')].join('-')];
+        }
+      }
       if (!key.endsWith('Cents')) return [key, escapedFormula.test(value) ? value.slice(1) : value];
       if (!value) return [key, null];
       if (!/^\d+$/.test(value)) throw new Error('Use integer cents in CSV row ' + (index + 1));
