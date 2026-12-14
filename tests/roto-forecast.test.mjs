@@ -16,6 +16,18 @@ assert.equal(t.games,153.5);
 assert.equal(t.values.PTS,1535);
 assert.equal(t.values['FG%'],.5);
 assert.ok(t.usage.every(s=>s.used<=s.capacity));
+
+// Lineup Budget: a deliberate manual plan (forced) is the user's own choice
+// of who starts, not just a soft availability cap -- it must outrank the
+// market-priority ordering that otherwise decides the legal lineup, or
+// setting a planned-starts number for a lower-priority player has no way to
+// ever change anything, which is exactly the bug this guards against.
+let forcedWins=R.projectTeam({id:'forced-wins',players:[player('highpri',['G'],30,50),{...player('planned',['G'],30,5),forced:true}]},[slot('G',1)],cats,0);
+assert.equal(forcedWins.players.find(p=>p.id==='planned').countedGames,30,'a forced manual plan outranks an unforced higher-priority player');
+assert.equal(forcedWins.players.find(p=>p.id==='highpri').countedGames,0);
+let unforced=R.projectTeam({id:'priority-still-decides',players:[player('highpri',['G'],30,50),player('planned',['G'],30,5)]},[slot('G',1)],cats,0);
+assert.equal(unforced.players.find(p=>p.id==='highpri').countedGames,30,'priority alone still decides when neither player has a manual plan');
+assert.equal(unforced.players.find(p=>p.id==='planned').countedGames,0);
 assert.ok(t.players.every(p=>p.countedGames<=p.games));
 const pooled=R.projectTeam({id:'pooled',players:[player('best',['C'],84,20),player('second',['C'],84,10)]},[slot('C',2,82)],cats,1);
 assert.equal(pooled.games,164);

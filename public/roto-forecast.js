@@ -13,7 +13,13 @@
     const add=(u,v,cap,cost)=>{const a={to:v,rev:g[v].length,cap,cost,initial:cap},b={to:u,rev:g[u].length,cap:0,cost:-cost};g[u].push(a);g[v].push(b);return a;};
     players.forEach((p,i)=>{
       add(s,i,Math.max(0,num(limits[p.id])),0);
-      slots.forEach((sl,j)=>{if(p.eligibleSlots.includes(sl.key)){const e=add(i,n+j,1e6,1000+Math.max(-100,Math.min(100,num(p.priority))));edges.push({p,sl,e});}});
+      // A deliberate manual plan (p.forced -- the user explicitly set this
+      // player's games, not the market-ranked default) always outranks the
+      // market-priority ordering below, in every pass this feeds (the legal
+      // starting lineup, the primary fill and bench replacement alike) --
+      // not just a soft cap on availability. Priority alone still decides
+      // ties among several forced players, or among non-forced ones.
+      slots.forEach((sl,j)=>{if(p.eligibleSlots.includes(sl.key)){const e=add(i,n+j,1e6,1000+(p.forced?1e4:0)+Math.max(-100,Math.min(100,num(p.priority))));edges.push({p,sl,e});}});
     });
     slots.forEach((sl,j)=>add(n+j,t,Math.max(0,num(sl.capacity)),0));
     for(let iter=0;iter<(n+m+1)*4;iter++){
