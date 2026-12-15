@@ -218,6 +218,7 @@
   <h1 id="leagueTitle">🏈 AEO-Keepers · Draft Lab</h1>
   <span class="sportbar" id="sportBar"></span>
   <select id="leagueSelect"></select>
+  <label class="small muted" id="showMockLeaguesWrap" style="display:none;align-items:center;gap:4px;cursor:pointer" title="Practice/mock leagues are hidden from this list by default"><input type="checkbox" id="showMockLeagues"> Mocks</label>
   <span class="tag" id="leagueTag1">12-team · Half-PPR · Snake · Slot 6</span>
   <span class="tag" id="leagueTag2">Draft Sep 8 · Keepers Sep 1</span>
   <span class="seedwarn" id="seedWarn">⚠ Baseline ranking (SEED) — replace with FantasyPros/Yahoo ADP in the Data tab</span>
@@ -879,6 +880,7 @@
         <label class="small">Draft type <select id="lgDraftType"><option value="snake">Snake</option><option value="linear">Linear (no snake)</option><option value="auction">Auction</option></select></label>
         <label class="small"><input type="checkbox" id="lgSuperflex"> Superflex</label>
         <label class="small" title="Only official drafted leagues count toward cross-league player exposure. Mocks and reference profiles do not."><input type="checkbox" id="lgOfficialDraft"> Official drafted league</label>
+        <label class="small" title="A practice/mock league with no real stakes, not an actual league you're playing in. Hidden from the header league switcher by default -- toggle 'Mocks' there to see it."><input type="checkbox" id="lgMock"> Mock / practice league</label>
       </div>
       <div class="row" style="margin-top:8px">
         <label class="small">League type <select id="lgLeagueType">
@@ -3622,7 +3624,7 @@ const LEAGUES_DEFAULT = {
   },
   'yahoo-nhl-public-roto': {
     id:'yahoo-nhl-public-roto', name:'Yahoo Public Prize NHL — Rotisserie (12-team reference)', sport:'nhl', platform:'yahoo',
-    leagueType:'redraft', draftType:'snake', superflex:false, officialDraft:false,
+    leagueType:'redraft', draftType:'snake', superflex:false, officialDraft:false, mock:true,
     referenceDataRevision:'yahoo-prize-2026-09-26-12-team-v1',
     teams:YAHOO_NHL_PRIZE_TEAMS, rounds:16, rosterSize:16, irSlots:2, mySlot:1,
     scoringLabel:'Rotisserie', draftDateLabel:'TBD', keeperDeadlineLabel:'—',
@@ -7794,7 +7796,7 @@ let editingLeagueId=null;
 let PENDING_LEAGUE_META={};
 function renderLeaguesTab(){
   const sel=el('leaguesList'); if(!sel)return;
-  sel.innerHTML=Object.values(LEAGUES).map(p=>`<option value="${p.id}">${p.name}</option>`).join('');
+  sel.innerHTML=Object.values(LEAGUES).map(p=>`<option value="${p.id}">${p.name}${p.mock?' (mock)':''}</option>`).join('');
   sel.value=LEAGUES[CURRENT_LEAGUE_ID]?CURRENT_LEAGUE_ID:(Object.keys(LEAGUES)[0]||'');
   if(sel.value)loadLeagueIntoForm(sel.value);
 }
@@ -7810,6 +7812,7 @@ function loadLeagueIntoForm(id){
   updateLgKeeperFieldsVisibility();
   el('lgSuperflex').checked=!!p.superflex;
   el('lgOfficialDraft').checked=!!p.officialDraft;
+  el('lgMock').checked=!!p.mock;
   el('lgScoring').value=p.scoringLabel||'';
   el('lgDraftDate').value=p.draftDateLabel||'';
   el('lgKeeperDeadline').value=p.keeperDeadlineLabel||'';
@@ -7971,6 +7974,7 @@ function collectLeagueForm(){
     leagueType: el('lgLeagueType').value,
     superflex: el('lgSuperflex').checked,
     officialDraft: el('lgOfficialDraft').checked,
+    mock: el('lgMock').checked,
     scoringLabel: el('lgScoring').value.trim()||'TBD',
     draftDateLabel: el('lgDraftDate').value.trim()||'TBD',
     keeperDeadlineLabel: el('lgKeeperDeadline').value.trim()||'TBD',
@@ -8006,7 +8010,7 @@ async function saveLeagueForm(){
     // stays selected/visible — renderLeaguesTab() would reset selection back to
     // whichever league is currently active in the header, clobbering what you just saved.
     const listSel=el('leaguesList');
-    if(listSel){ listSel.innerHTML=Object.values(LEAGUES).map(p=>`<option value="${p.id}">${p.name}</option>`).join(''); listSel.value=saved.id; }
+    if(listSel){ listSel.innerHTML=Object.values(LEAGUES).map(p=>`<option value="${p.id}">${p.name}${p.mock?' (mock)':''}</option>`).join(''); listSel.value=saved.id; }
     el('leaguesStatus').textContent='☁ Saved '+new Date().toLocaleTimeString();
     renderLeagueBackupHistory(saved.id);
     if(saved.id===CURRENT_LEAGUE_ID)applyLeagueProfile(saved.id);
@@ -8017,7 +8021,7 @@ function newLeagueForm(){
   el('lgName').value='New League'; el('lgTeams').value=12; el('lgRounds').value=16; el('lgDraftType').value='snake';
   if(el('lgSport')) el('lgSport').value=ACTIVE_SPORT;
   el('lgLeagueType').value='keeper'; updateLgKeeperFieldsVisibility();
-  el('lgSuperflex').checked=false; el('lgOfficialDraft').checked=false; el('lgScoring').value='TBD'; el('lgDraftDate').value='TBD';
+  el('lgSuperflex').checked=false; el('lgOfficialDraft').checked=false; el('lgMock').checked=false; el('lgScoring').value='TBD'; el('lgDraftDate').value='TBD';
   el('lgKeeperDeadline').value='TBD'; el('lgMaxKeepers').value=''; el('lgKeeperCostType').value='round'; el('lgSeasonEndDate').value='';
   el('lgMySlot').value=''; el('lgOwners').value=''; el('lgRostersRaw').value=''; el('lgPlayersCsv').value='';
   renderStartersInputs(ACTIVE_SPORT==='nfl'?{QB:1,RB:2,WR:2,TE:1,FLEX:1,K:1,DST:1}:{});
@@ -9594,12 +9598,29 @@ function renderHeader(){
 }
 let ACTIVE_SPORT='nfl';
 function leaguesForSport(sp){ return Object.values(LEAGUES).filter(p=>((p&&p.sport)||'nfl')===sp); }
+function showMockLeagues(){
+  try{ return localStorage.getItem('showMockLeagues')==='1'; }catch(e){ return false; }
+}
 function fillLeagueSelect(){
   const sel=el('leagueSelect'); if(!sel) return;
   // Scoped to the active sport — a flat list of every league across four sports
   // is unusable, and the sport bar is what switches between them.
   const list=leaguesForSport(ACTIVE_SPORT);
-  sel.innerHTML=(list.length?list:Object.values(LEAGUES)).map(p=>`<option value="${p.id}">${p.name}</option>`).join('');
+  const pool=list.length?list:Object.values(LEAGUES);
+  const showMocks=showMockLeagues();
+  const toggle=el('showMockLeaguesWrap');
+  if(toggle)toggle.style.display=pool.some(p=>p.mock)?'flex':'none';
+  const check=el('showMockLeagues');
+  if(check){ check.checked=showMocks; check.onchange=()=>{ try{localStorage.setItem('showMockLeagues',check.checked?'1':'0');}catch(e){} fillLeagueSelect(); }; }
+  // Mock/practice leagues are hidden from this everyday switcher by default --
+  // they're not real leagues, just drafting sandboxes -- grouped separately
+  // rather than mixed into the real list even when shown. The league you're
+  // actually sitting in right now never disappears out from under you, even
+  // if it's a mock one and the toggle is off.
+  const real=pool.filter(p=>!p.mock);
+  const mocks=pool.filter(p=>p.mock&&(showMocks||p.id===CURRENT_LEAGUE_ID));
+  const opt=p=>`<option value="${p.id}">${p.name}</option>`;
+  sel.innerHTML=real.map(opt).join('')+(mocks.length?`<optgroup label="Mock / practice leagues">${mocks.map(opt).join('')}</optgroup>`:'');
   // Rebuilding options resets a native select to its first entry. Apply the
   // active profile after the rebuild so the header never claims another league.
   if([...sel.options].some(option=>option.value===CURRENT_LEAGUE_ID))sel.value=CURRENT_LEAGUE_ID;
