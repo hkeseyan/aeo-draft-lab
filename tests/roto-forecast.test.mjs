@@ -211,6 +211,58 @@ w.document.querySelector('[data-roto-max="n.2"]').click();
 assert.equal(ev('ROTO_FORECAST.games["live-a|n.2"]'),5);
 assert.equal(w.document.querySelector('[data-roto-gp="n.2"]').value,'5.0');
 
+// Weekly-lineup roto (Fantrax: one lineup locked per Monday-Sunday period,
+// no shared season-long games budget -- user correction, 2026-12-15). Real
+// league, real roster names (trax50-nba-classic-12's own myRosterNames),
+// a synthetic-but-real schedule for two of them so the weeks-based math is
+// hand-verifiable, and the rest left unresolved to exercise the same
+// games-unit fallback the daily model already uses.
+ev('applyLeagueProfile("trax50-nba-classic-12")');
+await new Promise(r=>setTimeout(r,100));
+assert.equal(ev('ROTO_FORECAST.yahoo'),undefined,'a fresh league switch starts with no leftover scenario');
+const weeklySnapshot={source:'test',fetchedAt:'2026-12-15T00:00:00Z',teams:[
+  {id:'weekly-mine',name:'My weekly team',mine:true,players:[
+    {name:'Jayson Tatum',player_key:'w.1'},{name:'Karl-Anthony Towns',player_key:'w.2'},
+    {name:'LaMelo Ball',player_key:'w.3'},{name:'James Harden',player_key:'w.4'},{name:'Pascal Siakam',player_key:'w.5'}]},
+  {id:'weekly-rival',name:'Weekly rival',players:[{name:'Stephen Curry',player_key:'w.6'}]}]};
+ev(`ROTO_FORECAST.yahoo=${JSON.stringify(weeklySnapshot)};ROTO_FORECAST.source='yahoo';`);
+// 11 real game dates for BOS (Tatum) over 4 real calendar weeks -- any week
+// containing at least one of those dates counts, so this is deliberately
+// uneven (3,3,4,1) rather than a clean round number, the same way an NBA
+// team's actual week-to-week game count usually is.
+const mon=(d)=>{const x=new Date(d);x.setUTCDate(x.getUTCDate()+((8-x.getUTCDay())%7||7));return x;};
+const w1=mon(new Date());
+const addDays=(base,n)=>{const d=new Date(base);d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);};
+nbaSchedules={BOS:[0,2,4, 7,9,11, 14,16,18,20, 28].map(n=>addDays(w1,n))};
+ev('NBA_SCHEDULE={};renderRotoForecast()');
+await new Promise(r=>setTimeout(r,250));
+const weeklyModel=JSON.parse(ev('JSON.stringify(ROTO_LAST_MODEL)'));
+assert.equal(weeklyModel.weekly,true);
+assert.equal(w.document.getElementById('rotoBenchCoverageRow').style.display,'none','no probabilistic setting for a format with no probability to tune');
+assert.deepEqual([...w.document.querySelectorAll('#rotoPlayerGames thead th')].map(th=>th.textContent),
+  ['Player','Weeks remaining','Planned weeks','Counted GP','Bench fill GP','Position allocation']);
+const tatum=weeklyModel.teams.find(t=>t.mine).players.find(p=>p.name==='Jayson Tatum');
+assert.equal(tatum.weeksRemaining,4,'4 distinct Monday-Sunday weeks contain a BOS game');
+assert.ok(Math.abs(tatum.gamesPerWeek-11/4)<1e-9);
+assert.equal(tatum.plannedWeeks,4,'unset defaults to every remaining week, not a market-priority fraction');
+assert.ok(Math.abs(tatum.games-11)<1e-9,'4 planned weeks at 11 total games means his full schedule counts');
+const kat=weeklyModel.teams.find(t=>t.mine).players.find(p=>p.name==='Karl-Anthony Towns');
+assert.equal(kat.weeksRemaining,null,'schedule not provided for this team');
+assert.equal(kat.games,kat.sourceGames,'falls back to the flat games-unit model exactly like the daily case, not a misleading zero');
+const katInput=[...w.document.querySelectorAll('[data-roto-gp]')].find(i=>i.dataset.rotoGp==='w.2');
+assert.equal(Number(katInput.value),kat.sourceGames,'the fallback row shows real games, never "0 weeks planned"');
+// A manual plan of fewer weeks scales games down proportionally; Max resets
+// to every remaining week -- the exact weeks-unit equivalents of the daily
+// model's Planned-starts input and Max button.
+const tatumInput=[...w.document.querySelectorAll('[data-roto-gp]')].find(i=>i.dataset.rotoGp==='w.1');
+tatumInput.value='2';tatumInput.dispatchEvent(new w.Event('change'));
+assert.equal(ev('ROTO_FORECAST.weeks["weekly-mine|w.1"]'),2);
+assert.equal(ev('ROTO_FORECAST.games'),undefined,'weeks and games use separate storage -- the units never mix');
+const tatumAfter=JSON.parse(ev('JSON.stringify(ROTO_LAST_MODEL)')).teams.find(t=>t.mine).players.find(p=>p.name==='Jayson Tatum');
+assert.ok(Math.abs(tatumAfter.games-2*(11/4))<1e-9,'2 planned weeks at ~2.75 games/week');
+w.document.querySelector('[data-roto-max="w.1"]').click();
+assert.equal(ev('ROTO_FORECAST.weeks["weekly-mine|w.1"]'),4);
+
 ev('applyLeagueProfile("yahoo-nhl-public-roto")');
 assert.equal(ev('ROTO_FORECAST.source'),undefined,'league switches isolate scenarios');
 assert.equal(w.document.querySelector('#rotoForecastCard').style.display,'');
