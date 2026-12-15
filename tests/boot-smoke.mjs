@@ -189,8 +189,17 @@ ok &= check('no K/DST lateness rule in hockey', 'SPORT.lateRoundPositions.length
 ok &= check('scoring values carried onto LEAGUE', 'LEAGUE.scoring.sog', 0.9);
 ok &= check('weekly acquisition cap carried', 'LEAGUE.maxAcquisitionsPerWeek', 4);
 ok &= check('sport bar shows all three sports', () => w.document.getElementById('sportBar').children.length, 3);
-ok &= check('league dropdown scoped to the sport', () => [...w.document.getElementById('leagueSelect').options].map(o => o.value).join(','),
-  'yahoo-nhl-public,fantrax-nhl-weekly-points,trax50-classic-draft-76,yahoo-nhl-public-categories,yahoo-nhl-public-roto,public-points-league-1,public-points-league-2,yahoo-prize-cat-3175');
+// yahoo-nhl-public-roto is mock:true (a practice-draft placeholder, never a
+// real league) and the active league here is yahoo-nhl-public, so it's hidden
+// by default -- confirmed separately below, right after switching into it.
+ok &= check('league dropdown scoped to the sport, mock leagues hidden by default', () => [...w.document.getElementById('leagueSelect').options].map(o => o.value).join(','),
+  'yahoo-nhl-public,fantrax-nhl-weekly-points,trax50-classic-draft-76,yahoo-nhl-public-categories,public-points-league-1,public-points-league-2,yahoo-prize-cat-3175');
+ok &= check('mocks toggle appears for a sport that has one', () => w.document.getElementById('showMockLeaguesWrap').style.display, 'flex');
+ev('document.getElementById("showMockLeagues").checked=true; document.getElementById("showMockLeagues").onchange();');
+ok &= check('turning the toggle on brings the mock league back, grouped separately', () =>
+  [...w.document.getElementById('leagueSelect').querySelector('optgroup').children].map(o => o.value).join(','), 'yahoo-nhl-public-roto');
+ev('document.getElementById("showMockLeagues").checked=false; document.getElementById("showMockLeagues").onchange();');
+ok &= check('toggling back off hides it again', () => [...w.document.getElementById('leagueSelect').options].some(o => o.value === 'yahoo-nhl-public-roto'), false);
 ok &= check('position filter is hockey', () => [...w.document.getElementById('posFilter').options].map(o => o.value).join(','), 'ALL,C,LW,RW,D,G');
 ok &= check('tendency columns are hockey', () => [...w.document.getElementById('tendHead').children].map(x => x.textContent).join(','), 'Use,Owner,C,LW,RW,D,G');
 
@@ -470,6 +479,8 @@ ok &= check('team category rank is measured against the league',
 ok &= check('no errors in the category league', () => errors.slice(0, 3).join(' | '), v => v === '');
 ev('switchLeague("yahoo-nhl-public-roto")');
 await new Promise(r => setTimeout(r, 250));
+ok &= check('a mock league you actually switched into never disappears from the dropdown, toggle or not',
+  () => [...w.document.getElementById('leagueSelect').options].some(o => o.value === 'yahoo-nhl-public-roto'), true);
 ok &= check('Public Prize roto reference is 12 teams with blocks and 82-game cap',
   'LEAGUE.teams===12 && LEAGUE.scoringMode==="roto" && LEAGUE.categoryStats.skater.includes("BLK") && !LEAGUE.categoryStats.skater.includes("HIT") && LEAGUE.maxGamesPlayed===82', true);
 ok &= check('roto profile computes category replacement value',
