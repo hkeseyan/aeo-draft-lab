@@ -813,6 +813,22 @@ function collectYahooEntityNodes(value, entityName, found = []) {
   return found;
 }
 __name(collectYahooEntityNodes, "collectYahooEntityNodes");
+function extractYahooTeamStats(raw) {
+  return collectYahooEntityNodes(raw, "team").map((node) => {
+    const meta = flattenYahooMeta(node);
+    // Yahoo nests every team's category totals as "stat": [...] - an array of
+    // {stat_id, value} entries - so each match found by key "stat" must be
+    // flattened one level (it's the whole array, not one entry) before filtering.
+    const stats = [];
+    collectYahooEntityNodes(node, "stat").forEach((group) => {
+      (Array.isArray(group) ? group : [group]).forEach((s) => {
+        if (s && typeof s === "object" && s.stat_id != null) stats.push({ stat_id: String(s.stat_id), value: s.value });
+      });
+    });
+    return { team_key: meta.team_key || "", name: meta.name || "", mine: String(meta.is_owned_by_current_login || "") === "1", stats };
+  });
+}
+__name(extractYahooTeamStats, "extractYahooTeamStats");
 function yahooErrorDetails(error) {
   const message = String(error && error.message || error || "Yahoo source failed.");
   if (/Yahoo API 403/.test(message) && /not authorized to perform this action/i.test(message)) {
@@ -3069,6 +3085,48 @@ var worker_default = {
             settings, raw });
         } catch (e) {
           return J({ error: "Yahoo settings request failed: " + e.message }, 502);
+        }
+      }
+      if (path === "/api/yahoo/roto-team-stats") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        const key = url.searchParams.get("key") || "";
+        if (!/^\d+\.l\.\d+$/.test(key)) return J({ error: "invalid Yahoo league key" }, 400);
+        try {
+          const token = await getYahooAccessToken(env, kv, url);
+          if (!token) return J({ error: "Yahoo account not connected." }, 401);
+          // The batch form (all teams' category totals in one call) isn't documented
+          // by Yahoo, only inferred from a third-party wrapper, so it's tried first and
+          // verified by shape — any team missing its per-category stats falls back to
+          // one call per team, which is both documented and already used elsewhere here.
+          let batchRaw = null, batchErr = null;
+          try { batchRaw = await yahooJson(token, `league/${key}/teams/stats`); }
+          catch (e) { batchErr = String(e.message || e); }
+          let teams = batchRaw ? extractYahooTeamStats(batchRaw) : [];
+          let mode = "batch";
+          if (!teams.length || !teams.every((t) => t.stats.length)) {
+            mode = "per-team";
+            const teamsRaw = await yahooJson(token, `league/${key}/teams`);
+            const teamKeys = collectYahooEntities(teamsRaw, "team").filter((t) => t && t.team_key)
+              .map((t) => ({ key: t.team_key, name: t.name || "" }));
+            const rawByTeam = {};
+            teams = [];
+            for (const t of teamKeys) {
+              try {
+                const statsRaw = await yahooJson(token, `team/${t.key}/stats`);
+                rawByTeam[t.key] = statsRaw;
+                const [parsed] = extractYahooTeamStats(statsRaw);
+                teams.push({ team_key: t.key, name: t.name, mine: parsed ? parsed.mine : false, stats: parsed ? parsed.stats : [] });
+              } catch (teamErr) {
+                teams.push({ team_key: t.key, name: t.name, mine: false, stats: [], error: String(teamErr.message || teamErr) });
+              }
+            }
+            return J({ key, mode, teams, batchError: batchErr, rawByTeam });
+          }
+          return J({ key, mode, teams, raw: batchRaw });
+        } catch (e) {
+          return J({ error: "Yahoo team stats request failed: " + e.message }, 502);
         }
       }
       return J({ error: "not found" }, 404);
