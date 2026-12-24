@@ -153,13 +153,17 @@ assert.equal(w.document.querySelectorAll('#rotoDistChart .roto-dist-track').leng
 assert.equal(w.document.querySelectorAll('#rotoDistChart .roto-dist-mine').length,expectedMineTracks);
 assert.match(w.document.querySelector('#rotoDistStatus').textContent,/Projected full-season standings/);
 
-// "Current" (actual season-to-date) has no live Yahoo standings pull built
-// yet -- it must say so plainly and fall back to showing Projection, never
-// relabel projected numbers as actual.
+// "Current" (actual season-to-date) kicks off a live Yahoo standings fetch;
+// while it's in flight (and if it never resolves to real data, as here where
+// the fetch stub has no /api/roto-current case) it must say so plainly and
+// fall back to showing Projection, never relabel projected numbers as actual.
 const distMode=w.document.querySelector('#rotoDistMode');
 distMode.value='current';distMode.dispatchEvent(new w.Event('change'));
-assert.match(w.document.querySelector('#rotoDistStatus').textContent,/aren.t connected yet/);
-assert.equal(w.document.querySelectorAll('#rotoDistChart .roto-dist-track').length,expectedTracks,'falls back to the projection chart rather than an empty one');
+assert.match(w.document.querySelector('#rotoDistStatus').textContent,/Loading live standings/);
+assert.equal(w.document.querySelectorAll('#rotoDistChart .roto-dist-track').length,expectedTracks,'falls back to the projection chart rather than an empty one while loading');
+await new Promise(r=>setTimeout(r,50));
+assert.match(w.document.querySelector('#rotoDistStatus').textContent,/Live standings aren.t available/);
+assert.equal(w.document.querySelectorAll('#rotoDistChart .roto-dist-track').length,expectedTracks,'falls back to the projection chart rather than an empty one once unavailable');
 distMode.value='projection';distMode.dispatchEvent(new w.Event('change'));
 assert.match(w.document.querySelector('#rotoDistStatus').textContent,/Projected full-season standings/);
 

@@ -39,6 +39,7 @@ var inSeasonTicketKey = /* @__PURE__ */ __name((lg, id) => `inseasonTicket:${lg}
 var leagueSourceConfigKey = /* @__PURE__ */ __name((lg) => `leagueSource:${lg}`, "leagueSourceConfigKey");
 var leagueSnapshotKey = /* @__PURE__ */ __name((lg) => `leagueSnapshot:${lg}`, "leagueSnapshotKey");
 var auctionResultsKey = /* @__PURE__ */ __name((lg) => `auctionResults:${lg}`, "auctionResultsKey");
+var rotoCurrentKey = /* @__PURE__ */ __name((lg) => `rotoCurrent:${lg}`, "rotoCurrentKey");
 var rankingsKey = /* @__PURE__ */ __name((sport) => `rankings:${sport}`, "rankingsKey");
 var faabCalibrationKey = /* @__PURE__ */ __name((lg) => `faabCalibration:${lg}`, "faabCalibrationKey");
 var FAAB_CALIBRATION_VERSION = "off-with-their-heads-through-2026-09-30-v2";
@@ -816,13 +817,20 @@ __name(collectYahooEntityNodes, "collectYahooEntityNodes");
 function extractYahooTeamStats(raw) {
   return collectYahooEntityNodes(raw, "team").map((node) => {
     const meta = flattenYahooMeta(node);
-    // Yahoo nests every team's category totals as "stat": [...] - an array of
-    // {stat_id, value} entries - so each match found by key "stat" must be
-    // flattened one level (it's the whole array, not one entry) before filtering.
+    // A real team node carries BOTH team_stats (raw season category totals, what
+    // we want) and team_points (Yahoo's own precomputed 1..n roto rank per
+    // category, plus a "total") side by side - confirmed against a real league's
+    // response 2026-12-24. Both nest a "stat" key the same way, so collecting
+    // "stat" from the whole node (rather than from team_stats specifically)
+    // silently doubled every team's stats with team_points' rank values mixed in.
+    // Within team_stats, each category is "stat": [...] (an array of {stat_id,
+    // value} entries), so each match must be flattened one level before filtering.
     const stats = [];
-    collectYahooEntityNodes(node, "stat").forEach((group) => {
-      (Array.isArray(group) ? group : [group]).forEach((s) => {
-        if (s && typeof s === "object" && s.stat_id != null) stats.push({ stat_id: String(s.stat_id), value: s.value });
+    collectYahooEntityNodes(node, "team_stats").forEach((tsNode) => {
+      collectYahooEntityNodes(tsNode, "stat").forEach((group) => {
+        (Array.isArray(group) ? group : [group]).forEach((s) => {
+          if (s && typeof s === "object" && s.stat_id != null) stats.push({ stat_id: String(s.stat_id), value: s.value });
+        });
       });
     });
     return { team_key: meta.team_key || "", name: meta.name || "", mine: String(meta.is_owned_by_current_login || "") === "1", stats };
@@ -1174,6 +1182,76 @@ async function yahooDraftResultsSnapshot(env, kv, originUrl, profile, suppliedKe
   return { key, source: "Yahoo official draft results", fetchedAt: new Date().toISOString(), teams, results, count: results.length };
 }
 __name(yahooDraftResultsSnapshot, "yahooDraftResultsSnapshot");
+function yahooStatCategoryRows(node) {
+  if (!node || typeof node !== "object") return [];
+  if (node.stat && typeof node.stat === "object") return [node.stat];
+  return Object.values(node).flatMap(yahooStatCategoryRows);
+}
+__name(yahooStatCategoryRows, "yahooStatCategoryRows");
+// Mirrors YAHOO_NBA_CATS in public/index.html (validated there against real
+// Yahoo NBA settings when NBA league import was built) plus the two combined
+// "makes/attempts" display stats Yahoo uses to back FG%/FT% - confirmed
+// against a real league's settings on 2026-12-24 (display_name "FGM/A" /
+// "FTM/A", is_only_display_stat=1, never part of the scored category list).
+var YAHOO_NBA_CAT_BY_NAME = { "FG%": "FG%", "FT%": "FT%", "3PTM": "3PM", PTS: "PTS", REB: "REB", AST: "AST", ST: "STL", BLK: "BLK", TO: "TO" };
+var YAHOO_NBA_RATIO_BY_NAME = { "FGM/A": "FG%", "FTM/A": "FT%" };
+function yahooNbaStatIdMap(statCategoriesRaw) {
+  const catById = {}, ratioById = {};
+  yahooStatCategoryRows(statCategoriesRaw).forEach((r) => {
+    const name = String(r.display_name || r.name || "").toUpperCase().trim();
+    if (YAHOO_NBA_CAT_BY_NAME[name]) catById[String(r.stat_id)] = YAHOO_NBA_CAT_BY_NAME[name];
+    else if (YAHOO_NBA_RATIO_BY_NAME[name]) ratioById[String(r.stat_id)] = YAHOO_NBA_RATIO_BY_NAME[name];
+  });
+  return { catById, ratioById };
+}
+__name(yahooNbaStatIdMap, "yahooNbaStatIdMap");
+// Live season-to-date roto standings for the "Current" mode of the Distance-
+// from-Competition chart. Mirrors yahooDraftResultsSnapshot: a completed call
+// needing only the stored app-level token, usable from both the admin route
+// and the scheduled refresh. Returns only {id, name, mine, values} per team -
+// never the raw Yahoo payload, which carries manager emails and other PII.
+async function yahooRotoCurrentSnapshot(env, kv, originUrl, profile, suppliedKey) {
+  const token = await getYahooAccessToken(env, kv, originUrl);
+  if (!token) throw new Error("Yahoo account not connected.");
+  const key = suppliedKey || await resolveYahooLeagueKey(token, profile);
+  if (!/^\d+\.l\.\d+$/.test(key)) throw new Error("invalid Yahoo league key");
+  const settingsRaw = await yahooJson(token, `league/${key}/settings`);
+  const leagueNode = settingsRaw.fantasy_content && settingsRaw.fantasy_content.league || [];
+  const settings = Array.isArray(leagueNode) ? leagueNode[1] && leagueNode[1].settings && leagueNode[1].settings[0] || {} : {};
+  const { catById, ratioById } = yahooNbaStatIdMap(settings.stat_categories);
+  let teamsRaw = null;
+  try { teamsRaw = await yahooJson(token, `league/${key}/teams/stats`); } catch (e) { teamsRaw = null; }
+  let teamRows = teamsRaw ? extractYahooTeamStats(teamsRaw) : [];
+  if (!teamRows.length || !teamRows.every((t) => t.stats.length)) {
+    const listRaw = await yahooJson(token, `league/${key}/teams`);
+    const teamKeys = collectYahooEntities(listRaw, "team").filter((t) => t && t.team_key).map((t) => ({ key: t.team_key, name: t.name || "" }));
+    teamRows = [];
+    for (const t of teamKeys) {
+      const statsRaw = await yahooJson(token, `team/${t.key}/stats`);
+      const [parsed] = extractYahooTeamStats(statsRaw);
+      teamRows.push({ team_key: t.key, name: t.name, mine: parsed ? parsed.mine : false, stats: parsed ? parsed.stats : [] });
+    }
+  }
+  const teams = teamRows.map((t) => {
+    const values = {}, ratioRaw = {};
+    t.stats.forEach((s) => {
+      const id = s.stat_id;
+      if (catById[id]) { const n = Number(s.value); if (Number.isFinite(n)) values[catById[id]] = n; }
+      else if (ratioById[id]) {
+        const [m, a] = String(s.value || "").split("/").map(Number);
+        if (Number.isFinite(m) && Number.isFinite(a)) ratioRaw[ratioById[id]] = { m, a };
+      }
+    });
+    // FG%/FT% are the team's season-long aggregate ratio (summed makes over
+    // summed attempts across every rostered player-game Yahoo counted), never
+    // an average of individual percentages - the same "valued by volume"
+    // philosophy NBA_CAT_DEFS already documents for Projection mode.
+    Object.entries(ratioRaw).forEach(([cat, { m, a }]) => { values[cat] = a > 0 ? m / a : null; });
+    return { id: t.team_key, name: t.name, mine: t.mine, values };
+  });
+  return { key, source: "Yahoo live season-to-date stats", fetchedAt: new Date().toISOString(), teams };
+}
+__name(yahooRotoCurrentSnapshot, "yahooRotoCurrentSnapshot");
 async function syncLeagueSnapshot(env, kv, originUrl, profile, options = {}) {
   const config = await kv.get(leagueSourceConfigKey(profile.id), { type: "json" }) || {};
   const previous = await kv.get(leagueSnapshotKey(profile.id), { type: "json" }) || {};
@@ -1553,6 +1631,16 @@ async function runScheduledLeagueRefresh(env) {
         await kv.put(auctionResultsKey(profile.id), JSON.stringify(payload));
       } catch (e) {
         console.error({ event: "scheduled_auction_results_failed", leagueId: profile.id, error: e.message });
+      }
+    }
+    // Season-to-date roto standings for the Distance-from-Competition chart's
+    // "Current" mode - same cached-read / scheduled-write split as auction results.
+    if (profile.platform === "yahoo" && profile.scoringMode === "roto" && (profile.yahooLeagueKey || profile.yahooLeagueId)) {
+      try {
+        const payload = await yahooRotoCurrentSnapshot(env, kv, originUrl, profile);
+        await kv.put(rotoCurrentKey(profile.id), JSON.stringify(payload));
+      } catch (e) {
+        console.error({ event: "scheduled_roto_current_failed", leagueId: profile.id, error: e.message });
       }
     }
   }
@@ -3042,6 +3130,25 @@ var worker_default = {
         if (request.method !== "GET") return J({ error: "method" }, 405);
         const cached = await kv.get(auctionResultsKey(lg), { type: "json" });
         return cached ? J(cached) : J({ error: "No official auction results cached yet for this league." }, 404);
+      }
+      if (path === "/api/yahoo/roto-current") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        const suppliedKey = url.searchParams.get("key");
+        if (suppliedKey && !/^\d+\.l\.\d+$/.test(suppliedKey)) return J({ error: "invalid Yahoo league key" }, 400);
+        try {
+          const profile = suppliedKey ? null : await kv.get(leagueProfileKey(lg), { type: "json" });
+          if (!suppliedKey && !profile) return J({ error: "Draft Lab league profile not found." }, 404);
+          const payload = await yahooRotoCurrentSnapshot(env, kv, url, profile, suppliedKey);
+          if (!suppliedKey) await kv.put(rotoCurrentKey(lg), JSON.stringify(payload));
+          return J(payload);
+        } catch (e) { return J({ error: "Yahoo live standings request failed: " + e.message }, 502); }
+      }
+      if (path === "/api/roto-current") {
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        const cached = await kv.get(rotoCurrentKey(lg), { type: "json" });
+        return cached ? J(cached) : J({ error: "No live Yahoo roto standings cached yet for this league." }, 404);
       }
       if (path === "/api/yahoo/league-settings") {
         const denied = requireAdmin();

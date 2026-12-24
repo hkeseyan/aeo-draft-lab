@@ -228,23 +228,63 @@ function rotoDistanceChartHtml(standings,categories,teamId){
     return `<div class="roto-dist-track"><div class="roto-dist-endlabel">${esc(fmtCatValue(s.key,s.best.value))}</div><div class="roto-dist-bar">${marks.join('')}</div><div class="roto-dist-endlabel">${esc(fmtCatValue(s.key,s.worst.value))}</div><div class="roto-dist-label" title="${esc(s.label)}">${esc(s.key)}</div></div>`;
   }).join('')+'</div>';
 }
-// Real season-to-date stats per team per category don't exist in this app
-// yet -- that needs a live Yahoo league-standings pull, a separate piece of
-// work (tracked in FEEDBACK.md), not something to fake with projected
-// numbers relabeled as "actual".
-function rotoDistCurrentData(){ return null; }
+// Real season-to-date stats per team per category, synced from Yahoo (NBA roto
+// leagues only so far) and cached per league -- see loadRotoCurrentData below.
+// {teams,fetchedAt} once loaded, {error} if unavailable, undefined/'loading'
+// while a fetch is in flight.
+let ROTO_CURRENT={};
+async function loadRotoCurrentData(leagueId){
+  if(ROTO_CURRENT[leagueId]==='loading')return;
+  ROTO_CURRENT[leagueId]='loading';
+  try{
+    const r=await fetch('/api/roto-current?league='+encodeURIComponent(leagueId));
+    const data=await r.json();
+    ROTO_CURRENT[leagueId]=r.ok&&Array.isArray(data.teams)?{teams:data.teams,fetchedAt:data.fetchedAt}:{error:data.error||'Not available.'};
+  }catch(e){ROTO_CURRENT[leagueId]={error:e.message};}
+  if(leagueId===CURRENT_LEAGUE_ID&&typeof renderRotoForecast==='function')renderRotoForecast();
+}
+function rotoDistCurrentData(){
+  const profile=LEAGUES[CURRENT_LEAGUE_ID]||{};
+  if(SPORT.id!=='nba'||profile.platform!=='yahoo')return {error:'Only built for Yahoo NBA roto leagues so far.'};
+  const leagueId=CURRENT_LEAGUE_ID,cached=ROTO_CURRENT[leagueId];
+  if(cached===undefined){loadRotoCurrentData(leagueId);return null;}
+  if(cached==='loading')return null;
+  if(cached.error)return cached;
+  const categories=rotoForecastCategories();
+  const standings=RotoForecast.standings(cached.teams,categories);
+  return {standings,categories,fetchedAt:cached.fetchedAt};
+}
+async function syncRotoCurrentData(){
+  const leagueId=CURRENT_LEAGUE_ID,btn=el('rotoDistSyncBtn');
+  btn.disabled=true;el('rotoDistStatus').textContent='Syncing live standings from Yahoo…';
+  try{
+    const r=await fetch('/api/yahoo/roto-current?league='+encodeURIComponent(leagueId),{headers:tokenHdr()});
+    const data=await r.json();
+    if(leagueId!==CURRENT_LEAGUE_ID)return;
+    ROTO_CURRENT[leagueId]=r.ok&&Array.isArray(data.teams)?{teams:data.teams,fetchedAt:data.fetchedAt}:{error:data.error||'Sync failed.'};
+  }catch(e){if(leagueId===CURRENT_LEAGUE_ID)ROTO_CURRENT[leagueId]={error:e.message};}
+  finally{btn.disabled=false;if(leagueId===CURRENT_LEAGUE_ID&&typeof renderRotoForecast==='function')renderRotoForecast();}
+}
 function renderRotoDistanceChart(model,team){
   const mode=el('rotoDistMode');mode.value=ROTO_DIST_MODE;
   mode.onchange=()=>{ROTO_DIST_MODE=mode.value;renderRotoDistanceChart(ROTO_LAST_MODEL,model.teams.find(t=>t.id===el('rotoPlanTeam').value));};
-  const status=el('rotoDistStatus'),chart=el('rotoDistChart');
+  const status=el('rotoDistStatus'),chart=el('rotoDistChart'),profile=LEAGUES[CURRENT_LEAGUE_ID]||{};
+  const syncBtn=el('rotoDistSyncBtn');
+  syncBtn.style.display=ME.admin&&!GUEST_MODE&&SPORT.id==='nba'&&profile.platform==='yahoo'?'':'none';
+  syncBtn.onclick=syncRotoCurrentData;
   if(ROTO_DIST_MODE==='current'){
     const current=rotoDistCurrentData();
     if(!current){
-      status.textContent='Actual season-to-date standings aren’t connected yet for this league -- this needs a live Yahoo standings pull that hasn’t been built. Showing Projection instead.';
+      status.textContent='Loading live standings from Yahoo…';
       chart.innerHTML=rotoDistanceChartHtml(model.standings,model.categories,team.id);
       return;
     }
-    status.textContent='Actual season-to-date standings.';
+    if(current.error){
+      status.textContent='Live standings aren’t available: '+current.error+' Showing Projection instead.';
+      chart.innerHTML=rotoDistanceChartHtml(model.standings,model.categories,team.id);
+      return;
+    }
+    status.textContent='Actual season-to-date standings'+(current.fetchedAt?' · synced '+new Date(current.fetchedAt).toLocaleString():'')+'.';
     chart.innerHTML=rotoDistanceChartHtml(current.standings,current.categories,team.id);
     return;
   }
