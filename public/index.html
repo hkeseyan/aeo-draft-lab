@@ -875,6 +875,7 @@
           <button class="btn ghost" id="yahooSettingsBtn">Compare settings</button>
           <label class="small">My draft slot <input type="number" id="yahooImportSlot" min="1" max="20" value="1" style="width:58px"></label>
           <button class="btn ghost" id="yahooImportBtn" disabled>Create profile</button>
+          <button class="btn ghost" id="yahooTeamStatsBtn">Dump live team stats (diagnostic)</button>
         </div>
         <p class="small muted">If listing fails with <code>additional_authorization_required</code>, Yahoo is saying the <i>grant this token was issued under</i> has no fantasy access. A refresh token can never gain a permission it wasn't granted, so refreshing or reconnecting on top of the old grant won't help — and Yahoo skips the consent screen for an app you've already approved, quietly reissuing on the same grant. Two things to check, in order: (1) <b>Check status</b> shows which client id this Worker actually holds — confirm it matches the app you edited in the Yahoo Developer console; (2) if it matches, revoke the app at <a href="https://login.yahoo.com/account/security" target="_blank" rel="noopener">Yahoo account security → apps</a>, click <b>Disconnect</b> here, then Connect again so Yahoo has to ask you fresh.</p>
         <pre id="yahooRaw" class="small muted" style="margin-top:6px;white-space:pre-wrap;max-height:240px;overflow:auto"></pre>
@@ -8373,6 +8374,21 @@ async function compareYahooSettings(){
     el('yahooRaw').textContent=JSON.stringify({statCategories:data.statCategories,statModifiers:data.statModifiers,settings:data.settings},null,2);
   }catch(e){el('yahooStatus').textContent='⚠ '+e.message;}
 }
+// Diagnostic only: dumps the raw Yahoo response for each team's live season category
+// totals, so the exact field shape can be confirmed before rotoDistCurrentData() is
+// built against it for real. Not used by any shipped feature yet.
+async function dumpYahooTeamStats(){
+  const key=el('yahooLeagueSelect').value;
+  if(!key){el('yahooStatus').textContent='List your leagues, then select one.';return;}
+  el('yahooStatus').textContent='Reading live team stats…';
+  try{
+    const r=await fetch('/api/yahoo/roto-team-stats?key='+encodeURIComponent(key));
+    const data=await r.json();
+    if(!r.ok)throw new Error(data.error||('HTTP '+r.status));
+    el('yahooStatus').textContent=`${data.mode==='batch'?'Batch':'Per-team'} call · ${(data.teams||[]).length} teams returned.`;
+    el('yahooRaw').textContent=JSON.stringify(data,null,2);
+  }catch(e){el('yahooStatus').textContent='⚠ '+e.message;}
+}
 // Owners for an imported Yahoo board: real team names in draft order once Yahoo
 // has set it, the connected user's team marked; otherwise Me in the chosen slot.
 function yahooImportOwners(teamList,teamCount,slot){
@@ -9252,6 +9268,7 @@ el('yahooStatusBtn').onclick=yahooStatusCheck;
 el('yahooDisconnectBtn').onclick=yahooDisconnect;
 el('yahooListBtn').onclick=listYahooLeagues;
 el('yahooSettingsBtn').onclick=compareYahooSettings;
+el('yahooTeamStatsBtn').onclick=dumpYahooTeamStats;
 el('yahooImportBtn').onclick=importMatchedYahooNhl;
 el('draftSlotInput').onchange=setNhlDraftSlot;
 el('lgOpenRosterBuilderBtn').onclick=openRosterBuilder;
