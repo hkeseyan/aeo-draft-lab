@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import {JSDOM} from 'jsdom';
 
 let source=fs.readFileSync('public/index.html','utf8');
-for(const file of ['auction-values','roto-forecast','roto-ui','auction-review'])source=source.replace(`<script src="/${file}.js"></script>`,()=>'<script>'+fs.readFileSync(`public/${file}.js`,'utf8')+'</script>');
+for(const file of ['auction-values','roto-forecast','roto-ui','auction-review','category-gaps','trade-partners'])source=source.replace(`<script src="/${file}.js"></script>`,()=>'<script>'+fs.readFileSync(`public/${file}.js`,'utf8')+'</script>');
 const puts=[],history=[],setups=new Map(),errors=[];
 let cloud=[],adminDraftResults=null,publicAuctionCache=null;
 // Real official Yahoo results for the completed Game of Zones 2026 auction
@@ -245,6 +245,32 @@ assert.equal(w.document.querySelector('#reportRotoCard').style.display,'');
 assert.ok(w.document.querySelectorAll('#reportRotoStandings tbody tr').length>0);
 assert.equal(w.document.querySelectorAll('#reportRotoStandings thead th').length,6+ev('rotoForecastCategories().length'),'category columns match the full Roto standings page');
 assert.equal(w.document.querySelector('#reportEmptyCard').style.display,'none');
+
+// Category gaps and Trade partners ride the same League report page and the
+// same gate as Roto standings -- one row per category / per other team.
+// NBA schedules keep loading asynchronously in the background, which can
+// shift the standings slightly between this render and a later recompute,
+// so this checks row counts and real team/category names actually appear
+// (proving it's wired to the live engine, not hardcoded) rather than
+// pinning down exactly which team ends up ahead or behind.
+assert.equal(w.document.querySelector('#reportGapsCard').style.display,'');
+assert.equal(w.document.querySelector('#reportTradeCard').style.display,'');
+// Team and category lists are stable regardless of schedule-load timing --
+// only specific values/rankings shift -- so a fresh call is safe to use for
+// structural checks (names, row counts) even though it isn't the exact
+// model instance the render used.
+const reportModel=JSON.parse(ev('JSON.stringify(rotoForecastModel())'));
+const teamNames=reportModel.teams.map(t=>t.name).filter(Boolean);
+const escRe=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+
+const gapsRows=[...w.document.querySelectorAll('#reportGapsTable tbody tr')];
+assert.equal(gapsRows.length,ev('rotoForecastCategories().length'));
+assert.ok(gapsRows.every(tr=>teamNames.some(n=>n && reportModel.categories.some(c=>tr.textContent.includes(c.label)))),'every row names its category');
+assert.ok(gapsRows.some(tr=>teamNames.some(n=>n&&tr.textContent.includes(n))),'at least one row names a real team as ahead or behind');
+
+const tradeRows=[...w.document.querySelectorAll('#reportTradeTable tbody tr')];
+assert.equal(tradeRows.length,reportModel.teams.length-1,'every other team is a candidate partner');
+assert.ok(tradeRows.every(tr=>teamNames.some(n=>n&&new RegExp('^'+escRe(n)).test(tr.textContent))),'every row names a real team');
 
 assert.deepEqual(errors,[]);
 dom.window.close();

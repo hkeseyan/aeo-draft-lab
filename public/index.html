@@ -559,6 +559,16 @@
       <p class="small muted">Today's rosters, full-season capacity estimate (not a calendar forecast). Each category column shows the projected total and the roto points it's currently worth; color shows where a team ranks in that category, from last (red) to first (green). Edit per-player projected games and test trades in the full Roto standings page.</p>
       <div class="scroll"><table id="reportRotoStandings"></table></div>
     </div>
+    <div class="card" id="reportGapsCard" style="display:none">
+      <h2>Category gaps</h2>
+      <p class="small muted">For your own team: the real gap to close to pass the team ahead of you in each category, and the cushion before the team behind catches up. Ties are skipped over rather than counted as either. The standings-point swing is the exact tie-aware math the table above uses, not a flat "+1".</p>
+      <div class="scroll"><table id="reportGapsTable"><thead><tr><th>Category</th><th>Mine</th><th>Rank</th><th>Ahead</th><th>Gap</th><th>Behind</th><th>Cushion</th></tr></thead><tbody></tbody></table></div>
+    </div>
+    <div class="card" id="reportTradeCard" style="display:none">
+      <h2>Trade partners</h2>
+      <p class="small muted">Other teams ranked by complementary category fit: categories where you're above average and they're below (what you could offer), and the reverse (what you'd want). A low score means a team has little to trade either way, not that a trade is impossible.</p>
+      <div class="scroll"><table id="reportTradeTable"><thead><tr><th>Team</th><th>Score</th><th>You could offer</th><th>You could use</th></tr></thead><tbody></tbody></table></div>
+    </div>
     <div class="card" id="reportEmptyCard" style="display:none"><p class="small muted">Nothing to report yet for this league.</p></div>
   </section>
 
@@ -964,6 +974,8 @@
 <script src="/roto-forecast.js"></script>
 <script src="/roto-ui.js"></script>
 <script src="/auction-review.js"></script>
+<script src="/category-gaps.js"></script>
+<script src="/trade-partners.js"></script>
 <script>
 // ---------- LEAGUE CONFIG ----------
 // LEAGUE / mySlot are set per active league profile by applyLeagueProfile() (see LEAGUES registry + INIT below).
@@ -6174,11 +6186,32 @@ function renderLeagueReport(){
   if(showAuction)renderLeagueReportAuction();
   const showRoto=typeof rotoForecastEnabled==='function'&&rotoForecastEnabled();
   el('reportRotoCard').style.display=showRoto?'':'none';
+  el('reportGapsCard').style.display=showRoto?'':'none';
+  el('reportTradeCard').style.display=showRoto?'':'none';
   if(showRoto){
-    el('reportRotoStandings').innerHTML=rotoStandingsTableHtml(rotoForecastModel());
+    const model=rotoForecastModel();
+    el('reportRotoStandings').innerHTML=rotoStandingsTableHtml(model);
     wireRotoStandingsSort(el('reportRotoStandings'),renderLeagueReport);
+    renderLeagueReportGaps(model);
+    renderLeagueReportTrade(model);
   }
   el('reportEmptyCard').style.display=(!showAuction&&!showRoto)?'':'none';
+}
+function renderLeagueReportGaps(model){
+  const myId=model.teams.find(t=>t.mine)?.id,tbody=el('reportGapsTable').querySelector('tbody');
+  const result=myId&&typeof CategoryGaps!=='undefined'?CategoryGaps.categoryGaps(model.standings,model.categories,myId):null;
+  if(!result){tbody.innerHTML='<tr><td colspan="7" class="small muted">No team to report on.</td></tr>';return;}
+  const esc=faabEsc,fmt=v=>Number.isFinite(v)?v.toFixed(1):'—',cell=t=>t?`${esc(t.name)} (${fmt(t.value)})`:'—';
+  tbody.innerHTML=result.gaps.map(g=>`<tr><td>${esc(g.label)}</td><td>${fmt(g.myValue)}</td><td>${g.myRank??'—'}</td>`+
+    `<td>${cell(g.aheadTeam)}</td><td>${g.gapToAhead==null?'—':fmt(g.gapToAhead)+(g.pointsIfPassAhead!=null?' ('+(g.pointsIfPassAhead>0?'+':'')+fmt(g.pointsIfPassAhead)+' pts)':'')}</td>`+
+    `<td>${cell(g.behindTeam)}</td><td>${g.cushionToBehind==null?'—':fmt(g.cushionToBehind)+(g.pointsAtRiskFromBehind!=null?' ('+(g.pointsAtRiskFromBehind>0?'-':'+')+fmt(Math.abs(g.pointsAtRiskFromBehind))+' pts)':'')}</td></tr>`).join('');
+}
+function renderLeagueReportTrade(model){
+  const myId=model.teams.find(t=>t.mine)?.id,tbody=el('reportTradeTable').querySelector('tbody');
+  const result=myId&&typeof TradePartners!=='undefined'?TradePartners.tradePartners(model.standings,model.categories,myId):null;
+  if(!result||!result.partners.length){tbody.innerHTML='<tr><td colspan="4" class="small muted">No candidate partners to report on.</td></tr>';return;}
+  const esc=faabEsc,list=cats=>cats.length?cats.map(c=>esc(c.label)).join(', '):'—';
+  tbody.innerHTML=result.partners.map(p=>`<tr><td>${esc(p.teamName)}</td><td>${p.score}</td><td>${list(p.iGive)}</td><td>${list(p.iNeed)}</td></tr>`).join('');
 }
 function renderLeagueReportAuction(){
   const profile=LEAGUES[CURRENT_LEAGUE_ID]||{};

@@ -194,7 +194,12 @@ const cfg=ev('getConfig()');assert.equal(cfg.rotoForecast.source,'yahoo');
 // the flat season horizon as the player's cap, and a stale override above
 // the new (smaller) cap is clamped down automatically on the very next render
 // -- nobody has to notice and fix it by hand as games get played.
-nbaSchedules={UTH:['2026-12-20','2026-12-22','2026-12-24','2026-12-26','2026-12-28']};
+// Relative to whenever the test actually runs, not a hardcoded calendar
+// date that silently drifts into the past as real time passes (and once
+// did: this used literal 2026-12-20..28 dates, which quietly dropped below
+// 5 remaining the moment the real date passed 2026-12-20).
+const futureDay=n=>{const d=new Date();d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);};
+nbaSchedules={UTH:[2,4,6,8,10].map(futureDay)};
 ev('NBA_SCHEDULE={}');ev('renderRotoForecast()');
 await new Promise(r=>setTimeout(r,50));
 assert.equal(ev('ROTO_LAST_MODEL.teams.find(t=>t.id==="live-a").players.find(p=>p.id==="n.2").scheduleCap'),5);
