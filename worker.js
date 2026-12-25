@@ -4,6 +4,7 @@ import { buildYahooHockeyWaiverExport } from './yahoo-hockey-export.js';
 import { normalizeYahooPendingTrades } from './yahoo-pending-trades.js';
 import { IR_SLOTS, nextIrState, suggestFixes, pickupCost, irAlertEmail } from './ir-alerts.js';
 import { buildFootballCopy } from './football-copies.js';
+import { playerAvailability } from './player-status.js';
 import { handleDraftLabMcp, readMcpReturn, clearMcpReturnCookie } from './draft-lab-mcp.js';
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
@@ -474,8 +475,9 @@ function normalizeFaabPlayer(raw, pool, currentWeek) {
   const status = String(raw.status || "").toUpperCase();
   const rosterSlot = String(raw.roster_slot || raw.selected_position || "").toUpperCase();
   const byeWeek = n(raw.bye_week || raw.bye, 0);
-  const unavailable = status === "O" || status === "IR" || status === "SUSP" || status === "NA" || byeWeek === currentWeek;
-  const injuryRisk = raw.injury === "" || raw.injury == null ? status === "Q" || status === "D" ? 0.45 : unavailable ? 1 : 0.08 : ratio(raw.injury);
+  const availability = playerAvailability(status);
+  const unavailable = availability === "out" || byeWeek === currentWeek;
+  const injuryRisk = raw.injury === "" || raw.injury == null ? availability === "questionable" ? 0.45 : unavailable ? 1 : 0.08 : ratio(raw.injury);
   const trendRaw = raw.roster_trend ?? raw.trend ?? raw.adds ?? raw.add_count ?? raw.percent_change ?? raw.roster_pct_delta;
   const rosterTrend = trendRaw === "" || trendRaw == null ? null : n(trendRaw, 0);
   const trendMetric = String(raw.trend_metric || (raw.adds !== "" && raw.adds != null ? "adds" : raw.add_count !== "" && raw.add_count != null ? "adds" : raw.percent_change !== "" && raw.percent_change != null ? "roster_pct_delta" : raw.roster_pct_delta !== "" && raw.roster_pct_delta != null ? "roster_pct_delta" : "")).trim().toLowerCase();
@@ -810,12 +812,11 @@ __name(analyzeFaab, "analyzeFaab");
 function flattenYahooMeta(value, out = {}) {
   if (Array.isArray(value)) value.forEach((v) => flattenYahooMeta(v, out));
   else if (value && typeof value === "object") Object.entries(value).forEach(([k, v]) => {
-    if (v == null || typeof v !== "object") {
-      out[k] = v;
-      // Yahoo's is_keeper object has its own `status` (true/false/null), which
-      // lands on top of the injury status in out.status. That stays as is, because
-      // the pickup planners read it today; injury_status holds the real one.
-      if (k === "status" && typeof v === "string") out.injury_status = v;
+    if (v == null || typeof v !== "object") out[k] = v;
+    // Its own `status` (true/false/null) must not replace the injury status.
+    else if (k === "is_keeper") {
+      const { status, ...rest } = v;
+      flattenYahooMeta(rest, out);
     }
     else if (k === "name" && v.full) out.name = v.full;
     else if (k === "bye_weeks" && v.week) out.bye_week = v.week;
@@ -929,7 +930,8 @@ function yahooPlayerRows(raw, availabilityStatus = "", sport = 'nfl') {
     metadata_updated_at: p.percent_owned == null ? "" : new Date().toISOString(),
     roster_slot: p.roster_slot || "",
     notes: p.injury_note || "",
-    injury_status: p.injury_status || "",
+    // Unlike status, never falls back to the waiver flag (W/FA).
+    injury_status: p.status || "",
     ir_eligible_positions: p.ir_eligible_positions || null
   }));
 }

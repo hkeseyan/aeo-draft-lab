@@ -1,3 +1,4 @@
+import { playerAvailability } from './player-status.js';
 import { reviewedContext, leagueRosterPreference } from './player-context.js';
 // Schedule opportunity is separate from the NFL guillotine bid model.
 const number = (v, fallback = 0) => v !== '' && v != null && Number.isFinite(Number(v)) ? Number(v) : fallback;
@@ -80,7 +81,7 @@ function opportunities(p,schedule,window,from) {
   const gameDates = (teamDates||[]).filter(d=>window.days.includes(d));
   const dates=(goalie?(hasStarts?split(p.start_dates):[]):gameDates).filter(d=>window.days.includes(d)&&gameDates.includes(d)&&(!from||d>=from));
   const seasonOut=p.injury_outlook==='season_out'&&p.injury_confidence==='confirmed';
-  const unavailable=seasonOut||['IR','IR+','IL','IL+','NA'].includes(p.rosterSlot)||['O','OUT','IR','IR+','IL','IL+','SUSP','NA'].includes(String(p.status||'').toUpperCase());
+  const unavailable=seasonOut||['IR','IR+','IL','IL+','NA'].includes(p.rosterSlot)||playerAvailability(p.status)==='out';
   const unknown=missingTeam || !p.pos || (goalie&&!hasStarts);
   return {gameDates, dates:unavailable?[]:dates,unknown,goalie,unavailable,seasonOut};
 }
@@ -172,7 +173,7 @@ export function analyzeScheduleWaivers(input,profile,parseRows,now=new Date()) {
     if(lane==='watch')reasons.push('Longer-term watch target: favor a useful schedule, then review whether to keep');
     if(p.seasonOut)reasons.push('Confirmed season-ending absence: exclude from pickups this season');
     else if(p.unavailable)reasons.push('Injured/out: not an immediate streamer; review return news and IR capacity before a long-term stash');
-    else if(['Q','DTD','D','DAY-TO-DAY'].includes(String(p.status||'').toUpperCase()))reasons.push('Q/day-to-day: assumed to play for schedule planning');
+    else if(playerAvailability(p.status)==='questionable')reasons.push('Q/day-to-day: assumed to play for schedule planning');
     if(!p.injury_source&&!p.injury_checked_at)reasons.push('No separately verified recent injury news; host status may lag');
     if(best?.drop)reasons.push(`Drop ${best.drop.name}: ${base.counts.get(best.drop).length} usable games (${best.drop.dropClass})`);
     if(timingUnknown)reasons.push('Confirm acquisition effective date under this league’s waiver rules');

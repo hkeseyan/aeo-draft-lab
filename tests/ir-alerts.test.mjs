@@ -179,13 +179,13 @@ for (const [label, change, expected] of [
   }
 }
 
-// Existing position and status output is unchanged; the new facts are separate.
+// Existing position output is unchanged; the new facts are separate.
 for (const [sport, pos] of [['nfl', 'WR/RB'], ['nhl', 'C/LW'], ['nba', 'C/LW']]) {
   const { world, run, kv } = setup({ sport });
   world.roster = [player(1, 'Multi Example', { slot: 'BN', status: 'O', display: 'WR,RB', eligible: ['C', 'LW', 'BN', 'IR', 'IR+', 'IL', 'IL+'], keeper: true })];
   await run();
   const [row] = kv.json('leagueSnapshot:test-league').roster;
-  assert.equal(row.pos, pos); assert.equal(row.status, true); assert.equal(row.injury_status, 'O');
+  assert.equal(row.pos, pos); assert.equal(row.status, 'O', 'the keeper flag does not replace it'); assert.equal(row.injury_status, 'O');
   assert.deepEqual(row.ir_eligible_positions, ['IR', 'IR+', 'IL', 'IL+']);
 }
 
