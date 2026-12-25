@@ -56,29 +56,51 @@ export function findStuckPlayers(snapshot) {
   return { stuck, unverified };
 }
 
-// Moves that work for this roster. rawSettings is Yahoo's league settings
-// response, or null when it could not be read.
-export function suggestFixes(player, snapshot, rawSettings, stuckCount = 1) {
+// What the roster has room for. rawSettings is Yahoo's league settings response,
+// or null when it could not be read; `known` is false then.
+function rosterRoom(snapshot, rawSettings) {
   const capacity = new Map();
   if (rawSettings) for (const { position, count } of yahooHockeySettings(rawSettings).rosterPositions) capacity.set(position, count || 0);
   const used = (slot) => snapshot.roster.filter((p) => p.roster_slot === slot).length;
   const open = (slot) => Math.max(0, (capacity.get(slot) || 0) - used(slot));
+  const lineup = [...capacity.keys()].filter((slot) => slot !== 'BN' && slot !== 'NA' && !isIrSlot(slot) && open(slot));
+  return { known: capacity.size > 0, open, lineup };
+}
+const swapsFor = (player, snapshot) => snapshot.roster.filter((p) => p.roster_slot && !isIrSlot(p.roster_slot) && qualifiesFor(player.slot, p.ir_eligible_positions || []));
+function otherIrSlots(player, snapshot, room) {
   const eligible = snapshot.roster.find((p) => (p.player_key || p.name) === player.playerKey)?.ir_eligible_positions || [];
-  const fixes = [];
-  for (const slot of IR_SLOTS) if (slot !== player.slot && open(slot) && qualifiesFor(slot, eligible)) fixes.push(`Move ${player.name} to the open ${slot} slot, which still allows this player.`);
-  if (!capacity.size) {
-    fixes.push(`If you have an open bench spot, move ${player.name} there.`, `If your roster is full, drop someone first, then move ${player.name} to the bench.`);
-  } else if (open('BN')) {
-    fixes.push(`Move ${player.name} to the bench. ${open('BN') === 1 ? '1 bench spot is' : `${open('BN')} bench spots are`} open.`);
-    if (stuckCount > open('BN')) fixes.push(`${stuckCount} players are stuck in this league, so the open bench space does not cover them all. Drop someone for the rest.`);
-  } else {
-    const starters = [...capacity.keys()].filter((slot) => slot !== 'BN' && slot !== 'NA' && !isIrSlot(slot) && open(slot));
-    if (starters.length) fixes.push(`Your bench is full, but a lineup spot is open (${starters.join(', ')}). Move ${player.name} there if the position fits, or move a bench player there and ${player.name} to the bench.`);
-    else fixes.push(`Your roster is full. Drop someone first, then move ${player.name} to the bench.`);
+  return IR_SLOTS.filter((slot) => slot !== player.slot && room.open(slot) && qualifiesFor(slot, eligible));
+}
+
+// What adding one player would cost now: every stuck player and the new one
+// each need a spot, and open bench and lineup spots cover some of them.
+export function pickupCost(player, snapshot, rawSettings, stuck) {
+  const room = rosterRoom(snapshot, rawSettings);
+  if (!room.known) return 'How many players you would have to drop to add one is unknown, because Yahoo\'s league settings could not be read.';
+  const spots = room.open('BN') + room.lineup.reduce((sum, slot) => sum + room.open(slot), 0);
+  const drops = Math.max(0, stuck.length + 1 - spots);
+  const who = stuck.length === 1 ? '1 stuck player' : `${stuck.length} stuck players`;
+  const counted = `This counts ${who} and ${spots === 1 ? '1 open spot' : `${spots || 'no'} open spots`}${room.lineup.length ? ', if the positions fit' : ''}.`;
+  if (!drops) return `To add one player now, you would not have to drop anyone. ${counted}`;
+  const cheaper = swapsFor(player, snapshot).length || otherIrSlots(player, snapshot, room).length;
+  return `To add one player now, you would have to drop ${stuck.some((p) => p.uncertain) ? 'up to ' : ''}${drops} ${drops === 1 ? 'player' : 'players'}. ${counted}${cheaper ? ' Moving someone into an injury slot, as below, would lower it.' : ''}`;
+}
+
+// Moves that work for this roster.
+export function suggestFixes(player, snapshot, rawSettings, stuckCount = 1) {
+  const room = rosterRoom(snapshot, rawSettings), bench = room.open('BN');
+  const fixes = otherIrSlots(player, snapshot, room).map((slot) => `Move ${player.name} to the open ${slot} slot, which still allows this player.`);
+  if (!room.known) {
+    fixes.push(`If you have an open bench spot, move ${player.name} there.`);
+  } else if (bench) {
+    fixes.push(`Move ${player.name} to the bench. ${bench === 1 ? '1 bench spot is' : `${bench} bench spots are`} open.`);
+    if (stuckCount > bench) fixes.push(`${stuckCount} players are stuck in this league, so the open bench space does not cover them all.`);
+  } else if (room.lineup.length) {
+    fixes.push(`Your bench is full, but a lineup spot is open (${room.lineup.join(', ')}). Move ${player.name} there if the position fits, or move a bench player there and ${player.name} to the bench.`);
   }
-  const swap = snapshot.roster.filter((p) => p.roster_slot && !isIrSlot(p.roster_slot) && qualifiesFor(player.slot, p.ir_eligible_positions || []));
-  if (swap.length) fixes.push(`Or swap: ${swap.map((p) => p.name).join(' or ')} can go in ${player.slot}, which frees a spot for ${player.name}.`);
-  fixes.push(`Or drop ${player.name}.`);
+  const swap = swapsFor(player, snapshot);
+  if (swap.length) fixes.push(`Swap: ${swap.map((p) => p.name).join(' or ')} can go in ${player.slot}, which frees a spot for ${player.name}.`);
+  fixes.push(`${room.known && !bench && !room.lineup.length ? 'Your roster is full. Drop' : 'Drop'} any one player on your roster to make room. That could be ${player.name} or anyone else. Being in an injury slot does not decide it.`);
   return fixes;
 }
 
@@ -105,7 +127,7 @@ export function nextIrState(previous, profile, snapshot, now = Date.now(), failu
 
 export const pacificTime = (ms) => new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).format(new Date(ms));
 
-export function irAlertEmail(player, leagueName, readAt, fixes) {
+export function irAlertEmail(player, leagueName, readAt, fixes, cost) {
   const h = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const status = [player.status || 'no injury status', player.note].filter(Boolean).join(', ');
   return {
@@ -113,8 +135,9 @@ export function irAlertEmail(player, leagueName, readAt, fixes) {
     html: `<h2>${h(player.name)} ${player.uncertain ? 'may be' : 'is'} stuck in your ${h(player.slot)} slot</h2>` +
       `<p><b>League:</b> ${h(leagueName)}<br><b>Slot:</b> ${h(player.slot)}<br><b>Yahoo status:</b> ${h(status)}</p>` +
       (player.uncertain ? `<p><b>Not certain:</b> ${h(player.uncertain)} Check Yahoo before you act.</p>` : `<p>Yahoo no longer lists this player as allowed in ${h(player.slot)}.</p>`) +
-      `<p><b>Why it matters:</b> Yahoo can block pickups while a player who no longer qualifies is in an injury slot.</p>` +
-      `<p><b>Ways to fix it:</b></p><ul>${fixes.map((f) => `<li>${h(f)}</li>`).join('')}</ul>` +
+      `<p><b>No action is needed unless you want to add someone or start this player.</b> You can still change the rest of your lineup. Yahoo can block pickups while a player who no longer qualifies is in an injury slot.</p>` +
+      `<p><b>Cost of a pickup:</b> ${h(cost)}</p>` +
+      `<p><b>Ways to free the slot, if you want to:</b></p><ul>${fixes.map((f) => `<li>${h(f)}</li>`).join('')}</ul>` +
       `<p>Yahoo was read ${h(pacificTime(readAt))}. Draft Lab has not changed anything on your team.</p>`
   };
 }

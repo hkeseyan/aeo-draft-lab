@@ -2,7 +2,7 @@ import { analyzeScheduleWaivers, planningWindow, localDate } from './waiver-plan
 import { fetchGameSchedule, manualGameSchedule } from './waiver-schedules.js';
 import { buildYahooHockeyWaiverExport } from './yahoo-hockey-export.js';
 import { normalizeYahooPendingTrades } from './yahoo-pending-trades.js';
-import { IR_SLOTS, nextIrState, suggestFixes, irAlertEmail } from './ir-alerts.js';
+import { IR_SLOTS, nextIrState, suggestFixes, pickupCost, irAlertEmail } from './ir-alerts.js';
 import { buildFootballCopy } from './football-copies.js';
 import { handleDraftLabMcp, readMcpReturn, clearMcpReturnCookie } from './draft-lab-mcp.js';
 var __defProp = Object.defineProperty;
@@ -1682,14 +1682,16 @@ async function runIrCheck(env, kv, originUrl, profile, snapshot, failure) {
       console.error({ event: "ir_check_settings_failed", leagueId: profile.id, error: e.message });
     }
     const to = await alertRecipient(env, kv);
+    const stuck = Object.values(state.open).map((p) => unsettled.has(p.playerKey) ? { ...p, uncertain: "unsettled" } : p);
     for (const player of unsent) {
-      player.fixes = suggestFixes(player, snapshot, settings, Object.keys(state.open).length);
+      player.fixes = suggestFixes(player, snapshot, settings, stuck.length);
+      const cost = pickupCost(player, snapshot, settings, stuck);
       // Stops a repeat email when a send worked but saving that fact did not.
       // Counting attempts gives a real retry a new key.
       const cleared = state.resolved.find((p) => p.playerKey === player.playerKey);
       const key = `ir-${profile.id}-${player.playerKey}-${cleared ? cleared.resolvedAt : 0}-${player.attempts}`;
       try {
-        const outcome = await sendEmail(env, to, irAlertEmail(player, state.leagueName, state.lastGoodReadAt, player.fixes), key);
+        const outcome = await sendEmail(env, to, irAlertEmail(player, state.leagueName, state.lastGoodReadAt, player.fixes, cost), key);
         if (outcome.sent) player.emailedAt = Date.now();
         player.emailError = outcome.sent ? "" : outcome.reason;
       } catch (e) {

@@ -21,7 +21,7 @@ const only = (state) => { const open = Object.values(state.open); assert.equal(o
   const { subject, html, to, from } = world.emails[0];
   assert.deepEqual([to, from], [['admin-recipient'], 'test-sender'], 'falls back to the admin account address');
   assert.equal(subject, 'Stuck in IR: Healthy Example (Test League)');
-  for (const text of ['Test League', 'Healthy Example', 'no injury status', 'block pickups', '1 bench spot is open', 'Or drop']) assert.ok(html.includes(text), text);
+  for (const text of ['Test League', 'Healthy Example', 'no injury status', 'block pickups', '1 bench spot is open', 'No action is needed unless you want to add someone or start this player', 'or anyone else']) assert.ok(html.includes(text), text);
   assert.match(html, /Yahoo was read \w{3}, \w{3} \d+, \d+:\d\d [AP]M P[SD]T/);
   assert.ok(world.mailTries[0].headers['User-Agent'], 'Resend refuses requests without one');
   state = await run(); await run();
@@ -141,7 +141,7 @@ for (const [label, roster, available] of [
 
 // Fixes fit the roster.
 for (const [label, change, expected] of [
-  ['full roster', { slots: { WR: 1, BN: 1, IR: 1 }, roster: [healthyInIr(), bench(1), player(2, 'Starter', { slot: 'WR' })] }, 'Your roster is full. Drop someone first'],
+  ['full roster', { slots: { WR: 1, BN: 1, IR: 1 }, roster: [healthyInIr(), bench(1), player(2, 'Starter', { slot: 'WR' })] }, 'Your roster is full. Drop any one player'],
   ['open lineup spot', { slots: { WR: 1, BN: 1, IR: 1 }, roster: [healthyInIr(), bench(1)] }, 'a lineup spot is open (WR)'],
   ['swap', { roster: [healthyInIr(), player(3, 'Swap Example', { slot: 'BN', status: 'O', eligible: ['WR', 'IR'] })] }, 'Swap Example can go in IR'],
   ['settings unavailable', { settingsFail: true }, 'If you have an open bench spot']
@@ -155,6 +155,28 @@ for (const [label, change, expected] of [
   const { world, run } = setup();
   world.slots.BN = 1; world.roster = [healthyInIr(), player(2, 'Second Example', { slot: 'IR' })]; world.available = [hurt];
   await run(); assert.equal(world.emails.length, 2); assert.ok(world.emails[0].html.includes('does not cover them all'));
+}
+
+// What one add costs: a drop for the new player and each stuck one, less open spots.
+{
+  const second = player(2, 'Second Example', { slot: 'IR' }), starter = player(3, 'Starter', { slot: 'WR' });
+  const full = { WR: 1, BN: 1, IR: 2 };
+  for (const [label, change, expected] of [
+    ['full, one stuck', { slots: full, roster: [healthyInIr(), bench(1), starter] }, 'have to drop 2 players. This counts 1 stuck player and no open spots.'],
+    ['full, two stuck', { slots: full, roster: [healthyInIr(), second, bench(1), starter] }, 'have to drop 3 players. This counts 2 stuck players and no open spots.'],
+    ['one open bench spot', { slots: { ...full, BN: 2 }, roster: [healthyInIr(), bench(1), starter] }, 'have to drop 1 player. This counts 1 stuck player and 1 open spot.'],
+    ['open bench spots', { slots: { ...full, BN: 3 }, roster: [healthyInIr(), bench(1), starter] }, 'would not have to drop anyone. This counts 1 stuck player and 2 open spots.'],
+    ['open lineup spot', { slots: full, roster: [healthyInIr(), bench(1)] }, 'have to drop 1 player. This counts 1 stuck player and 1 open spot, if the positions fit.'],
+    ['one of two is uncertain', { slots: full, roster: [healthyInIr(), player(2, 'Second Example', { slot: 'IR', status: 'IR' }), bench(1), starter] }, 'have to drop up to 3 players.'],
+    ['swap available', { slots: full, roster: [healthyInIr(), bench(1), player(3, 'Swap Example', { slot: 'WR', status: 'O', eligible: ['WR', 'IR'] })] }, 'would lower it'],
+    ['settings unavailable', { settingsFail: true }, 'to add one is unknown']
+  ]) {
+    const { world, run } = setup();
+    world.roster = [healthyInIr()]; world.available = [hurt]; Object.assign(world, change);
+    await run();
+    for (const { html } of world.emails) assert.ok(html.includes(expected), `${label}: ${html}`);
+    assert.ok(world.emails.length && !world.emails[0].html.includes('Or drop'), label);
+  }
 }
 
 // Existing position and status output is unchanged; the new facts are separate.
