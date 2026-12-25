@@ -224,6 +224,28 @@ w.document.querySelector('[data-roto-max="n.2"]').click();
 assert.equal(ev('ROTO_FORECAST.games["live-a|n.2"]'),5);
 assert.equal(w.document.querySelector('[data-roto-gp="n.2"]').value,'5.0');
 
+// Waiver testing: the "Favor" dropdown can target a real available player,
+// not just someone already on the roster -- benching a rostered player and
+// testing an unowned one re-projects the team with that actual add/drop,
+// reusing the same allocator every other scenario here already uses.
+const planTeam=w.document.querySelector('#rotoPlanTeam');planTeam.value='live-a';planTeam.dispatchEvent(new w.Event('change'));
+const swapFrom=w.document.querySelector('#rotoSwapFrom');
+swapFrom.value='n.3';swapFrom.dispatchEvent(new w.Event('change'));
+const swapTo=w.document.querySelector('#rotoSwapTo');
+const wireOpt=[...swapTo.querySelectorAll('optgroup[label="Available (waiver)"] option')].find(o=>o.textContent.startsWith('Luka Doncic'));
+assert.ok(wireOpt,'Luka Doncic should appear as a real available (unowned), top-ADP player in this tiny fixture');
+swapTo.value=wireOpt.value;swapTo.dispatchEvent(new w.Event('change'));
+const swapGames=w.document.querySelector('#rotoSwapGames');swapGames.value='10';swapGames.dispatchEvent(new w.Event('change'));
+await new Promise(r=>setTimeout(r,20));
+assert.match(w.document.querySelector('#rotoSwapSummary').textContent,/Testing: drop Paul George, add Luka Doncic for 10\.0 games/);
+assert.ok([...w.document.querySelectorAll('#rotoSwapTable tbody tr')].length>0,'category delta table renders for a wire-player test');
+// The roster-to-roster swap (both already-rostered players) still works
+// exactly as before -- the new wire-player path is additive, not a
+// replacement for the existing RotoForecast.transfer()-backed behavior.
+swapTo.value='n.1';swapTo.dispatchEvent(new w.Event('change'));
+await new Promise(r=>setTimeout(r,20));
+assert.doesNotMatch(w.document.querySelector('#rotoSwapSummary').textContent,/Testing: drop/,'a roster-to-roster target takes the original transfer() path, not the wire-player one');
+
 // Weekly-lineup roto (Fantrax: one lineup locked per Monday-Sunday period,
 // no shared season-long games budget -- user correction, 2026-12-15). Real
 // league, real roster names (trax50-nba-classic-12's own myRosterNames),
