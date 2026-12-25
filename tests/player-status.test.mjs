@@ -41,15 +41,20 @@ for (const keeper of [null, false, true]) {
 // Hockey and basketball planner: injured means no usable games.
 {
   const days = ['2030-01-07', '2030-01-08', '2030-01-09', '2030-01-10', '2030-01-11', '2030-01-12', '2030-01-13'];
-  const run = (status) => analyzeScheduleWaivers({
+  const run = (status, sport = 'nba') => analyzeScheduleWaivers({
     planningMode: 'next_week', gameSchedule: { days, teams: { TST: days.slice(0, 4) } },
     roster: [{ name: 'Mine', pos: 'C', team: 'TST', status, fppg: 1, roster_slot: 'C' }],
     available: [{ name: 'Target', pos: 'C', team: 'TST', status, fppg: 1 }]
-  }, { sport: 'nba', starters: { C: 1 } }, () => [], new Date('2030-01-04T20:00:00Z'));
+  }, { sport, starters: { C: 1 } }, () => [], new Date('2030-01-04T20:00:00Z'));
   for (const out of ['INJ', 'IR-LT']) {
     assert.equal(run(out).rosterOpportunity[0].usableGames, 0, out); assert.equal(run(out).recommendations[0].lane, 'injury_watch', out);
   }
   assert.equal(run('').rosterOpportunity[0].usableGames, 4);
+  // One missed game is common in basketball, so O keeps its games and says so.
+  assert.equal(run('O').rosterOpportunity[0].usableGames, 4);
+  assert.notEqual(run('O').recommendations[0].lane, 'injury_watch');
+  assert.ok(run('O').recommendations[0].reasons.some((r) => r.includes('often one game')));
+  assert.equal(run('O', 'nhl').rosterOpportunity[0].usableGames, 0);
   assert.ok(run('GTD').recommendations[0].reasons.some((r) => r.includes('day-to-day')));
 }
 process.stdout.write('player-status tests passed\n');

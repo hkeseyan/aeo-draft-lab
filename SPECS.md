@@ -630,7 +630,7 @@ Inputs live at `GET/PUT /api/inseason/state`; reports are created/listed/read th
 
 ### Injury status in the pickup planners
 
-`player-status.js` decides what a status means for every sport. **Out:** `O`, `OUT`, `INJ`, `SUSP`, `NA`, `LTIR`, and `IR`, `IL`, `PUP` or `NFI` with any suffix. **Questionable:** `Q`, `D`, `DTD`, `GTD`. The football planner gives an out player no points this week and lowers bids for out and questionable pickups. The hockey and basketball planner gives an out player no usable games in the whole planning window, even for a short absence, and lists an out pickup as an injury watch.
+`player-status.js` decides what a status means for every sport. **Out:** `O`, `OUT`, `INJ`, `SUSP`, `NA`, `LTIR`, and `IR`, `IL`, `PUP` or `NFI` with any suffix. **Questionable:** `Q`, `D`, `DTD`, `GTD`. The football planner gives an out player no points this week and lowers bids for out and questionable pickups. The hockey and basketball planner gives an out player no usable games in the whole planning window and lists an out pickup as an injury watch. The exception is a basketball `O`, which is often one game: those games still count and the reason says to check the return news. This is a stopgap until short absences are modelled (see FEEDBACK.md).
 
 ### Stuck-IR alert
 
