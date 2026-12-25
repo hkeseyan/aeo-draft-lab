@@ -1835,6 +1835,31 @@ async function nhlTeamSeasonSchedule(team) {
   return games;
 }
 __name(nhlTeamSeasonSchedule, "nhlTeamSeasonSchedule");
+// ESPN's public injuries feed, verified 2026-12-25: no auth, one call covers
+// every team in the sport (not per-team like the schedule endpoints above),
+// and details.returnDate is a real dated estimate -- 100% populated across
+// both NBA (115/115) and NHL (114/114) live entries sampled, not a sparse
+// field. It is ESPN's own editorial estimate, not a medical one: a season-
+// ending injury (details.fantasyStatus.abbreviation === "OFS") gets a far
+// placeholder (next season's start) rather than a literal return date, and
+// a day-to-day case can get a near-term placeholder too -- callers should
+// treat it as a rough planning signal, not a guarantee.
+async function espnInjuries(sport) {
+  const apiPath = sport === "nba" ? "basketball/nba" : "hockey/nhl";
+  const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${apiPath}/injuries`, { headers: { "User-Agent": NBA_UA } });
+  if (!r.ok) throw new Error(`ESPN injuries for ${sport} returned ${r.status}`);
+  const data = await r.json();
+  const players = (data.injuries || []).flatMap((team) => (team.injuries || []).map((p) => ({
+    name: p.athlete?.displayName || "",
+    team: team.displayName || "",
+    status: p.status || "",
+    fantasyStatus: p.details?.fantasyStatus?.abbreviation || "",
+    returnDate: p.details?.returnDate || "",
+    comment: p.shortComment || ""
+  })).filter((p) => p.name && p.returnDate));
+  return players;
+}
+__name(espnInjuries, "espnInjuries");
 function nbaText(html) {
   return String(html || "").replace(/<[^>]*>/g, " ").replace(/&amp;/g, "&").replace(/&#39;|&#039;/g, "'").replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ").trim();
 }
@@ -2577,6 +2602,24 @@ var worker_default = {
         const out = { fetchedAt: new Date().toISOString(), teams: Object.fromEntries(results.filter(([, games]) => games)) };
         if (Object.keys(errors).length) out.errors = errors;
         return J(out, Object.keys(out.teams).length ? 200 : 502);
+      }
+      if (path === "/api/injuries") {
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        const sport = url.searchParams.get("sport");
+        if (!["nba", "nhl"].includes(sport)) return J({ error: "Pass ?sport=nba or ?sport=nhl" }, 400);
+        // One call covers the whole sport (unlike the per-team schedule
+        // routes above), so a single short-lived cache entry per sport is
+        // enough -- injury news changes often enough in-season that a long
+        // TTL like the season schedules' would go stale fast.
+        const cacheKey = `espn:injuries:${sport}`;
+        const cached = await kv.get(cacheKey, { type: "json" });
+        if (cached) return J(cached);
+        try {
+          const players = await espnInjuries(sport);
+          const out = { fetchedAt: new Date().toISOString(), players };
+          await kv.put(cacheKey, JSON.stringify(out), { expirationTtl: 4 * 60 * 60 });
+          return J(out);
+        } catch (e) { return J({ error: "ESPN injuries request failed: " + e.message }, 502); }
       }
       if (path === "/api/nhl/team-schedule") {
         if (request.method !== "GET") return J({ error: "method" }, 405);

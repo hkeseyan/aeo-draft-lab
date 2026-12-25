@@ -66,6 +66,41 @@ async function loadTeamSchedules(teams){
   if(nba)NBA_SCHEDULE_LOADING=false;else NHL_TEAM_SCHEDULE_LOADING=false;
   if(typeof renderRotoForecast==='function')renderRotoForecast();
 }
+// ESPN's public injuries feed, one call per sport (not per team like the
+// schedules above) -- keyed by normName() so matching survives the usual
+// spelling drift (accents, Jr./III, punctuation) between our pool and
+// ESPN's own player names. 'failed' is a real sentinel, same convention as
+// teamScheduleStore: distinct from "not yet attempted" so a load that
+// genuinely came back empty or errored is never retried on every render.
+let ESPN_INJURIES={};
+let ESPN_INJURIES_LOADING=false;
+async function loadInjuries(){
+  if(ESPN_INJURIES_LOADING||!['nba','nhl'].includes(SPORT.id)||ESPN_INJURIES[SPORT.id])return;
+  ESPN_INJURIES_LOADING=true;
+  try{
+    const r=await fetch('/api/injuries?sport='+SPORT.id);
+    const data=await r.json();
+    if(data&&Array.isArray(data.players))ESPN_INJURIES[SPORT.id]=new Map(data.players.map(p=>[normName(p.name),p]));
+  }catch{}
+  if(!ESPN_INJURIES[SPORT.id])ESPN_INJURIES[SPORT.id]='failed';
+  ESPN_INJURIES_LOADING=false;
+  if(typeof renderRotoForecast==='function')renderRotoForecast();
+}
+// How many of this player's own remaining real scheduled dates fall before
+// ESPN's estimated return date -- a rough planning number, not a medical
+// prediction: ESPN's own returnDate is an editorial estimate (a season-
+// ending injury gets a far placeholder, a day-to-day case a near-term one),
+// so this is "if that date holds," never a guarantee. null (not 0) when
+// there is nothing to compute from -- no injury entry, or this team's real
+// schedule hasn't resolved yet -- so a genuine zero is never confused with
+// "unknown."
+function injuryGamesLikelyMissed(p){
+  const store=ESPN_INJURIES[SPORT.id];
+  if(!(store instanceof Map)||!Array.isArray(p.scheduleDates))return null;
+  const entry=store.get(normName(p.name));
+  if(!entry)return null;
+  return {...entry,gamesLikelyMissed:p.scheduleDates.filter(d=>d<entry.returnDate).length};
+}
 function rotoForecastEnabled(){return isCategoryLeague()&&LEAGUE.scoringMode==='roto';}
 function rotoForecastCategories(){
   const cfg=nhlCategoryConfig();
@@ -167,7 +202,12 @@ function rotoForecastInput(){
       const perGameStats=rotoScaledStats(p,1,gp);
       const positions=row.pos?row.pos.split(/[\/,]/).map(x=>x.trim().toUpperCase()):null;
       const eligibleSlots=slots.filter(s=>positions?(positions.includes(s.key)||(slotGroup(s.key)||[]).some(pos=>positions.includes(pos))):playerFillsPos(p,s.key)).map(s=>s.key);
-      return [{id,name:p.name,team:p.team||'',games,forced:manualPlan,sourceGames:gp,cap:playerCap,scheduleCap,scheduleDates,weeksRemaining,gamesPerWeek,plannedWeeks,stats:st,perGameStats,eligibleSlots,group:SPORT.id==='nba'?'player':nhlCatGroup(p),priority:100/Math.sqrt(p.myRank||p.ecr||p.adp||999),status:row.status||p.review?.status||'',rosterSlot:row.roster_slot||''}];
+      // row.injury_status is the real Yahoo injury status (a Yahoo snapshot's
+      // own row.status can be overwritten by the unrelated is_keeper flag --
+      // see flattenYahooMeta in worker.js); row.status only still matters for
+      // older cached snapshots or mock/draft-board rows that never had the
+      // split field.
+      return [{id,name:p.name,team:p.team||'',games,forced:manualPlan,sourceGames:gp,cap:playerCap,scheduleCap,scheduleDates,weeksRemaining,gamesPerWeek,plannedWeeks,stats:st,perGameStats,eligibleSlots,group:SPORT.id==='nba'?'player':nhlCatGroup(p),priority:100/Math.sqrt(p.myRank||p.ecr||p.adp||999),status:row.injury_status||row.status||p.review?.status||'',rosterSlot:row.roster_slot||''}];
     });
     return {...t,players,partial:t.players.length<(LEAGUE.rosterSize||LEAGUE.rounds),unmatched:t.players.length-players.length};
   });
@@ -378,6 +418,7 @@ function renderRotoForecast(){
   const coverage=el('rotoBenchCoverage');coverage.value=String(model.coverage);coverage.onchange=()=>{ROTO_FORECAST.coverage=Number(coverage.value);renderRotoForecast();saveSetup();};
   const coverageRow=el('rotoBenchCoverageRow');if(coverageRow)coverageRow.style.display=(model.weekly||model.calendarMode)?'none':'';
   if(model.nbaTeamsMissing.length)loadTeamSchedules(model.nbaTeamsMissing);
+  if(!ESPN_INJURIES[SPORT.id])loadInjuries();
   const warnings=[];
   if(model.teams.some(t=>t.partial))warnings.push('Incomplete rosters: standings are provisional.');
   if(model.unmatched.length)warnings.push(model.unmatched.length+' player(s) have no matching projection: '+model.unmatched.join(', ')+'.');
@@ -469,7 +510,9 @@ function renderRotoForecast(){
       planCell=`<input type="number" min="0" max="${p.cap}" step="1" data-roto-gp="${esc(p.id)}" aria-label="${esc(p.name)} planned starts" value="${p.games.toFixed(1)}" style="width:70px" title="Source projection ${p.sourceGames.toFixed(1)} GP; capped to games remaining">`;
     }
     const fitTitle=fit?`${fit.tier==='green'?'Sure start':fit.tier==='red'?'Avoid overstarting':'Start carefully'} -- category fit ${fit.categoryFitZ>=0?'+':''}${fit.categoryFitZ}, overall value ${fit.overallValueZ>=0?'+':''}${fit.overallValueZ} (both relative to this roster)`:'';
-    return `<tr style="${rowColor}"><td title="${esc(fitTitle)}">${esc(p.name)}${p.status?' <span class="small muted" title="Current status -- the schedule cap assumes healthy availability">'+esc(p.status)+'</span>':''}${esc(p.team?' ('+p.team+')':'')}</td>`+
+    const injury=p.status?injuryGamesLikelyMissed(p):null;
+    const injuryBadge=injury?` <span class="small val-bad" title="ESPN's own editorial estimate (not a medical one) of ${esc(p.name)}'s return date: ${esc(injury.returnDate)}. ${injury.gamesLikelyMissed} of his next ${p.scheduleDates.length} scheduled games fall before then. &quot;${esc(injury.comment)}&quot;">(≈${injury.gamesLikelyMissed} missed by ${esc(injury.returnDate)})</span>`:'';
+    return `<tr style="${rowColor}"><td title="${esc(fitTitle)}">${esc(p.name)}${p.status?' <span class="small muted" title="Current status -- the schedule cap assumes healthy availability">'+esc(p.status)+'</span>':''}${injuryBadge}${esc(p.team?' ('+p.team+')':'')}</td>`+
       `<td>${remainingCell}</td>`+
       `<td>${planCell}</td>`+
       `<td>${fmt(p.countedGames)}${cutFlag}</td><td>${fmt(p.replacementGames)}</td><td class="small">${team.allocations.filter(a=>a.playerId===p.id).map(a=>esc(a.slot)+' '+fmt(a.games)).join(' · ')||'No counted starts'}</td></tr>`;
