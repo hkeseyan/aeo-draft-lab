@@ -1708,6 +1708,21 @@ async function nbaTeamSchedule(team) {
   return games;
 }
 __name(nbaTeamSchedule, "nbaTeamSchedule");
+// Full-season equivalent of nbaTeamSchedule, for NHL Lineup Budget. Distinct
+// from /api/nhl/schedule below, which is deliberately a short (<=21-day)
+// window for Add Radar/streaming decisions - club-schedule-season returns a
+// team's entire season in one call, same shape of need as NBA's per-team
+// ESPN pull. "now" redirects (307) to the current season automatically, so
+// this never needs a hardcoded season string.
+async function nhlTeamSeasonSchedule(team) {
+  const r = await fetch(`https://api-web.nhle.com/v1/club-schedule-season/${team}/now`);
+  if (!r.ok) throw new Error(`NHL schedule for ${team} returned ${r.status}`);
+  const data = await r.json();
+  const games = (data.games || []).filter((g) => g.gameType === 2).map((g) => String(g.gameDate || "").slice(0, 10)).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+  if (!games.length) throw new Error(`NHL returned no regular-season games for ${team}`);
+  return games;
+}
+__name(nhlTeamSeasonSchedule, "nhlTeamSeasonSchedule");
 function nbaText(html) {
   return String(html || "").replace(/<[^>]*>/g, " ").replace(/&amp;/g, "&").replace(/&#39;|&#039;/g, "'").replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ").trim();
 }
@@ -2440,6 +2455,31 @@ var worker_default = {
           if (cached) return [team, cached];
           try {
             const games = await nbaTeamSchedule(team);
+            await kv.put(cacheKey, JSON.stringify(games), { expirationTtl: 24 * 60 * 60 });
+            return [team, games];
+          } catch (e) {
+            errors[team] = e.message;
+            return [team, null];
+          }
+        }));
+        const out = { fetchedAt: new Date().toISOString(), teams: Object.fromEntries(results.filter(([, games]) => games)) };
+        if (Object.keys(errors).length) out.errors = errors;
+        return J(out, Object.keys(out.teams).length ? 200 : 502);
+      }
+      if (path === "/api/nhl/team-schedule") {
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        // Full-season per-team games, for NHL Lineup Budget - mirrors
+        // /api/nba/schedule exactly. Distinct from /api/nhl/schedule, which is
+        // a short rolling window for Add Radar/streaming, not a season cap.
+        const teams = [...new Set((url.searchParams.get("teams") || "").toUpperCase().split(",").map((t) => t.trim()).filter(Boolean))].slice(0, 32);
+        if (!teams.length) return J({ error: "Pass ?teams=TEAM1,TEAM2,..." }, 400);
+        const errors = {};
+        const results = await Promise.all(teams.map(async (team) => {
+          const cacheKey = `nhl:fullsched:${team}`;
+          const cached = await kv.get(cacheKey, { type: "json" });
+          if (cached) return [team, cached];
+          try {
+            const games = await nhlTeamSeasonSchedule(team);
             await kv.put(cacheKey, JSON.stringify(games), { expirationTtl: 24 * 60 * 60 });
             return [team, games];
           } catch (e) {
