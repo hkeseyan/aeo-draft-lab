@@ -20,11 +20,126 @@ Roto projected standings now occupies its own In-season page, outside Draft Room
 
 ### Roto projected standings (2026-10-31)
 
-Every existing NBA/NHL rotisserie page now has a full-season capacity forecast with category standings points, counted GP, rostered bench replacement GP and unfilled position capacity. Position-legal matching selects the primary lineup; bench players share one GP budget across eligible positions and fill only the configured fraction of uncovered capacity (daily default 75%, weekly 50%). No free agents are invented. Percentages/ratios pool their proper exposure, ties split roto points, and lower-is-better categories reverse direction. All actual scoring categories count equally regardless of personal punts or TO draft weights. Empty groups remain unknown.
+Every existing NBA/NHL rotisserie page now has a full-season capacity forecast with category standings points, counted GP, rostered bench replacement GP and unfilled position capacity. Position-legal matching selects the primary lineup; bench players share one GP budget across eligible positions and fill only the configured fraction of uncovered capacity (daily default 75%, weekly 50%). No free agents are invented. Percentages/ratios pool their proper exposure, ties split roto points, and lower-is-better categories reverse direction. All actual scoring categories count equally regardless of personal punts or TO draft weights. Empty groups remain unknown. Clicking a category header (or "Roto points") re-sorts every row by it, best first, so finding where a team ranks in any one category is just a click, not a scan.
 
 Use draft/mock rosters or load a separate, timestamped current Yahoo roster snapshot through the existing connection. This never replaces draft purchases or keepers. Missing projections and incomplete rosters are labeled. Expand player games to inspect each team's allocated starts, adjust projected GP while retaining per-game rates, or compare a bounded legal block of starts between two rostered players and see category/roto-point changes. Source/snapshot, coverage and GP assumptions persist privately per league and in configs/mocks. The former uncapped roster totals remain a collapsed reference for roto leagues.
 
-This is not yet banked actuals plus remaining-season projections or a daily schedule simulation; it cannot identify a reliable calendar switch date. Current injury projection dates remain visible. Exact cap pacing, dated injury scenarios, weekly lock handling and notifications remain future work. Unrostered replacement archetypes are designed but deferred. The category-driven core also supports future sports once their projection/league adapters exist; no new MLB product is claimed. See `docs/ROTO_FORECAST.md` for math, limitations and the archetype design.
+This full-season aggregate model is what weekly-lineup leagues (Fantrax) use
+permanently — a weekly lock has no daily congestion to simulate — and what
+daily leagues (Yahoo) fall back to until every rostered player's own team
+schedule has resolved. Once schedules resolve, Lineup Budget's day-by-day
+calendar simulation replaces the aggregate Bench Coverage % estimate for
+daily leagues, with specific dated injury-return scenarios layered on top;
+see "Lineup Budget" below for the full planning tool this table now sits
+inside. Unrostered replacement archetypes are designed but deferred. The
+category-driven core also supports future sports once their
+projection/league adapters exist; no new MLB product is claimed. See
+`docs/ROTO_FORECAST.md` for the original math and `FEEDBACK.md`'s
+2026-12-11 through 2026-12-25 entries for the planning-tool's design
+history.
+
+A **Current/Projection toggle** on the Distance-from-competition chart
+(`rotoDistCurrentData()`/`syncRotoCurrentData()` in `roto-ui.js`) can show
+actual season-to-date standings instead of the projection, synced live from
+Yahoo (`GET /api/yahoo/roto-current`, cached and re-exposed read-only via
+`GET /api/roto-current`). Yahoo's roto "Total Points" is the same
+rank-points-per-category sum `RotoForecast.standings()` already computes —
+confirmed from a real screenshot of a live Yahoo standings page — so
+"Current" mode needed no new ranking logic, just real per-team category
+totals fed through the already-tested `standings()` function. It falls back
+to Projection and says so plainly whenever live data isn't available,
+never silently relabeling a projected number as actual.
+
+**Every team's own season-long slot capacity is visible right in the main
+standings table**, not just the one team selected in Lineup Budget's player
+panel — each row's Unfilled cell also shows that team's own total capacity
+("of 820.0 GP cap"), with header tooltips explaining what Counted
+GP/Bench GP/Unfilled mean. `Unfilled` can never go negative for any team,
+rivals included — the allocator's own capacity constraint guarantees this
+identically for every team, the same `RotoForecast.projectTeam()` call run
+once per team — but before this, a rival's row showed a bare number with
+no reference to what capacity it was a gap from, so there was no way to
+confirm the guarantee held for a rival's own roster without switching
+Lineup Budget's single-team selector over to them.
+
+### Lineup Budget (2026-12-25)
+
+The Roto standings page's "Player games and lineup scenarios" panel is a
+full planning tool, not just a GP override. For each rostered player it
+shows **Remaining** (a hard cap auto-computed from that player's own
+team's real remaining schedule, through the fantasy league's own end date
+— not the NBA/NHL season's; a league profile's own `seasonEndDate`,
+editable in the Leagues tab, matters because some fantasy leagues end
+their regular season before the real one does), **Planned starts** (an
+editable number of those games to actually start him, separate from
+Remaining and clamped down automatically as real games get played — the
+originally stored intent is reinterpreted at read time, never overwritten,
+so it isn't lost if the cap changes again), **Counted GP** (what the
+lineup can actually use, including bench-fill), and **Bench fill GP** (the
+portion of Counted GP that came from backfill rather than a primary
+starting spot — still fully counted, never a discount). A "Max" button
+sets Planned starts to the full Remaining count but only fires on click,
+so it never silently overwrites a value already typed.
+
+**Two engines, chosen automatically, no mode for the user to pick.** The
+season-aggregate model described above is the fallback. Once every
+rostered player's team schedule has actually resolved (daily leagues only
+— Yahoo NBA/NHL roto), `RotoForecast.projectTeamByCalendar()` replaces it:
+the same priority-driven allocator runs once per real remaining calendar
+day against that day's real slot capacity, so "who's benched today" is an
+emergent property of real daily contention rather than a probabilistic
+guess, and a day with more scheduled players than slots simply caps at the
+slot count — exactly like it would for real, with no separate knob needed
+for high-volume-day crowding. Weekly-lineup leagues (Fantrax) keep their
+own correct model regardless, since there's no daily contention for a
+calendar sim to resolve there.
+
+**Category-specific row color** (`public/category-fit.js`,
+`CategoryFit.fitScores()`) replaced the original season-aggregate
+honored-games color (green/amber/red by whether a player's plan was
+actually honored by roster crowding) with a color that answers "is this
+player worth starting," scored against whichever categories this team's
+own standings race can still actually move — `category_gaps`' (see
+"League report" below) closest-opportunity and most-at-risk categories, an
+explainer line above the table naming exactly which ones for whichever
+team is being viewed, not just "mine." A category outside that contested
+set is already decided (safely ahead or hopelessly behind) and plays no
+part in the color, however good or bad a player is in it — the direct
+implementation of "Player A might be a better overall player, but if I'm
+racing for rebounds and FG% and don't need his assists, I'll start Player
+B instead." Per-category rate is z-scored within the roster's own position
+group (hockey skaters and goalies are never compared against each other);
+a ratio category (FG%, FT%, SV%) uses volume-weighted deviation from the
+roster's own current rate rather than the raw percentage alone, so a
+high-volume plus-shooter is rewarded and a high-volume below-average
+shooter is correctly penalized. The old honored-ratio signal is preserved
+as a ⚠ flag on the Counted GP cell instead of the row color.
+
+**Real-available-player waiver testing.** The existing "Bench instead /
+Favor" swap tool can target a real, currently-unowned player (the top 25
+by market value), not just someone already rostered — correctly scoped to
+actual ownership (a real Yahoo snapshot's own rosters when one is loaded,
+the local mock draft board otherwise). It simulates the real decision
+(drop the benched player, add the available one for N games) by re-running
+the same allocator on the augmented roster rather than inventing new math.
+Hypothetical category-archetype presets (e.g. "a rebounds/blocks/FG%
+specialist") remain a deferred future layer.
+
+**Quantified injury estimate.** A player already carrying some status
+badge gets a `(≈N missed by <date>)` indicator: `GET
+/api/injuries?sport=nba|nhl` pulls ESPN's public injuries feed (cached 4
+hours) and counts how many of that player's own remaining real scheduled
+dates fall before ESPN's `details.returnDate`. This is ESPN's own
+editorial estimate, not a medical one (a season-ending injury gets a far
+placeholder, a day-to-day case a near-term one), and the tooltip says so
+plainly, surfacing ESPN's own short comment for context.
+
+**NHL gets the same schedule-driven games cap as NBA**
+(`/api/nhl/team-schedule`, full-season per-team dates from the NHL public
+stats API's `club-schedule-season`), kept in a separate cache from NBA's
+own schedule store — team codes collide across sports (BOS is both the
+Celtics and the Bruins), so a league switch must never let one sport's
+cached dates answer for the other's team of the same code.
 
 ### Game of Zones keeper auction (2026-10-27)
 
@@ -593,6 +708,43 @@ Available header states which source the position column is actually showing, an
 warns outright when no platform eligibility is loaded for the active league. A
 third-party guess must never be mistaken for the league's own truth.
 
+### League report (2026-11-29)
+A new In-season nav entry, visible for NBA roto auction leagues and any
+category-roto league with Roto standings available (not NBA-only), surfaces
+the kind of analysis that used to mean manually asking across a chat
+session for Game of Zones — as pure, tested engine modules rather than
+one-off answers:
+
+- **`auction_review`** (`public/auction-review.js`): price vs. value by
+  team, bargains/overpays ranked by surplus, tested against the real Game
+  of Zones 2026 purchase totals. Auto-loads from the public,
+  scheduled-refresh auction-results cache (no admin click required) and
+  falls back to a provisional market-dollar curve when a player has no
+  sourced value.
+- **`category_gaps`** (`public/category-gaps.js`): for whichever team is
+  being viewed, the real gap-to-pass the team ahead and cushion before
+  losing a point to the team behind, per category, tie-aware, using
+  `RotoForecast.standings()`'s own point math rather than a hand-rolled
+  approximation. `closestOpportunities()`/`mostAtRisk()` surface the
+  categories actually worth chasing or defending right now — the same
+  selection Lineup Budget's category-fit row color reuses (see "Lineup
+  Budget" above).
+- **`trade_partners`** (`public/trade-partners.js`): two-sided
+  complementary-fit scoring between every other team and the viewed team's
+  own category strengths/weaknesses, ranked, with no fabricated edge on a
+  tie.
+- **`keeper_analysis`** (`public/keeper-analysis.js`): keeper-price-formula
+  validation against real keeper costs, with a surplus-reuse cross-check —
+  built and tested, but **not yet wired into any UI**.
+
+The page also shows a sortable copy of the Roto standings table itself.
+Still open: porting `rotoForecastInput()` (the roster→RotoForecast-input
+assembly, today callable only from `public/index.html`'s global page
+state) so it's server/tool-callable rather than browser-only — a
+prerequisite for exposing any of this through the MCP assistant bridge.
+See `FEEDBACK.md`'s 2026-11-29 entry for the fuller architecture plan
+(`docs/ASSISTANT_ARCHITECTURE.md`).
+
 ### Add Radar
 Only shown for sports whose pack sets `addRadar` and has a schedule source (hockey
 today; basketball has daily lineups but no NBA schedule feed yet, so it stays hidden) and hidden entirely in guest mode. A daily pickup shortlist built from **our
@@ -833,7 +985,16 @@ unchanged), superflex flag, starting lineup + flex eligibility, max
 keepers, keeper-cost type (round/dollar), draft/keeper dates, owners, draft
 order (`ownerSlot`), locked/known keepers, the roster data (`rostersRaw`,
 pipe-delimited `owner|player|drafted_round|keeper_round`), and the player
-pool CSV (`playersCsv`).
+pool CSV (`playersCsv`), plus a `seasonEndDate` (when this fantasy
+league's own regular season ends — not necessarily the real sport's — used
+by Lineup Budget to cap a player's remaining real schedule at the right
+boundary) and a `mock` flag marking a practice/mock league with no real
+stakes. A mock league is hidden from the header's league switcher by
+default; a "Mocks" toggle there (a per-browser preference, not synced)
+shows them in a separate `<optgroup>`, kept visually apart from real
+leagues rather than mixed into one flat list. The league currently active
+never disappears from the switcher, even if it's a mock one and the
+toggle is off.
 
 **League type** (`leagueType`, separate from `draftType`): `keeper` (default)
 — today's model, pick up to `maxKeepers` at a per-player cost round, opt-in
