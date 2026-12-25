@@ -92,7 +92,7 @@ assert.equal(calPartial.players.find(p=>p.id==='star').countedGames,3,'a player 
 
 let html=fs.readFileSync('public/index.html','utf8');
 for(const script of ['auction-values','roto-forecast','roto-ui','category-gaps','category-fit'])html=html.replace(`<script src="/${script}.js"></script>`,()=>'<script>'+fs.readFileSync(`public/${script}.js`,'utf8')+'</script>');
-const errors=[],saves=[];let snapshot=null,nbaSchedules=null,nhlTeamSchedules=null;
+const errors=[],saves=[];let snapshot=null,nbaSchedules=null,nhlTeamSchedules=null,espnInjuriesStub=null;
 const dom=new JSDOM(html,{url:'https://example.test/',runScripts:'dangerously',pretendToBeVisual:true,beforeParse(w){
   w.fetch=async(raw,options={})=>{
     const u=String(raw);let data={};
@@ -112,6 +112,7 @@ const dom=new JSDOM(html,{url:'https://example.test/',runScripts:'dangerously',p
       const teams=new URL(u,'https://example.test/').searchParams.get('teams').split(',');
       data={teams:Object.fromEntries(teams.filter(t=>nhlTeamSchedules&&nhlTeamSchedules[t]?.length).map(t=>[t,nhlTeamSchedules[t]]))};
     }
+    else if(u.startsWith('/api/injuries'))data=espnInjuriesStub&&new URL(u,'https://example.test/').searchParams.get('sport')==='nba'?espnInjuriesStub:{players:[]};
     return {ok:true,status:200,json:async()=>data,text:async()=>JSON.stringify(data)};
   };
   w.addEventListener('error',e=>errors.push(e.message));
@@ -195,7 +196,7 @@ assert.match(w.document.querySelector('#rotoDistStatus').textContent,/Projected 
 
 const beforePicks=ev('JSON.stringify(auctionPicks)');
 snapshot={source:'Yahoo current rosters',fetchedAt:'2026-10-31T12:00:00Z',teams:[
-  {id:'live-a',name:'My live team',mine:true,players:[{name:'Nikola Jokic',player_key:'n.1',pos:'C'},{name:'Keyonte George',player_key:'n.2',pos:'PG'},{name:'Paul George',player_key:'n.3',pos:'SG/SF'}]},
+  {id:'live-a',name:'My live team',mine:true,players:[{name:'Nikola Jokic',player_key:'n.1',pos:'C'},{name:'Keyonte George',player_key:'n.2',pos:'PG'},{name:'Paul George',player_key:'n.3',pos:'SG/SF',status:'true',injury_status:'Out'}]},
   ...['Stephen Curry','Anthony Davis','Jalen Johnson','Shai Gilgeous-Alexander','Victor Wembanyama'].map((name,i)=>({id:'live-'+i,name:'Fixture '+i,players:[{name,player_key:'f.'+i}]}))]};
 await ev('loadRotoYahooRosters()');
 assert.equal(ev('ROTO_FORECAST.source'),'yahoo');
@@ -331,6 +332,29 @@ calMine.players.forEach(p=>assert.ok(p.countedGames<=(p.scheduleDates?.length||0
 swapTo.value=wireOpt.value;swapTo.dispatchEvent(new w.Event('change'));
 await new Promise(r=>setTimeout(r,50));
 assert.match(w.document.querySelector('#rotoSwapSummary').textContent,/LAL.s schedule/,'defers rather than silently running the simulation with zero games for an unresolved team');
+
+// Quantified injury estimate: ESPN's own injuries feed, matched by name
+// (normName handles spelling drift) against the real scheduled dates
+// already resolved above for BOS (Paul George's own team). Resetting
+// ESPN_INJURIES forces a fresh fetch -- it was already attempted (and came
+// back empty) on the very first render, long before this stub was set.
+espnInjuriesStub={players:[{name:'Paul George',team:'Boston Celtics',status:'Out',fantasyStatus:'OUT',returnDate:futureDay(4),comment:'Left knee soreness.'}]};
+ev('ESPN_INJURIES={};renderRotoForecast();');
+await new Promise(r=>setTimeout(r,50));
+const rowFor=id=>[...w.document.querySelectorAll('#rotoPlayerGames tbody tr')].find(tr=>tr.querySelector('[data-roto-gp]').dataset.rotoGp===id);
+const pgRow=rowFor('n.3');
+// BOS's stubbed dates above are futureDay(0,2,4,7,9) -- exactly 2 (day 0
+// and day 2) fall strictly before the stubbed returnDate of day 4.
+assert.ok(pgRow.textContent.includes(`≈2 missed by ${futureDay(4)}`),`expected the injury badge text in "${pgRow.textContent}"`);
+assert.match(pgRow.textContent,/Out/,'the real injury_status is shown');
+assert.doesNotMatch(pgRow.textContent,/\btrue\b/,'the row\'s corrupted status field ("true", simulating the is_keeper-flag collision) is never shown as the player\'s own status');
+const badgeTitle=pgRow.querySelector('.val-bad').title;
+assert.match(badgeTitle,/editorial estimate/,'the tooltip is honest that this is ESPN\'s own estimate, not a medical one');
+assert.match(badgeTitle,/Left knee soreness/,'ESPN\'s own short comment is surfaced for context');
+// A healthy player (no status at all) never gets an injury lookup
+// attempted, even though matching is purely by name -- avoids a
+// coincidental false match on an unrelated retired or same-named player.
+assert.doesNotMatch(rowFor('n.1').textContent,/missed by/,'Jokic has no status, so no injury badge is ever shown for him');
 
 // Weekly-lineup roto (Fantrax: one lineup locked per Monday-Sunday period,
 // no shared season-long games budget -- user correction, 2026-12-15). Real
