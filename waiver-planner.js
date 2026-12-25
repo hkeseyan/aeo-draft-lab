@@ -1,3 +1,4 @@
+import { playerAvailability } from './player-status.js';
 import { reviewedContext, leagueRosterPreference } from './player-context.js';
 // Schedule opportunity is separate from the NFL guillotine bid model.
 const number = (v, fallback = 0) => v !== '' && v != null && Number.isFinite(Number(v)) ? Number(v) : fallback;
@@ -72,6 +73,10 @@ function normalize(raw, pool, profile, date, overrides) {
   const reserve=['IR','IR+','IL','IL+','NA'].includes(String(row.roster_slot||'').toUpperCase());
   return {...row,name:String(row.name||row.player||''),pos:String(row.pos||row.position||'').toUpperCase(),team:aliases[suppliedTeam]||suppliedTeam,fppg,rosRank:rank,priority,dropClass:reserve?'protected':String(row.drop_class||'unclassified').toLowerCase(),rosterSlot:String(row.roster_slot||'').toUpperCase()};
 }
+// In basketball an O is often one missed game (rest, back-to-backs), so it does
+// not zero the whole window. Yahoo uses the same O for long absences (only a
+// season-ending one is OFS), so the reason asks the user to check.
+const outForOneGame=(p,sport)=>sport==='nba'&&String(p.status||'').toUpperCase()==='O';
 function opportunities(p,schedule,window,from) {
   const teamDates = schedule.teams[p.team];
   const missingTeam = !p.team;
@@ -80,7 +85,7 @@ function opportunities(p,schedule,window,from) {
   const gameDates = (teamDates||[]).filter(d=>window.days.includes(d));
   const dates=(goalie?(hasStarts?split(p.start_dates):[]):gameDates).filter(d=>window.days.includes(d)&&gameDates.includes(d)&&(!from||d>=from));
   const seasonOut=p.injury_outlook==='season_out'&&p.injury_confidence==='confirmed';
-  const unavailable=seasonOut||['IR','IR+','IL','IL+','NA'].includes(p.rosterSlot)||['O','OUT','IR','IR+','IL','IL+','SUSP','NA'].includes(String(p.status||'').toUpperCase());
+  const unavailable=seasonOut||['IR','IR+','IL','IL+','NA'].includes(p.rosterSlot)||(playerAvailability(p.status)==='out'&&!outForOneGame(p,schedule.sport));
   const unknown=missingTeam || !p.pos || (goalie&&!hasStarts);
   return {gameDates, dates:unavailable?[]:dates,unknown,goalie,unavailable,seasonOut};
 }
@@ -172,7 +177,8 @@ export function analyzeScheduleWaivers(input,profile,parseRows,now=new Date()) {
     if(lane==='watch')reasons.push('Longer-term watch target: favor a useful schedule, then review whether to keep');
     if(p.seasonOut)reasons.push('Confirmed season-ending absence: exclude from pickups this season');
     else if(p.unavailable)reasons.push('Injured/out: not an immediate streamer; review return news and IR capacity before a long-term stash');
-    else if(['Q','DTD','D','DAY-TO-DAY'].includes(String(p.status||'').toUpperCase()))reasons.push('Q/day-to-day: assumed to play for schedule planning');
+    else if(outForOneGame(p,profile.sport))reasons.push('Out right now, but in basketball that is often one game: games still count, so check the return news');
+    else if(playerAvailability(p.status)==='questionable')reasons.push('Q/day-to-day: assumed to play for schedule planning');
     if(!p.injury_source&&!p.injury_checked_at)reasons.push('No separately verified recent injury news; host status may lag');
     if(best?.drop)reasons.push(`Drop ${best.drop.name}: ${base.counts.get(best.drop).length} usable games (${best.drop.dropClass})`);
     if(timingUnknown)reasons.push('Confirm acquisition effective date under this league’s waiver rules');

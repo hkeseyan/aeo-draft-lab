@@ -202,9 +202,8 @@ function rotoForecastInput(){
       const perGameStats=rotoScaledStats(p,1,gp);
       const positions=row.pos?row.pos.split(/[\/,]/).map(x=>x.trim().toUpperCase()):null;
       const eligibleSlots=slots.filter(s=>positions?(positions.includes(s.key)||(slotGroup(s.key)||[]).some(pos=>positions.includes(pos))):playerFillsPos(p,s.key)).map(s=>s.key);
-      // row.injury_status is the real Yahoo injury status (a Yahoo snapshot's
-      // own row.status can be overwritten by the unrelated is_keeper flag --
-      // see flattenYahooMeta in worker.js); row.status only still matters for
+      // row.injury_status is the real Yahoo injury status (row.status falls
+      // back to the waiver flag, W/FA); row.status only still matters for
       // older cached snapshots or mock/draft-board rows that never had the
       // split field.
       return [{id,name:p.name,team:p.team||'',games,forced:manualPlan,sourceGames:gp,cap:playerCap,scheduleCap,scheduleDates,weeksRemaining,gamesPerWeek,plannedWeeks,stats:st,perGameStats,eligibleSlots,group:SPORT.id==='nba'?'player':nhlCatGroup(p),priority:100/Math.sqrt(p.myRank||p.ecr||p.adp||999),status:row.injury_status||row.status||p.review?.status||'',rosterSlot:row.roster_slot||''}];
