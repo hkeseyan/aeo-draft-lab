@@ -73,6 +73,43 @@
     return summarize({...team,players},slots,categories,primary.concat(replacements));
   }
 
+  // Exact day-by-day simulation for daily-lineup leagues, as an alternative
+  // to projectTeam's season-aggregate estimate (which needs a probabilistic
+  // Bench Coverage % because it has no notion of *when* games happen). Here,
+  // allocate() -- the same priority/forced-plan-driven assignment already
+  // used everywhere else in this engine -- runs once per real calendar day
+  // against that day's real slot capacity (count, not a season total), using
+  // only the players actually scheduled that day. This needs no separate
+  // "primary lineup" and "bench replacement" pass, and no coverage knob:
+  // which player is "on the bench" on a given day is just whoever loses that
+  // day's slot contention or has no game, which is exactly the high-volume-
+  // day crowding problem this is meant to solve, not a separate case to add.
+  // Caller's responsibility: every player must carry scheduleDates (an array
+  // of real remaining date strings for his team, already filtered to the
+  // fantasy league's own window) -- there is no per-player fallback here by
+  // design; decide whether every roster's schedule has actually resolved
+  // before choosing this function over projectTeam.
+  function projectTeamByCalendar(team,slots,categories){
+    const players=[...new Map((team.players||[]).filter(p=>p&&p.id!=null).map(p=>[p.id,p])).values()];
+    const active=players.filter(p=>p.games>0&&p.eligibleSlots?.length&&Array.isArray(p.scheduleDates));
+    const scheduleSets=new Map(active.map(p=>[p.id,new Set(p.scheduleDates)]));
+    const remaining=Object.fromEntries(active.map(p=>[p.id,p.games]));
+    const days=[...new Set(active.flatMap(p=>p.scheduleDates))].sort();
+    const dailySlots=slots.map(s=>({...s,capacity:s.count}));
+    const merged=new Map();
+    for(const day of days){
+      const scheduledToday=active.filter(p=>remaining[p.id]>EPS&&scheduleSets.get(p.id).has(day));
+      if(!scheduledToday.length)continue;
+      const dayAlloc=allocate(scheduledToday,dailySlots,Object.fromEntries(scheduledToday.map(p=>[p.id,1])));
+      dayAlloc.forEach(a=>{
+        remaining[a.playerId]=Math.max(0,remaining[a.playerId]-a.games);
+        const k=a.playerId+'|'+a.slot;
+        merged.set(k,{playerId:a.playerId,slot:a.slot,games:(merged.get(k)?.games||0)+a.games});
+      });
+    }
+    return summarize({...team,players},slots,categories,[...merged.values()]);
+  }
+
   function summarize(team,slots,categories,allocations){
     const line=categoryLine(team.players,allocations,categories);
     const usage=slots.map(s=>({...s,used:sum(allocations.filter(a=>a.slot===s.key).map(a=>a.games))}));
@@ -110,5 +147,5 @@
     }
     return {team:summarize(team,slots,categories,allocations.filter(a=>a.games>EPS).concat(extra)),moved,reason:moved?'':'No additional projected games fit: the favored player may already use all projected GP, or the positions do not match.'};
   }
-  root.RotoForecast={allocate,projectTeam,standings,transfer,categoryLine};
+  root.RotoForecast={allocate,projectTeam,projectTeamByCalendar,standings,transfer,categoryLine};
 })(typeof globalThis==='object'?globalThis:this);
