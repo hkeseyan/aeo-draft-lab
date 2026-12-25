@@ -6,7 +6,7 @@ import { setup, player } from './fixtures/yahoo-refresh.mjs';
 
 console.log = () => {}; console.error = () => {};
 
-for (const s of ['O', 'OUT', 'out', 'INJ', 'IR', 'IR-R', 'IR-LT', 'IR-NR', 'IR+', 'IL', 'IL+', 'PUP-R', 'PUP-P', 'NFI-R', 'SUSP', 'NA', 'LTIR']) assert.equal(playerAvailability(s), 'out', s);
+for (const s of ['O', 'OUT', 'out', 'INJ', 'OFS', 'IR', 'IR-R', 'IR-LT', 'IR-NR', 'IR+', 'IL', 'IL+', 'PUP-R', 'PUP-P', 'NFI-R', 'SUSP', 'NA', 'LTIR']) assert.equal(playerAvailability(s), 'out', s);
 for (const s of ['Q', 'D', 'DTD', 'GTD', 'Questionable', 'day-to-day']) assert.equal(playerAvailability(s), 'questionable', s);
 // `true` is what the old bug saved; waiver flags are not injuries.
 for (const s of ['', null, undefined, true, 'TRUE', 'W', 'FA', 'P', 'ILL']) assert.equal(playerAvailability(s), '', String(s));
@@ -46,7 +46,7 @@ for (const keeper of [null, false, true]) {
     roster: [{ name: 'Mine', pos: 'C', team: 'TST', status, fppg: 1, roster_slot: 'C' }],
     available: [{ name: 'Target', pos: 'C', team: 'TST', status, fppg: 1 }]
   }, { sport, starters: { C: 1 } }, () => [], new Date('2030-01-04T20:00:00Z'));
-  for (const out of ['INJ', 'IR-LT']) {
+  for (const out of ['INJ', 'OFS', 'IR-LT']) {
     assert.equal(run(out).rosterOpportunity[0].usableGames, 0, out); assert.equal(run(out).recommendations[0].lane, 'injury_watch', out);
   }
   assert.equal(run('').rosterOpportunity[0].usableGames, 4);

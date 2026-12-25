@@ -74,7 +74,8 @@ function normalize(raw, pool, profile, date, overrides) {
   return {...row,name:String(row.name||row.player||''),pos:String(row.pos||row.position||'').toUpperCase(),team:aliases[suppliedTeam]||suppliedTeam,fppg,rosRank:rank,priority,dropClass:reserve?'protected':String(row.drop_class||'unclassified').toLowerCase(),rosterSlot:String(row.roster_slot||'').toUpperCase()};
 }
 // In basketball an O is often one missed game (rest, back-to-backs), so it does
-// not zero the whole window. A longer absence shows as INJ or an IL slot.
+// not zero the whole window. Yahoo uses the same O for long absences (only a
+// season-ending one is OFS), so the reason asks the user to check.
 const outForOneGame=(p,sport)=>sport==='nba'&&String(p.status||'').toUpperCase()==='O';
 function opportunities(p,schedule,window,from) {
   const teamDates = schedule.teams[p.team];
