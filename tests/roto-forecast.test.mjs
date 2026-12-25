@@ -70,7 +70,7 @@ assert.equal(baseball.values.ERA,3);
 
 let html=fs.readFileSync('public/index.html','utf8');
 for(const script of ['auction-values','roto-forecast','roto-ui'])html=html.replace(`<script src="/${script}.js"></script>`,()=>'<script>'+fs.readFileSync(`public/${script}.js`,'utf8')+'</script>');
-const errors=[],saves=[];let snapshot=null,nbaSchedules=null;
+const errors=[],saves=[];let snapshot=null,nbaSchedules=null,nhlTeamSchedules=null;
 const dom=new JSDOM(html,{url:'https://example.test/',runScripts:'dangerously',pretendToBeVisual:true,beforeParse(w){
   w.fetch=async(raw,options={})=>{
     const u=String(raw);let data={};
@@ -85,6 +85,10 @@ const dom=new JSDOM(html,{url:'https://example.test/',runScripts:'dangerously',p
       // (the real route errors rather than returning an empty array for it).
       const teams=new URL(u,'https://example.test/').searchParams.get('teams').split(',');
       data={teams:Object.fromEntries(teams.filter(t=>nbaSchedules&&nbaSchedules[t]?.length).map(t=>[t,nbaSchedules[t]]))};
+    }
+    else if(u.startsWith('/api/nhl/team-schedule')){
+      const teams=new URL(u,'https://example.test/').searchParams.get('teams').split(',');
+      data={teams:Object.fromEntries(teams.filter(t=>nhlTeamSchedules&&nhlTeamSchedules[t]?.length).map(t=>[t,nhlTeamSchedules[t]]))};
     }
     return {ok:true,status:200,json:async()=>data,text:async()=>JSON.stringify(data)};
   };
@@ -276,6 +280,24 @@ ev('applyLeagueProfile("yahoo-nhl-public-roto")');
 assert.equal(ev('ROTO_FORECAST.source'),undefined,'league switches isolate scenarios');
 assert.equal(w.document.querySelector('#rotoForecastCard').style.display,'');
 assert.equal(w.document.querySelectorAll('#rotoStandingsTable [data-roto-team]').length,12);
+// NHL Lineup Budget: the same schedule-driven games cap NBA already has, now
+// that /api/nhl/team-schedule exists -- real players, real team codes, one
+// with a stubbed schedule and one without, exercising both the resolved-cap
+// and the unknown-schedule-fallback paths exactly like NBA's own test above.
+const nhlSnapshot={source:'test',fetchedAt:'2026-12-15T00:00:00Z',teams:[
+  {id:'nhl-mine',name:'My NHL team',mine:true,players:[{name:'Connor McDavid',player_key:'h.1'},{name:'Cale Makar',player_key:'h.2'}]},
+  {id:'nhl-rival',name:'NHL rival',players:[{name:'Nathan MacKinnon',player_key:'h.3'}]}]};
+ev(`ROTO_FORECAST.yahoo=${JSON.stringify(nhlSnapshot)};ROTO_FORECAST.source='yahoo';`);
+nhlTeamSchedules={EDM:[1,3,5,7,9].map(futureDay)};
+ev('NHL_TEAM_SCHEDULE={};renderRotoForecast()');
+await new Promise(r=>setTimeout(r,50));
+const nhlModel=JSON.parse(ev('JSON.stringify(ROTO_LAST_MODEL)'));
+const mcdavid=nhlModel.teams.find(t=>t.mine).players.find(p=>p.name==='Connor McDavid');
+assert.equal(mcdavid.scheduleCap,5,'EDM has 5 stubbed games remaining');
+assert.equal(w.document.querySelector('[data-roto-gp="h.1"]').max,'5');
+const makar=nhlModel.teams.find(t=>t.mine).players.find(p=>p.name==='Cale Makar');
+assert.equal(makar.scheduleCap,null,'COL schedule was never stubbed -- falls back to the flat season horizon, not zero');
+assert.equal(w.document.querySelector('[data-roto-gp="h.2"]').max,String(nhlModel.horizon),'falls back to the flat season horizon, same as NBA does');
 ev('applyLeagueProfile("yahoo-nba-public-cat")');
 assert.equal(w.document.querySelector('#rotoForecastCard').style.display,'none','H2H is not mislabeled roto');
 await new Promise(r=>setTimeout(r,800));

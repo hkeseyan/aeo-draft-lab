@@ -1,14 +1,22 @@
 // Saved with the active league's setup, never with the public player dataset.
 let ROTO_YAHOO_LOADING=false;
 let ROTO_LAST_MODEL=null;
-// Lineup Budget: each NBA team's remaining game dates, fetched once per team
-// and shared across every roster -- never cleared on league switch (team
+// Lineup Budget: each team's remaining game dates, fetched once per team and
+// shared across every roster -- never cleared on league switch (team
 // schedules are not league-specific). Loads in the background; the model
 // below falls back to the flat season horizon until a team's dates arrive.
+// NBA and NHL get separate stores (never one shared by team code) because
+// the codes themselves collide across sports -- BOS is both the Celtics and
+// the Bruins -- so a league switch must never let one sport's cached dates
+// answer for the other's team of the same code.
 let NBA_SCHEDULE={};
 let NBA_SCHEDULE_LOADING=false;
-function nbaGamesRemaining(team,throughDate){
-  const games=NBA_SCHEDULE[team];
+let NHL_TEAM_SCHEDULE={};
+let NHL_TEAM_SCHEDULE_LOADING=false;
+function teamScheduleStore(){return SPORT.id==='nba'?NBA_SCHEDULE:NHL_TEAM_SCHEDULE;}
+function teamScheduleLoading(){return SPORT.id==='nba'?NBA_SCHEDULE_LOADING:NHL_TEAM_SCHEDULE_LOADING;}
+function teamGamesRemaining(team,throughDate){
+  const games=teamScheduleStore()[team];
   if(!Array.isArray(games))return null; // not yet loaded, or a fetch that never resolved real games -- either way, unknown, not zero
   const today=new Date().toISOString().slice(0,10);
   return games.filter(d=>d>=today&&(!throughDate||d<=throughDate)).length;
@@ -18,8 +26,8 @@ function nbaGamesRemaining(team,throughDate){
 // the unit that matters is weeks, not games. Counts only weeks that actually
 // contain a scheduled game, so an all-teams-idle week (All-Star break) never
 // inflates the count.
-function nbaWeeksRemaining(team,throughDate){
-  const games=NBA_SCHEDULE[team];
+function teamWeeksRemaining(team,throughDate){
+  const games=teamScheduleStore()[team];
   if(!Array.isArray(games))return null;
   const today=new Date().toISOString().slice(0,10);
   const remaining=games.filter(d=>d>=today&&(!throughDate||d<=throughDate));
@@ -30,23 +38,25 @@ function nbaWeeksRemaining(team,throughDate){
   }));
   return weeks.size;
 }
-async function loadNbaSchedules(teams){
-  if(NBA_SCHEDULE_LOADING||!teams.length)return;
-  NBA_SCHEDULE_LOADING=true;
+async function loadTeamSchedules(teams){
+  const nba=SPORT.id==='nba';
+  if(teamScheduleLoading()||!teams.length)return;
+  if(nba)NBA_SCHEDULE_LOADING=true;else NHL_TEAM_SCHEDULE_LOADING=true;
+  const store=teamScheduleStore();
   try{
-    const r=await fetch('/api/nba/schedule?teams='+encodeURIComponent(teams.join(',')));
+    const r=await fetch((nba?'/api/nba/schedule':'/api/nhl/team-schedule')+'?teams='+encodeURIComponent(teams.join(',')));
     const data=await r.json();
-    if(data&&data.teams)Object.assign(NBA_SCHEDULE,data.teams);
+    if(data&&data.teams)Object.assign(store,data.teams);
   }catch{}
   // Every requested team is marked attempted after one try, success or not
-  // -- a non-array sentinel for a team ESPN never resolved (or a test/mock
-  // that returns no schedule data), which nbaGamesRemaining treats as
+  // -- a non-array sentinel for a team the API never resolved (or a test/mock
+  // that returns no schedule data), which teamGamesRemaining treats as
   // "unknown" (falls back to the flat horizon) rather than "zero games left".
   // Without this, a team that never resolves stays "missing" forever, and
-  // renderRotoForecast -> loadNbaSchedules -> renderRotoForecast retries it
+  // renderRotoForecast -> loadTeamSchedules -> renderRotoForecast retries it
   // on every single render, forever.
-  teams.forEach(t=>{if(!NBA_SCHEDULE[t])NBA_SCHEDULE[t]='failed';});
-  NBA_SCHEDULE_LOADING=false;
+  teams.forEach(t=>{if(!store[t])store[t]='failed';});
+  if(nba)NBA_SCHEDULE_LOADING=false;else NHL_TEAM_SCHEDULE_LOADING=false;
   if(typeof renderRotoForecast==='function')renderRotoForecast();
 }
 function rotoForecastEnabled(){return isCategoryLeague()&&LEAGUE.scoringMode==='roto';}
@@ -72,7 +82,7 @@ function rotoForecastInput(){
   // for every one of its `count` occupants to keep their own full total --
   // and it degenerates to pure position-legality matching: at most `count`
   // players of that type ever get any games, and whoever legally qualifies
-  // keeps their own number uncut. See nbaWeeksRemaining/the `weekly` player
+  // keeps their own number uncut. See teamWeeksRemaining/the `weekly` player
   // fields below for the weeks-based planning control this backs.
   const weekly=LEAGUE.lineupPeriod==='weekly'&&SPORT.id==='nba';
   const slots=Object.entries(LEAGUE.starters||{}).filter(([key,n])=>n>0&&!/^(BN|IR|IL|NA)/.test(key)).map(([key,count])=>({key,count,capacity:count*(weekly?horizon:cap),gamesPerSlot:weekly?horizon:cap}));
@@ -83,16 +93,16 @@ function rotoForecastInput(){
     const players=t.players.flatMap(row=>{
       const p=row.modelPlayer||findPlayer(row.name,row.pos);if(!p){unmatched.push(row.name);return [];}
       const gp=statGames(p),id=String(row.player_key||p.id);
-      // Lineup Budget: for NBA, a player's real cap is his own team's remaining
+      // Lineup Budget: a player's real cap is his own team's remaining
       // schedule through the fantasy league's own end date -- not a flat
       // season-wide number every player shares regardless of what's actually
       // left on their team's calendar. Falls back to the flat horizon until
-      // that team's schedule has loaded, or for sports without this yet (NHL).
-      const scheduleCap=SPORT.id==='nba'?nbaGamesRemaining(p.team,profile.seasonEndDate):null;
+      // that team's schedule has loaded.
+      const scheduleCap=teamGamesRemaining(p.team,profile.seasonEndDate);
       const playerCap=scheduleCap!=null?Math.min(horizon,scheduleCap):horizon;
       let games,manualPlan,weeksRemaining=null,gamesPerWeek=null,plannedWeeks=null;
       if(weekly){
-        weeksRemaining=nbaWeeksRemaining(p.team,profile.seasonEndDate);
+        weeksRemaining=teamWeeksRemaining(p.team,profile.seasonEndDate);
         gamesPerWeek=(weeksRemaining!=null&&weeksRemaining>0&&scheduleCap!=null)?scheduleCap/weeksRemaining:null;
         const weeksOverride=ROTO_FORECAST.weeks?.[t.id+'|'+id];
         manualPlan=typeof weeksOverride==='number'&&Number.isFinite(weeksOverride);
@@ -121,8 +131,8 @@ function rotoForecastInput(){
     });
     return {...t,players,partial:t.players.length<(LEAGUE.rosterSize||LEAGUE.rounds),unmatched:t.players.length-players.length};
   });
-  const nbaTeamsNeeded=SPORT.id==='nba'?[...new Set(teams.flatMap(t=>t.players.map(p=>p.team)).filter(Boolean))]:[];
-  return {teams,slots,categories:rotoForecastCategories(),unmatched,snapshot,horizon,cap,weekly,seasonEndDate:profile.seasonEndDate||null,nbaTeamsNeeded,nbaTeamsMissing:nbaTeamsNeeded.filter(t=>!NBA_SCHEDULE[t])};
+  const nbaTeamsNeeded=[...new Set(teams.flatMap(t=>t.players.map(p=>p.team)).filter(Boolean))];
+  return {teams,slots,categories:rotoForecastCategories(),unmatched,snapshot,horizon,cap,weekly,seasonEndDate:profile.seasonEndDate||null,nbaTeamsNeeded,nbaTeamsMissing:nbaTeamsNeeded.filter(t=>!teamScheduleStore()[t])};
 }
 function rotoForecastModel(){
   const input=rotoForecastInput();
@@ -304,13 +314,13 @@ function renderRotoForecast(){
   sync.style.display=ME.admin&&!GUEST_MODE&&profile.platform==='yahoo'?'':'none';sync.disabled=ROTO_YAHOO_LOADING;sync.onclick=loadRotoYahooRosters;
   const coverage=el('rotoBenchCoverage');coverage.value=String(model.coverage);coverage.onchange=()=>{ROTO_FORECAST.coverage=Number(coverage.value);renderRotoForecast();saveSetup();};
   const coverageRow=el('rotoBenchCoverageRow');if(coverageRow)coverageRow.style.display=model.weekly?'none':'';
-  if(model.nbaTeamsMissing.length)loadNbaSchedules(model.nbaTeamsMissing);
+  if(model.nbaTeamsMissing.length)loadTeamSchedules(model.nbaTeamsMissing);
   const warnings=[];
   if(model.teams.some(t=>t.partial))warnings.push('Incomplete rosters: standings are provisional.');
   if(model.unmatched.length)warnings.push(model.unmatched.length+' player(s) have no matching projection: '+model.unmatched.join(', ')+'.');
   if(!model.teams.some(t=>t.players.length))warnings.push('Load connected rosters or draft players to populate the forecast.');
-  if(SPORT.id==='nba'&&model.nbaTeamsMissing.length)warnings.push('Loading NBA schedules for Lineup Budget…');
-  if(SPORT.id==='nba'&&!model.seasonEndDate)warnings.push('No season end date set for this league (Leagues tab) -- Lineup Budget is showing games remaining in the full NBA season, not this fantasy league’s.');
+  if(model.nbaTeamsMissing.length)warnings.push('Loading '+SPORT.label+' schedules for Lineup Budget…');
+  if(!model.seasonEndDate)warnings.push('No season end date set for this league (Leagues tab) -- Lineup Budget is showing games remaining in the full '+SPORT.label+' season, not this fantasy league’s.');
   const projection=SPORT.id==='nba'?('NBA pool '+(profile.poolDataRevision||'embedded prior')+(isNbaRotoAuction()?' · injury/role review '+NBA_ROTO_REVIEW.asOf:'')):'NHL embedded projection prior';
   el('rotoForecastStatus').textContent=(model.snapshot?'Yahoo roster snapshot · '+new Date(model.snapshot.fetchedAt).toLocaleString():'Current draft / mock rosters')+' · '+projection+'. '+warnings.join(' ');
   el('rotoForecastMethod').textContent=model.weekly
@@ -373,8 +383,8 @@ function renderRotoForecast(){
       remainingCell=`${wr}${wr>0?` <button type="button" class="btn ghost small" data-roto-max="${esc(p.id)}" title="Plan the full ${wr} weeks remaining">Max</button>`:''}`;
       planCell=`<input type="number" min="0" max="${wr}" step="1" data-roto-gp="${esc(p.id)}" aria-label="${esc(p.name)} planned weeks" value="${(p.plannedWeeks??0).toFixed(1)}" style="width:70px" title="${p.gamesPerWeek!=null?fmt(p.gamesPerWeek)+' games/week for this team -- ':''}${fmt(p.games)} total games at this plan">`;
     } else {
-      const remaining=SPORT.id==='nba'?(p.scheduleCap!=null?p.scheduleCap:null):null;
-      remainingCell=SPORT.id!=='nba'?'—':remaining==null?(NBA_SCHEDULE_LOADING?'<span class="small muted">loading…</span>':'<span class="small muted" title="Schedule unknown for this team; using the full season as the cap">—</span>'):
+      const remaining=p.scheduleCap!=null?p.scheduleCap:null;
+      remainingCell=remaining==null?(teamScheduleLoading()?'<span class="small muted">loading…</span>':'<span class="small muted" title="Schedule unknown for this team; using the full season as the cap">—</span>'):
         `${remaining}${remaining>0?` <button type="button" class="btn ghost small" data-roto-max="${esc(p.id)}" title="Set planned starts to the full ${remaining} games remaining">Max</button>`:''}`;
       planCell=`<input type="number" min="0" max="${p.cap}" step="1" data-roto-gp="${esc(p.id)}" aria-label="${esc(p.name)} planned starts" value="${p.games.toFixed(1)}" style="width:70px" title="Source projection ${p.sourceGames.toFixed(1)} GP; capped to games remaining">`;
     }
