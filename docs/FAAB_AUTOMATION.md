@@ -61,7 +61,7 @@ For each guillotine league:
 3. In **Waiver Lab → League data sources**, leave Yahoo enabled. FantasyPros is optional enrichment; paste that league's MyPlaybook URL/key and save it if desired.
 4. Click **Refresh now** once and confirm the source line says `roster: yahoo`, `available pool: yahoo`, and shows the expected Yahoo FAAB balance.
 5. Enter the correct week, teams alive and the number of genuinely open roster spots after planned cuts; set the manager's drop classifications/weekly notes and save inputs. Leave **run Tuesdays 1am Pacific** checked.
-6. Optional email requires the `RESEND_API_KEY` and `FAAB_REPORT_FROM` Worker secrets plus a destination email in Waiver Lab.
+6. Optional email requires the `RESEND_API_KEY` and `FAAB_REPORT_FROM` Worker secrets plus a destination email in Waiver Lab. The stuck-IR alert uses the same two secrets; its recipient is the optional `ALERT_EMAIL_TO` secret, or the admin account's sign-in address.
 
 The app never submits a Yahoo claim. It prepares a claim ladder/ticket for manual review and submission Tuesday night.
 
