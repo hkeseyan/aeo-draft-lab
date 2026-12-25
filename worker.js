@@ -40,6 +40,38 @@ var leagueSourceConfigKey = /* @__PURE__ */ __name((lg) => `leagueSource:${lg}`,
 var leagueSnapshotKey = /* @__PURE__ */ __name((lg) => `leagueSnapshot:${lg}`, "leagueSnapshotKey");
 var auctionResultsKey = /* @__PURE__ */ __name((lg) => `auctionResults:${lg}`, "auctionResultsKey");
 var rotoCurrentKey = /* @__PURE__ */ __name((lg) => `rotoCurrent:${lg}`, "rotoCurrentKey");
+// Fantrax's public fxea/general API started requiring an API key (not needed as
+// of 2026-09-27, confirmed required as of 2026-12-24). A single-league key is
+// scoped to one real Fantrax league - not a Draft Lab profile id, since the
+// import route needs to resolve a key before any Draft Lab profile exists yet
+// - stored under the real Fantrax league id it was issued for. A multiple-
+// league key (env.FANTRAX_API_KEY) works for any league, and for the two
+// calls (getPlayerIds/getAdp) that aren't scoped to a league at all.
+var fantraxAuthKey = /* @__PURE__ */ __name((fxId) => `fantraxAuth:${fxId}`, "fantraxAuthKey");
+var FANTRAX_UA = "AEO-Draft-Lab/1.0 (+https://aeo-draft-lab.hkeseyan.workers.dev)";
+async function fantraxApiKeyFor(kv, env, fxId) {
+  if (fxId) {
+    const perLeague = await kv.get(fantraxAuthKey(fxId), { type: "json" });
+    if (perLeague && perLeague.apiKey) return perLeague.apiKey;
+  }
+  if (env.FANTRAX_API_KEY) return env.FANTRAX_API_KEY;
+  // No global key yet - any already-issued single-league key also works for
+  // the two league-agnostic calls (getPlayerIds/getAdp) per Fantrax's own
+  // docs, and is at least worth trying for a league-specific call too.
+  const list = await kv.list({ prefix: "fantraxAuth:" });
+  for (const k of list.keys) {
+    const v = await kv.get(k.name, { type: "json" });
+    if (v && v.apiKey) return v.apiKey;
+  }
+  return null;
+}
+__name(fantraxApiKeyFor, "fantraxApiKeyFor");
+function fantraxUrl(base, params, apiKey) {
+  const usp = new URLSearchParams(params);
+  usp.set("apiKey", apiKey);
+  return `${base}?${usp.toString()}`;
+}
+__name(fantraxUrl, "fantraxUrl");
 var rankingsKey = /* @__PURE__ */ __name((sport) => `rankings:${sport}`, "rankingsKey");
 var faabCalibrationKey = /* @__PURE__ */ __name((lg) => `faabCalibration:${lg}`, "faabCalibrationKey");
 var FAAB_CALIBRATION_VERSION = "off-with-their-heads-through-2026-09-30-v2";
@@ -2249,10 +2281,12 @@ var worker_default = {
         const cached = await kv.get(cacheKey, { type: "json" });
         if (cached) return J(cached);
         try {
-          const r = await fetch("https://www.fantrax.com/fxea/general/getAdp?sport=NHL&start=1&limit=2000&order=ADP&showAllPositions=true", {
+          const apiKey = await fantraxApiKeyFor(kv, env, null);
+          if (!apiKey) return J({ error: "No Fantrax API key configured yet. Set one via PUT /api/fantrax-auth/<fantrax league id>, or configure the FANTRAX_API_KEY secret once a multi-league key is approved." }, 400);
+          const r = await fetch(fantraxUrl("https://www.fantrax.com/fxea/general/getAdp", { sport: "NHL", start: 1, limit: 2000, order: "ADP", showAllPositions: true }, apiKey), {
             headers: {
               "accept": "application/json, text/plain, */*",
-              "user-agent": "Mozilla/5.0 (compatible; AEO-Draft-Lab/1.0)",
+              "user-agent": FANTRAX_UA,
               "referer": "https://www.fantrax.com/"
             }
           });
@@ -2495,6 +2529,25 @@ var worker_default = {
         }
         return J({ denominator: leagues.length, counts, leagues });
       }
+      if (path.startsWith("/api/fantrax-auth/")) {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        const fxId = decodeURIComponent(path.split("/").pop());
+        if (!fxId) return J({ error: "Missing Fantrax league ID" }, 400);
+        if (request.method === "PUT") {
+          let b;
+          try { b = await request.json(); } catch { return J({ error: "bad json" }, 400); }
+          const apiKey = String(b.apiKey || "").trim();
+          if (!apiKey) return J({ error: "apiKey is required" }, 400);
+          await kv.put(fantraxAuthKey(fxId), JSON.stringify({ apiKey, savedAt: new Date().toISOString() }));
+          return J({ fxId, saved: true });
+        }
+        if (request.method === "DELETE") {
+          await kv.delete(fantraxAuthKey(fxId));
+          return J({ fxId, deleted: true });
+        }
+        return J({ error: "method" }, 405);
+      }
       if (path.startsWith("/api/import/fantrax/")) {
         const denied = requireAdmin();
         if (denied) return denied;
@@ -2502,11 +2555,14 @@ var worker_default = {
         const fxId = decodeURIComponent(path.split("/").pop());
         if (!fxId) return J({ error: "Missing Fantrax league ID" }, 400);
         try {
+          const apiKey = await fantraxApiKeyFor(kv, env, fxId);
+          if (!apiKey) return J({ error: "No Fantrax API key configured yet. Set one via PUT /api/fantrax-auth/" + encodeURIComponent(fxId) + ", or configure the FANTRAX_API_KEY secret once a multi-league key is approved." }, 400);
           const base = "https://www.fantrax.com/fxea/general";
+          const fxHeaders = { "user-agent": FANTRAX_UA };
           const [info, rosterResp, playerIdsResp] = await Promise.all([
-            fetch(`${base}/getLeagueInfo?leagueId=${encodeURIComponent(fxId)}`).then((r) => r.json()),
-            fetch(`${base}/getTeamRosters?leagueId=${encodeURIComponent(fxId)}`).then((r) => r.json()),
-            fetch(`${base}/getPlayerIds?sport=NHL`).then((r) => r.ok ? r.json() : ({})).catch(() => ({}))
+            fetch(fantraxUrl(`${base}/getLeagueInfo`, { leagueId: fxId }, apiKey), { headers: fxHeaders }).then((r) => r.json()),
+            fetch(fantraxUrl(`${base}/getTeamRosters`, { leagueId: fxId }, apiKey), { headers: fxHeaders }).then((r) => r.json()),
+            fetch(fantraxUrl(`${base}/getPlayerIds`, { sport: "NHL" }, apiKey), { headers: fxHeaders }).then((r) => r.ok ? r.json() : ({})).catch(() => ({}))
           ]);
           const errOf = /* @__PURE__ */ __name((x) => x && x.error && (x.error.message || x.error.code), "errOf");
           if (errOf(info)) return J({ error: "Fantrax: " + errOf(info) }, 404);
