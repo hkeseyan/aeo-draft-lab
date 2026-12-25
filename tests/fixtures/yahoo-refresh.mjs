@@ -11,8 +11,8 @@ export class MemoryKv {
 }
 
 const GAME = { nfl: '900', nhl: '901', nba: '902' };
-// Same shape as Yahoo's JSON, including the is_keeper object whose own `status`
-// overwrites the injury status in the flattened row.
+// Same shape as Yahoo's JSON, including the is_keeper object, which has its own
+// `status` next to the injury one.
 export function player(id, name, { slot, status, note, eligible = ['WR'], display = 'WR', keeper = null } = {}) {
   return { player: [[
     { player_key: `p.${id}` }, { name: { full: name } }, ...(status ? [{ status, status_full: status }] : []), ...(note ? [{ injury_note: note }] : []),

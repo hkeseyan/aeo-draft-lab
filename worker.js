@@ -2,7 +2,7 @@ import { analyzeScheduleWaivers, planningWindow, localDate } from './waiver-plan
 import { fetchGameSchedule, manualGameSchedule } from './waiver-schedules.js';
 import { buildYahooHockeyWaiverExport } from './yahoo-hockey-export.js';
 import { normalizeYahooPendingTrades } from './yahoo-pending-trades.js';
-import { IR_SLOTS, nextIrState, suggestFixes, pickupCost, irAlertEmail } from './ir-alerts.js';
+import { IR_SLOTS, nextIrState } from './ir-alerts.js';
 import { buildFootballCopy } from './football-copies.js';
 import { playerAvailability } from './player-status.js';
 import { handleDraftLabMcp, readMcpReturn, clearMcpReturnCookie } from './draft-lab-mcp.js';
@@ -1525,12 +1525,12 @@ function reportEmailHtml(report) {
 __name(reportEmailHtml, "reportEmailHtml");
 // Resend answers 403 to any request without a User-Agent, and Workers' fetch
 // does not add one.
-async function sendEmail(env, to, { subject, html }, idempotencyKey = "") {
+async function sendEmail(env, to, { subject, html }) {
   if (!env.RESEND_API_KEY || !env.FAAB_REPORT_FROM) return { sent: false, reason: "Email is not configured (RESEND_API_KEY and FAAB_REPORT_FROM are required)." };
   if (!to) return { sent: false, reason: "No report email address is configured." };
   const r = await fetch("https://api.resend.com/emails", {
     method: "POST",
-    headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json", "User-Agent": "fantasy-alerts/1.0", ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}) },
+    headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json", "User-Agent": "fantasy-alerts/1.0" },
     body: JSON.stringify({ from: env.FAAB_REPORT_FROM, to: [to], subject, html })
   });
   if (!r.ok) throw new Error(`Email provider returned ${r.status}: ${(await r.text()).slice(0, 240)}`);
@@ -1662,49 +1662,11 @@ async function runScheduledSportsWaivers(env, date) {
     await kv.put(inSeasonStateKey(profile.id),JSON.stringify({...state,lastSportsScheduledRun:outcome,...(outcome.status==='created'?{lastSportsScheduledDate:dateKey}:{})}));
   }
 }
-// ALERT_EMAIL_TO wins; otherwise the admin's Google sign-in address, already in
-// KV. Neither is ever in the repository.
-async function alertRecipient(env, kv) {
-  if (env.ALERT_EMAIL_TO) return env.ALERT_EMAIL_TO;
-  const users = await kv.get(USERS_INDEX, { type: "json" }) || [];
-  return (users.find((u) => u.admin && u.email) || {}).email || "";
-}
-__name(alertRecipient, "alertRecipient");
 // snapshot is null when the refresh itself failed; failure then says why.
-async function runIrCheck(env, kv, originUrl, profile, snapshot, failure) {
+async function runIrCheck(kv, profile, snapshot, failure) {
   const state = nextIrState(await kv.get(irCheckKey(profile.id), { type: "json" }), profile, snapshot, Date.now(), failure);
-  // An older problem stays open but unsendable while Yahoo cannot settle it.
-  const unsettled = new Set(state.unverified.map((p) => p.playerKey));
-  const unsent = state.result === "not_checked" ? [] : Object.values(state.open).filter((p) => !p.emailedAt && !unsettled.has(p.playerKey));
-  if (unsent.length) {
-    let settings = null;
-    try {
-      settings = await yahooJson(await getYahooAccessToken(env, kv, originUrl), `league/${snapshot.sourceStatus.yahoo.yahooLeagueKey}/settings`);
-    } catch (e) {
-      console.error({ event: "ir_check_settings_failed", leagueId: profile.id, error: e.message });
-    }
-    const to = await alertRecipient(env, kv);
-    const stuck = Object.values(state.open).map((p) => unsettled.has(p.playerKey) ? { ...p, uncertain: "unsettled" } : p);
-    for (const player of unsent) {
-      player.fixes = suggestFixes(player, snapshot, settings, stuck.length);
-      const cost = pickupCost(player, snapshot, settings, stuck);
-      // Stops a repeat email when a send worked but saving that fact did not.
-      // Counting attempts gives a real retry a new key.
-      const cleared = state.resolved.find((p) => p.playerKey === player.playerKey);
-      const key = `ir-${profile.id}-${player.playerKey}-${cleared ? cleared.resolvedAt : 0}-${player.attempts}`;
-      try {
-        const outcome = await sendEmail(env, to, irAlertEmail(player, state.leagueName, state.lastGoodReadAt, player.fixes, cost), key);
-        if (outcome.sent) player.emailedAt = Date.now();
-        player.emailError = outcome.sent ? "" : outcome.reason;
-      } catch (e) {
-        player.attempts += 1;
-        // Resend quotes the account's address back in some errors.
-        player.emailError = e.message.replace(/[^\s`'"(<]+@[^\s`'")>]+/g, "[address]");
-      }
-    }
-  }
   await kv.put(irCheckKey(profile.id), JSON.stringify(state));
-  console.log({ event: "ir_check", leagueId: profile.id, result: state.result, open: Object.keys(state.open).length, waitingToSend: Object.values(state.open).filter((p) => !p.emailedAt).length });
+  console.log({ event: "ir_check", leagueId: profile.id, result: state.result, open: Object.keys(state.open).length });
   return state;
 }
 __name(runIrCheck, "runIrCheck");
@@ -1756,7 +1718,7 @@ async function runScheduledLeagueRefresh(env) {
         console.error({ event: "scheduled_league_refresh_failed", leagueId: profile.id, error: e.message });
       }
       try {
-        await runIrCheck(env, kv, originUrl, profile, snapshot, failure);
+        await runIrCheck(kv, profile, snapshot, failure);
       } catch (e) {
         console.error({ event: "ir_check_failed", leagueId: profile.id, error: e.message });
       }
