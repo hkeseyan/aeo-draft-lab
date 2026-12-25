@@ -160,9 +160,14 @@ function rotoForecastInput(){
         games=manualPlan?Math.max(0,Math.min(playerCap,override)):Math.max(0,Math.min(playerCap,gp));
       }
       const st=rotoScaledStats(p,games,gp);
+      // A true per-game rate, independent of how many games this player is
+      // CURRENTLY planned for (a benched player planned at 0 games would
+      // otherwise show all-zero stats here) -- category-fit color is meant
+      // to help decide that plan, so it can't also be an input to it.
+      const perGameStats=rotoScaledStats(p,1,gp);
       const positions=row.pos?row.pos.split(/[\/,]/).map(x=>x.trim().toUpperCase()):null;
       const eligibleSlots=slots.filter(s=>positions?(positions.includes(s.key)||(slotGroup(s.key)||[]).some(pos=>positions.includes(pos))):playerFillsPos(p,s.key)).map(s=>s.key);
-      return [{id,name:p.name,team:p.team||'',games,forced:manualPlan,sourceGames:gp,cap:playerCap,scheduleCap,scheduleDates,weeksRemaining,gamesPerWeek,plannedWeeks,stats:st,eligibleSlots,group:SPORT.id==='nba'?'player':nhlCatGroup(p),priority:100/Math.sqrt(p.myRank||p.ecr||p.adp||999),status:row.status||p.review?.status||'',rosterSlot:row.roster_slot||''}];
+      return [{id,name:p.name,team:p.team||'',games,forced:manualPlan,sourceGames:gp,cap:playerCap,scheduleCap,scheduleDates,weeksRemaining,gamesPerWeek,plannedWeeks,stats:st,perGameStats,eligibleSlots,group:SPORT.id==='nba'?'player':nhlCatGroup(p),priority:100/Math.sqrt(p.myRank||p.ecr||p.adp||999),status:row.status||p.review?.status||'',rosterSlot:row.roster_slot||''}];
     });
     return {...t,players,partial:t.players.length<(LEAGUE.rosterSize||LEAGUE.rounds),unmatched:t.players.length-players.length};
   });
@@ -342,6 +347,23 @@ function renderRotoDistanceChart(model,team){
   status.textContent='Projected full-season standings (same model as the table above).';
   chart.innerHTML=rotoDistanceChartHtml(model.standings,model.categories,team.id);
 }
+// Which categories a given team's own standings race can still actually
+// move -- CategoryGaps' closest-real-gap-to-pass and smallest-cushion-
+// before-losing-a-point, merged (a category appearing in both, a tight
+// sandwich, gets summed weight rather than just appearing once). A
+// category outside this set is "decided" either way (already led or
+// already out of reach) and is excluded from category-fit scoring on
+// purpose, not just deprioritized.
+function rotoContestedCategories(model,teamId){
+  if(typeof CategoryGaps==='undefined')return [];
+  const gapsResult=CategoryGaps.categoryGaps(model.standings,model.categories,teamId);
+  if(!gapsResult)return [];
+  const n=3;
+  const picks=CategoryGaps.closestOpportunities(gapsResult,n).concat(CategoryGaps.mostAtRisk(gapsResult,n));
+  const weight=new Map();
+  picks.forEach(g=>weight.set(g.key,(weight.get(g.key)||0)+1));
+  return [...weight.entries()].map(([key,weight])=>({key,weight}));
+}
 function renderRotoForecast(){
   const card=el('rotoForecastCard');if(!card)return;
   card.style.display=rotoForecastEnabled()?'':'none';if(!rotoForecastEnabled()||typeof RotoForecast==='undefined')return;
@@ -378,6 +400,18 @@ function renderRotoForecast(){
   const team=model.teams.find(t=>t.id===select.value);if(!team)return;
   renderRotoDistanceChart(model,team);
   el('rotoPositionUsage').textContent=team.usage.map(s=>`${s.key}: ${fmt(s.used)} / ${s.capacity} projected games`).join(' · ');
+  // Row color answers "is this player worth starting," scored against
+  // whichever categories this team's own standings race can still actually
+  // move (CategoryGaps' closest-opportunity and most-at-risk categories) --
+  // not the season-aggregate honored-games ratio this used to be (that
+  // signal still shows as a flag on Counted GP below, just not as the
+  // dominant row color anymore).
+  const contested=rotoContestedCategories(model,team.id);
+  const fitById=new Map((typeof CategoryFit!=='undefined'?CategoryFit.fitScores(team,model.categories,contested):[]).map(f=>[f.playerId,f]));
+  const fitLabel=g=>model.categories.find(c=>c.key===g.key)?.label||g.key;
+  el('rotoCategoryFit').innerHTML=contested.length
+    ?`Row color reflects fit to this team's currently contested categories: <b>${contested.map(g=>esc(fitLabel(g))).join(', ')}</b> -- the categories close enough to gain or at risk of losing a standings point. A category not listed here is already decided (safely ahead or out of reach) and plays no part in the color, however good or bad this player is in it.`
+    :`Row color reflects overall value only -- no category here is both valid for comparison and close enough to realistically gain or lose a standings point for this team right now.`;
   // Lineup Budget: this is the one number that's always exact and never
   // depends on how the allocator split anything across slots or bench fill
   // -- the roster's total planned player-games vs. the roster's total
@@ -387,11 +421,11 @@ function renderRotoForecast(){
   if(model.weekly){
     // There's no shared season-long budget to be "over" here -- capacity is
     // sized per position so it never binds across players at the same slot
-    // type. The real constraint is position crowding, which shows up as a
-    // cut player's row color below, not a roster-wide number.
+    // type. The real constraint is position crowding, flagged on Counted GP
+    // below (row color means something else now -- category fit, not this).
     const cut=team.players.filter(p=>p.games>0.05&&p.countedGames/p.games<0.95).length;
     el('rotoGamesBudget').innerHTML=cut
-      ?`<b class="val-bad">${cut} player${cut>1?'s':''} not fully honored.</b> This roster has more players planned at full weeks than its slots can legally start at once for at least one position -- see the red/amber rows below for which ones are being cut.`
+      ?`<b class="val-bad">${cut} player${cut>1?'s':''} not fully honored.</b> This roster has more players planned at full weeks than its slots can legally start at once for at least one position -- see the ⚠ flags on Counted GP below for which ones are being cut.`
       :`Every planned week is legally honored -- no position on this roster has more full-week starters planned than it has slots for.`;
   } else {
     const plannedTotal=team.players.reduce((s,p)=>s+p.games,0),slotCapacity=team.usage.reduce((s,u)=>s+u.capacity,0),over=plannedTotal-slotCapacity;
@@ -407,14 +441,17 @@ function renderRotoForecast(){
   // capped down rather than silently claiming games that no longer exist.
   // A weekly league plans in weeks instead (ROTO_FORECAST.weeks, a separate
   // namespace from the daily ROTO_FORECAST.games -- the units don't mix).
-  // Row color compares counted GP to the plan: green means the roster has
-  // room to honor it in full, red means roster crowding is already cutting
-  // this player's starts -- the same max-flow allocation the standings use,
-  // not a separate judgment call.
+  // Row color is category-fit (see rotoCategoryFit above), not the honored-
+  // games ratio this used to be -- that signal is now a ⚠ flag on Counted
+  // GP instead, so roster crowding cutting a plan short is still visible,
+  // just not the thing the color itself means.
   const planLabel=model.weekly?'Planned weeks':'Planned starts';
-  el('rotoPlayerGames').innerHTML=`<thead><tr><th>Player</th><th>${model.weekly?'Weeks remaining':'Remaining'}</th><th>${planLabel}</th><th title="Total games this player actually contributes to the standings -- already includes Bench fill GP, not separate from it">Counted GP</th><th title="The portion of Counted GP (at left) that came from bench backfill rather than a primary starting spot. Still fully counted -- not games lost or sitting idle.">Bench fill GP</th><th>Position allocation</th></tr></thead><tbody>`+team.players.map(p=>{
-    const ratio=p.games>0?p.countedGames/p.games:1;
-    const rowColor=p.games<=0?'':ratio>=.95?'background:rgba(34,197,94,.12)':ratio>=.6?'background:rgba(245,158,11,.14)':'background:rgba(239,68,68,.14)';
+  const tierColor={green:'rgba(34,197,94,.12)',amber:'rgba(245,158,11,.14)',red:'rgba(239,68,68,.14)'};
+  el('rotoPlayerGames').innerHTML=`<thead><tr><th>Player</th><th>${model.weekly?'Weeks remaining':'Remaining'}</th><th>${planLabel}</th><th title="Total games this player actually contributes to the standings -- already includes Bench fill GP, not separate from it. ⚠ means roster crowding is cutting this below the plan at left.">Counted GP</th><th title="The portion of Counted GP (at left) that came from bench backfill rather than a primary starting spot. Still fully counted -- not games lost or sitting idle.">Bench fill GP</th><th>Position allocation</th></tr></thead><tbody>`+team.players.map(p=>{
+    const fit=fitById.get(p.id);
+    const rowColor=fit?`background:${tierColor[fit.tier]}`:'';
+    const honored=p.games>0.05?p.countedGames/p.games:1;
+    const cutFlag=honored<0.95?` <span class="small" title="Roster crowding is cutting this plan short: planned ${fmt(p.games)}, counted ${fmt(p.countedGames)}">⚠</span>`:'';
     let remainingCell,planCell;
     // A player plans in weeks only once his team's schedule has actually
     // resolved -- there's no sensible weeks number without it. Until then
@@ -431,10 +468,11 @@ function renderRotoForecast(){
         `${remaining}${remaining>0?` <button type="button" class="btn ghost small" data-roto-max="${esc(p.id)}" title="Set planned starts to the full ${remaining} games remaining">Max</button>`:''}`;
       planCell=`<input type="number" min="0" max="${p.cap}" step="1" data-roto-gp="${esc(p.id)}" aria-label="${esc(p.name)} planned starts" value="${p.games.toFixed(1)}" style="width:70px" title="Source projection ${p.sourceGames.toFixed(1)} GP; capped to games remaining">`;
     }
-    return `<tr style="${rowColor}"><td>${esc(p.name)}${p.status?' <span class="small muted" title="Current status -- the schedule cap assumes healthy availability">'+esc(p.status)+'</span>':''}${esc(p.team?' ('+p.team+')':'')}</td>`+
+    const fitTitle=fit?`${fit.tier==='green'?'Sure start':fit.tier==='red'?'Avoid overstarting':'Start carefully'} -- category fit ${fit.categoryFitZ>=0?'+':''}${fit.categoryFitZ}, overall value ${fit.overallValueZ>=0?'+':''}${fit.overallValueZ} (both relative to this roster)`:'';
+    return `<tr style="${rowColor}"><td title="${esc(fitTitle)}">${esc(p.name)}${p.status?' <span class="small muted" title="Current status -- the schedule cap assumes healthy availability">'+esc(p.status)+'</span>':''}${esc(p.team?' ('+p.team+')':'')}</td>`+
       `<td>${remainingCell}</td>`+
       `<td>${planCell}</td>`+
-      `<td>${fmt(p.countedGames)}</td><td>${fmt(p.replacementGames)}</td><td class="small">${team.allocations.filter(a=>a.playerId===p.id).map(a=>esc(a.slot)+' '+fmt(a.games)).join(' · ')||'No counted starts'}</td></tr>`;
+      `<td>${fmt(p.countedGames)}${cutFlag}</td><td>${fmt(p.replacementGames)}</td><td class="small">${team.allocations.filter(a=>a.playerId===p.id).map(a=>esc(a.slot)+' '+fmt(a.games)).join(' · ')||'No counted starts'}</td></tr>`;
   }).join('')+'</tbody>';
   el('rotoPlayerGames').querySelectorAll('[data-roto-gp]').forEach(input=>input.onchange=()=>{
     if(input.value===''||!Number.isFinite(Number(input.value)))return;

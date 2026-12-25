@@ -271,6 +271,7 @@
       <details style="margin-top:10px"><summary>Player games and lineup scenarios</summary>
         <div class="row small" style="margin:8px 0"><label>Team <select id="rotoPlanTeam"></select></label><button class="btn ghost small" id="rotoResetGames">Reset GP assumptions</button></div>
         <p class="small muted" id="rotoPositionUsage"></p>
+        <p class="small muted" id="rotoCategoryFit"></p>
         <p class="small" id="rotoGamesBudget"></p>
         <div class="scroll"><table class="cat-team-table" id="rotoPlayerGames"></table></div>
         <p class="small muted">Planned starts is availability; Counted GP is the portion this lineup can actually use. One player's number moving a slot's Used by less than you'd expect almost always means the roster-wide total above is already over capacity -- look there first, not at any one player.</p>
@@ -976,6 +977,7 @@
 <script src="/roto-ui.js"></script>
 <script src="/auction-review.js"></script>
 <script src="/category-gaps.js"></script>
+<script src="/category-fit.js"></script>
 <script src="/trade-partners.js"></script>
 <script>
 // ---------- LEAGUE CONFIG ----------

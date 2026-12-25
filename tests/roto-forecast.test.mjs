@@ -91,7 +91,7 @@ assert.equal(calPartial.players.find(p=>p.id==='nodata').countedGames,0);
 assert.equal(calPartial.players.find(p=>p.id==='star').countedGames,3,'a player with real scheduleDates is unaffected by a roster-mate missing his');
 
 let html=fs.readFileSync('public/index.html','utf8');
-for(const script of ['auction-values','roto-forecast','roto-ui'])html=html.replace(`<script src="/${script}.js"></script>`,()=>'<script>'+fs.readFileSync(`public/${script}.js`,'utf8')+'</script>');
+for(const script of ['auction-values','roto-forecast','roto-ui','category-gaps','category-fit'])html=html.replace(`<script src="/${script}.js"></script>`,()=>'<script>'+fs.readFileSync(`public/${script}.js`,'utf8')+'</script>');
 const errors=[],saves=[];let snapshot=null,nbaSchedules=null,nhlTeamSchedules=null;
 const dom=new JSDOM(html,{url:'https://example.test/',runScripts:'dangerously',pretendToBeVisual:true,beforeParse(w){
   w.fetch=async(raw,options={})=>{
@@ -202,6 +202,38 @@ assert.equal(ev('ROTO_FORECAST.source'),'yahoo');
 assert.equal(ev('JSON.stringify(auctionPicks)'),beforePicks);
 assert.match(w.document.querySelector('#rotoForecastStatus').textContent,/Yahoo roster snapshot/);
 assert.equal(w.document.querySelectorAll('#rotoPlayerGames tbody tr').length,3);
+
+// Category-fit row color (replaces the old honored-games ratio color
+// entirely, 2026-12-25): cross-check against the real engine functions run
+// against this exact model, rather than hand-asserting a specific tier --
+// which real player is "green" here depends on this fixture's own embedded
+// stats and this league's own standings race, not something to hardcode.
+const fitCheck=JSON.parse(ev('JSON.stringify(CategoryFit.fitScores(ROTO_LAST_MODEL.teams.find(t=>t.id==="live-a"),ROTO_LAST_MODEL.categories,rotoContestedCategories(ROTO_LAST_MODEL,"live-a")))'));
+const fitById=Object.fromEntries(fitCheck.map(f=>[f.playerId,f]));
+const tierColor={green:'rgba(34,197,94,.12)',amber:'rgba(245,158,11,.14)',red:'rgba(239,68,68,.14)'};
+w.document.querySelectorAll('#rotoPlayerGames tbody tr').forEach(tr=>{
+  const id=tr.querySelector('[data-roto-gp]').dataset.rotoGp,fit=fitById[id];
+  assert.equal(tr.getAttribute('style'),fit?`background:${tierColor[fit.tier]}`:'',`row color for ${id} must exactly match the independently-recomputed CategoryFit tier`);
+});
+// The honored-games ratio (roster crowding cutting a plan short) is no
+// longer the row color, but it must still be visible -- as a ⚠ flag on
+// Counted GP -- for exactly the players the model itself says are cut,
+// never more or fewer.
+const livePlayers=JSON.parse(ev('JSON.stringify(ROTO_LAST_MODEL.teams.find(t=>t.id==="live-a").players)'));
+livePlayers.forEach(p=>{
+  const tr=[...w.document.querySelectorAll('#rotoPlayerGames tbody tr')].find(tr=>tr.querySelector('[data-roto-gp]').dataset.rotoGp===p.id);
+  const honored=p.games>0.05?p.countedGames/p.games:1;
+  assert.equal(tr.textContent.includes('⚠'),honored<0.95,`Counted GP cut-flag mismatch for ${p.id}`);
+});
+// The contested-categories explainer above the table must list exactly the
+// categories rotoContestedCategories() itself picked for this team -- or,
+// when none clear the bar, say plainly that color falls back to overall
+// value alone, never silently show a stale or empty list.
+const contestedCheck=JSON.parse(ev('JSON.stringify(rotoContestedCategories(ROTO_LAST_MODEL,"live-a"))'));
+const categories=JSON.parse(ev('JSON.stringify(ROTO_LAST_MODEL.categories)'));
+const fitExplainer=w.document.querySelector('#rotoCategoryFit').textContent;
+if(contestedCheck.length)contestedCheck.forEach(c=>assert.ok(fitExplainer.includes(categories.find(x=>x.key===c.key)?.label||c.key),`contested category ${c.key} missing from the explainer text`));
+else assert.match(fitExplainer,/overall value only/);
 
 // Lineup Budget: a roster-wide "games over/open" total, independent of how
 // the allocator split anything across slots or bench fill -- the one number
