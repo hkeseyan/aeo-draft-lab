@@ -15,11 +15,18 @@ let NHL_TEAM_SCHEDULE={};
 let NHL_TEAM_SCHEDULE_LOADING=false;
 function teamScheduleStore(){return SPORT.id==='nba'?NBA_SCHEDULE:NHL_TEAM_SCHEDULE;}
 function teamScheduleLoading(){return SPORT.id==='nba'?NBA_SCHEDULE_LOADING:NHL_TEAM_SCHEDULE_LOADING;}
-function teamGamesRemaining(team,throughDate){
+// The real remaining date list, not just a count -- what the day-by-day
+// calendar simulation needs per player. null means not yet loaded, or a
+// fetch that never resolved real games; either way, unknown, not zero.
+function teamScheduleDates(team,throughDate){
   const games=teamScheduleStore()[team];
-  if(!Array.isArray(games))return null; // not yet loaded, or a fetch that never resolved real games -- either way, unknown, not zero
+  if(!Array.isArray(games))return null;
   const today=new Date().toISOString().slice(0,10);
-  return games.filter(d=>d>=today&&(!throughDate||d<=throughDate)).length;
+  return games.filter(d=>d>=today&&(!throughDate||d<=throughDate));
+}
+function teamGamesRemaining(team,throughDate){
+  const dates=teamScheduleDates(team,throughDate);
+  return dates?dates.length:null;
 }
 // For a weekly-lineup league (Fantrax: one lineup locked per Monday-Sunday
 // period, no shared season-long games budget -- see nbaWeeklyInputs below),
@@ -132,7 +139,8 @@ function rotoForecastInput(){
       // season-wide number every player shares regardless of what's actually
       // left on their team's calendar. Falls back to the flat horizon until
       // that team's schedule has loaded.
-      const scheduleCap=teamGamesRemaining(p.team,profile.seasonEndDate);
+      const scheduleDates=teamScheduleDates(p.team,profile.seasonEndDate);
+      const scheduleCap=scheduleDates?scheduleDates.length:null;
       const playerCap=scheduleCap!=null?Math.min(horizon,scheduleCap):horizon;
       let games,manualPlan,weeksRemaining=null,gamesPerWeek=null,plannedWeeks=null;
       if(weekly){
@@ -154,7 +162,7 @@ function rotoForecastInput(){
       const st=rotoScaledStats(p,games,gp);
       const positions=row.pos?row.pos.split(/[\/,]/).map(x=>x.trim().toUpperCase()):null;
       const eligibleSlots=slots.filter(s=>positions?(positions.includes(s.key)||(slotGroup(s.key)||[]).some(pos=>positions.includes(pos))):playerFillsPos(p,s.key)).map(s=>s.key);
-      return [{id,name:p.name,team:p.team||'',games,forced:manualPlan,sourceGames:gp,cap:playerCap,scheduleCap,weeksRemaining,gamesPerWeek,plannedWeeks,stats:st,eligibleSlots,group:SPORT.id==='nba'?'player':nhlCatGroup(p),priority:100/Math.sqrt(p.myRank||p.ecr||p.adp||999),status:row.status||p.review?.status||'',rosterSlot:row.roster_slot||''}];
+      return [{id,name:p.name,team:p.team||'',games,forced:manualPlan,sourceGames:gp,cap:playerCap,scheduleCap,scheduleDates,weeksRemaining,gamesPerWeek,plannedWeeks,stats:st,eligibleSlots,group:SPORT.id==='nba'?'player':nhlCatGroup(p),priority:100/Math.sqrt(p.myRank||p.ecr||p.adp||999),status:row.status||p.review?.status||'',rosterSlot:row.roster_slot||''}];
     });
     return {...t,players,partial:t.players.length<(LEAGUE.rosterSize||LEAGUE.rounds),unmatched:t.players.length-players.length};
   });
@@ -167,8 +175,14 @@ function rotoForecastModel(){
   // open slot always gets used (lineups are set for the whole week, not
   // fumbled day to day), so coverage is always certain, never a user setting.
   const coverage=input.weekly?1:(ROTO_FORECAST.coverage??(LEAGUE.lineupPeriod==='weekly'?.5:.75));
-  const teams=input.teams.map(t=>RotoForecast.projectTeam(t,input.slots,input.categories,coverage));
-  return {...input,coverage,teams,standings:RotoForecast.standings(teams,input.categories)};
+  // The exact day-by-day calendar simulation replaces the season-aggregate
+  // estimate (and its Bench Coverage % guess) once every rostered player's
+  // real remaining schedule has actually resolved -- weekly leagues keep
+  // their own correct model regardless, since there's no daily slot
+  // contention for a calendar sim to resolve there.
+  const calendarReady=!input.weekly&&input.teams.every(t=>t.players.every(p=>Array.isArray(p.scheduleDates)));
+  const teams=input.teams.map(t=>calendarReady?RotoForecast.projectTeamByCalendar(t,input.slots,input.categories):RotoForecast.projectTeam(t,input.slots,input.categories,coverage));
+  return {...input,coverage,calendarMode:calendarReady,teams,standings:RotoForecast.standings(teams,input.categories)};
 }
 // Click a category header (or "Roto points") to re-sort rows by it, so "where
 // do I rank in this category" is just scanning down to your own row -- shared
@@ -340,7 +354,7 @@ function renderRotoForecast(){
   const sync=el('rotoYahooSync'),profile=LEAGUES[CURRENT_LEAGUE_ID]||{};
   sync.style.display=ME.admin&&!GUEST_MODE&&profile.platform==='yahoo'?'':'none';sync.disabled=ROTO_YAHOO_LOADING;sync.onclick=loadRotoYahooRosters;
   const coverage=el('rotoBenchCoverage');coverage.value=String(model.coverage);coverage.onchange=()=>{ROTO_FORECAST.coverage=Number(coverage.value);renderRotoForecast();saveSetup();};
-  const coverageRow=el('rotoBenchCoverageRow');if(coverageRow)coverageRow.style.display=model.weekly?'none':'';
+  const coverageRow=el('rotoBenchCoverageRow');if(coverageRow)coverageRow.style.display=(model.weekly||model.calendarMode)?'none':'';
   if(model.nbaTeamsMissing.length)loadTeamSchedules(model.nbaTeamsMissing);
   const warnings=[];
   if(model.teams.some(t=>t.partial))warnings.push('Incomplete rosters: standings are provisional.');
@@ -352,7 +366,9 @@ function renderRotoForecast(){
   el('rotoForecastStatus').textContent=(model.snapshot?'Yahoo roster snapshot · '+new Date(model.snapshot.fetchedAt).toLocaleString():'Current draft / mock rosters')+' · '+projection+'. '+warnings.join(' ');
   el('rotoForecastMethod').textContent=model.weekly
     ?`Weekly-lineup estimate: this league locks one lineup per Monday-Sunday period with no shared season-long games budget. A legally-rostered starter keeps all of his own games for every week he's planned to start, full stop -- no partial credit, no probabilistic backfill (a weekly lineup isn't fumbled day to day the way a daily one can be). If your roster can't legally fit everyone you've planned at full weeks (too many players at one position for the slots available), the lower-priority one is cut toward 0, shown by row color below -- that is the one real constraint here, not a budget. Shooting percentages pool attempts. All actual scoring categories count equally, including punted categories.`
-    :`Full-season capacity estimate; ${LEAGUE.lineupPeriod==='weekly'?'weekly':'daily'} lineup assumption. ${model.cap} games per starting spot${LEAGUE.maxGamesPlayed?' (league cap)':' (season opportunity, not a league cap)'}. A legal primary lineup contributes its planned starts; rostered bench players can additionally fill ${Math.round(model.coverage*100)}% of whatever capacity the primary lineup leaves open ("Bench fill GP" below) -- bench-fill games count exactly the same toward standings as primary ones; it is a breakdown of how a game got counted, never a discount on it. The ${Math.round(model.coverage*100)}% is this model's single assumption for how often a correctly-positioned bench player is actually available to backfill an opening in practice, not a per-player guarantee -- raise it to 100% to assume perfect backfill instead. Each player has one GP budget across all eligible positions. Shooting percentages pool attempts; hockey GAA is games-weighted and SV% pools shots. All actual scoring categories count equally, including punted categories and TO. This is not a calendar forecast or banked-actuals-plus-remaining-season forecast; no unrostered replacements are assumed.`;
+    :model.calendarMode
+    ?`Day-by-day calendar simulation: every remaining real game date for every rostered player's team is known, so this runs the actual slot contention one real day at a time rather than guessing at a season-long average. On each day, the highest-priority scheduled, eligible player with games still left in his plan wins each open slot -- a bench player only ever counts on a day his higher-priority teammate doesn't play (or has already used up his plan), never a probabilistic backfill rate. A crowded day (more of your players scheduled than you have slots at that position) simply goes unused past your slot count, exactly like it would for real -- nothing to tune for that case. Each player has one games-planned budget across all eligible positions, spent on his earliest eligible days first. Shooting percentages pool attempts; hockey GAA is games-weighted and SV% pools shots. All actual scoring categories count equally, including punted categories and TO. No unrostered replacements are assumed.`
+    :`Full-season capacity estimate (showing until every rostered player's team schedule resolves -- then this becomes the exact day-by-day calendar simulation above); ${LEAGUE.lineupPeriod==='weekly'?'weekly':'daily'} lineup assumption. ${model.cap} games per starting spot${LEAGUE.maxGamesPlayed?' (league cap)':' (season opportunity, not a league cap)'}. A legal primary lineup contributes its planned starts; rostered bench players can additionally fill ${Math.round(model.coverage*100)}% of whatever capacity the primary lineup leaves open ("Bench fill GP" below) -- bench-fill games count exactly the same toward standings as primary ones; it is a breakdown of how a game got counted, never a discount on it. The ${Math.round(model.coverage*100)}% is this model's single assumption for how often a correctly-positioned bench player is actually available to backfill an opening in practice, not a per-player guarantee -- raise it to 100% to assume perfect backfill instead. Each player has one GP budget across all eligible positions. Shooting percentages pool attempts; hockey GAA is games-weighted and SV% pools shots. All actual scoring categories count equally, including punted categories and TO. This is not a calendar forecast or banked-actuals-plus-remaining-season forecast; no unrostered replacements are assumed.`;
   el('rotoStandingsTable').innerHTML=rotoStandingsTableHtml(model);
   wireRotoStandingsSort(el('rotoStandingsTable'),renderRotoForecast);
   const select=el('rotoPlanTeam'),wanted=model.teams.some(t=>t.id===ROTO_FORECAST.team)?ROTO_FORECAST.team:model.teams.find(t=>t.mine)?.id;
@@ -466,9 +482,22 @@ function renderRotoSwap(){
     const games=Math.max(0,requested),gp=statGames(p);
     const positions=p.pos?String(p.pos).split(/[\/,]/).map(x=>x.trim().toUpperCase()):null;
     const eligibleSlots=model.slots.filter(s=>positions?(positions.includes(s.key)||(slotGroup(s.key)||[]).some(pos=>positions.includes(pos))):playerFillsPos(p,s.key)).map(s=>s.key);
-    const waiverEntry={id:toVal,name:p.name,team:p.team||'',games,forced:true,sourceGames:gp,cap:games,stats:rotoScaledStats(p,games,gp),eligibleSlots,group:SPORT.id==='nba'?'player':nhlCatGroup(p),priority:100/Math.sqrt(p.myRank||p.ecr||p.adp||999),status:p.review?.status||'',rosterSlot:''};
+    const waiverScheduleDates=teamScheduleDates(p.team,model.seasonEndDate);
+    if(model.calendarMode&&!waiverScheduleDates){
+      // The wire player's team may not be one already on this roster, so his
+      // schedule might not have been fetched yet -- trigger it the same way
+      // a rostered team's would be, rather than silently running the
+      // simulation as if he had zero games. Only ever attempted once: a team
+      // already marked 'failed' must never be retried on every render, or
+      // this becomes the exact infinite loadTeamSchedules->render->
+      // loadTeamSchedules loop the sentinel elsewhere already guards against.
+      if(teamScheduleStore()[p.team]===undefined)loadTeamSchedules([p.team]);
+      el('rotoSwapSummary').textContent=teamScheduleStore()[p.team]==='failed'?`${p.team}'s schedule could not be loaded; try again later.`:`Loading ${p.team}'s schedule…`;
+      el('rotoSwapTable').innerHTML='';return;
+    }
+    const waiverEntry={id:toVal,name:p.name,team:p.team||'',games,forced:true,sourceGames:gp,cap:games,scheduleDates:waiverScheduleDates,stats:rotoScaledStats(p,games,gp),eligibleSlots,group:SPORT.id==='nba'?'player':nhlCatGroup(p),priority:100/Math.sqrt(p.myRank||p.ecr||p.adp||999),status:p.review?.status||'',rosterSlot:''};
     const augmented={...team,players:team.players.filter(x=>x.id!==fromId).concat([waiverEntry])};
-    afterTeam=RotoForecast.projectTeam(augmented,model.slots,model.categories,model.coverage);
+    afterTeam=model.calendarMode?RotoForecast.projectTeamByCalendar(augmented,model.slots,model.categories):RotoForecast.projectTeam(augmented,model.slots,model.categories,model.coverage);
     result={moved:games>0?games:0,reason:games>0?'':'Set Counted games above 0 to test an addition.'};
   } else {
     result=RotoForecast.transfer(team,model.slots,model.categories,fromId,toVal,requested);

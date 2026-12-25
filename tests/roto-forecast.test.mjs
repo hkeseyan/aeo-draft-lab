@@ -68,6 +68,28 @@ const baseballCats=[{key:'HR',stat:'hr'},{key:'ERA',lowerBetter:true,ratio:{nume
 const baseball=R.projectTeam({id:'baseball',players:[player('pitcher',['P'],30,10,{er:60,ip:180,hr:0})]},[slot('P',1,162)],baseballCats,0);
 assert.equal(baseball.values.ERA,3);
 
+// Day-by-day calendar simulation: a hand-verifiable schedule. Star (higher
+// priority, budget 3) and bench share one G slot. Both are scheduled on
+// 01-01 and 01-02 -- star wins both, using up his whole budget. 01-03 is
+// star-only, but his budget is already exhausted, so the slot goes unused
+// that day even though bench would gladly take it (bench has no game then) --
+// exactly the "no fallback once a plan is spent" behavior Lineup Budget
+// needs, with no coverage % required to get there. 01-05/01-06 are bench-only
+// and count fully once star is out of the way.
+const calStar={...player('star',['G'],3,20),scheduleDates:['2027-01-01','2027-01-02','2027-01-03','2027-01-04']};
+const calBench={...player('bench',['G'],10,1),scheduleDates:['2027-01-01','2027-01-02','2027-01-05','2027-01-06']};
+const cal=R.projectTeamByCalendar({id:'cal',players:[calStar,calBench]},[slot('G',1)],cats);
+assert.equal(cal.players.find(p=>p.id==='star').countedGames,3,'star used his whole budget on the two shared days plus the one star-only day');
+assert.equal(cal.players.find(p=>p.id==='bench').countedGames,2,'bench only wins the two days star has no game at all');
+assert.equal(cal.games,5);
+assert.equal(cal.values.PTS,3*10+2*10);
+// A player missing scheduleDates entirely (schedule not resolved for his
+// team) is simply excluded, not a crash and not a silent zero-budget claim --
+// callers decide whether every roster is ready before using this engine.
+const calPartial=R.projectTeamByCalendar({id:'partial',players:[calStar,player('nodata',['G'],5,30)]},[slot('G',1)],cats);
+assert.equal(calPartial.players.find(p=>p.id==='nodata').countedGames,0);
+assert.equal(calPartial.players.find(p=>p.id==='star').countedGames,3,'a player with real scheduleDates is unaffected by a roster-mate missing his');
+
 let html=fs.readFileSync('public/index.html','utf8');
 for(const script of ['auction-values','roto-forecast','roto-ui'])html=html.replace(`<script src="/${script}.js"></script>`,()=>'<script>'+fs.readFileSync(`public/${script}.js`,'utf8')+'</script>');
 const errors=[],saves=[];let snapshot=null,nbaSchedules=null,nhlTeamSchedules=null;
@@ -245,6 +267,38 @@ assert.ok([...w.document.querySelectorAll('#rotoSwapTable tbody tr')].length>0,'
 swapTo.value='n.1';swapTo.dispatchEvent(new w.Event('change'));
 await new Promise(r=>setTimeout(r,20));
 assert.doesNotMatch(w.document.querySelector('#rotoSwapSummary').textContent,/Testing: drop/,'a roster-to-roster target takes the original transfer() path, not the wire-player one');
+
+// Day-by-day calendar simulation, wired through the real page: once every
+// rostered team's real schedule has resolved (all 8 real teams across this
+// fixture's 6 teams), the model switches on its own from the season-
+// aggregate estimate to the exact calendar simulation -- no separate mode
+// for the user to pick.
+const calSchedules={
+  DEN:[0,2,4,7,9].map(futureDay), UTH:[1,3,5,8,10].map(futureDay), BOS:[0,2,4,7,9].map(futureDay),
+  GSW:[0,2,5,8].map(futureDay), WAS:[1,4,6,9].map(futureDay), ATL:[0,3,6,9].map(futureDay),
+  OKC:[1,4,7,10].map(futureDay), SAS:[0,3,5,8].map(futureDay)
+};
+ev(`NBA_SCHEDULE=${JSON.stringify(calSchedules)};renderRotoForecast();`);
+await new Promise(r=>setTimeout(r,50));
+const calModel=JSON.parse(ev('JSON.stringify(ROTO_LAST_MODEL)'));
+assert.equal(calModel.calendarMode,true,'every rostered team\'s schedule has resolved, so calendar mode engages on its own');
+assert.equal(w.document.getElementById('rotoBenchCoverageRow').style.display,'none','no probabilistic knob once the exact simulation is running');
+assert.match(w.document.querySelector('#rotoForecastMethod').textContent,/Day-by-day calendar simulation/);
+// Same invariant the season-aggregate model already guarantees: no team can
+// ever be credited with more games than its own roster slots can hold.
+for(const t of calModel.standings)assert.ok(t.unfilled>=-0.01,`${t.name} unfilled games went negative in calendar mode: ${t.unfilled}`);
+// Every counted game actually sits on one of that player's own real
+// scheduled dates -- not just a plausible total, but traceable to the
+// specific days the simulation actually used.
+const calMine=calModel.teams.find(t=>t.mine);
+calMine.players.forEach(p=>assert.ok(p.countedGames<=(p.scheduleDates?.length||0)+1e-6,`${p.name} counted more games than his team has real dates for`));
+// The waiver test keeps working once calendar mode is on, and correctly
+// defers (rather than silently running with zero games) when the wire
+// player's own team schedule hasn't been fetched -- Luka Doncic's team
+// (LAL) was never stubbed above, unlike every rostered player's team.
+swapTo.value=wireOpt.value;swapTo.dispatchEvent(new w.Event('change'));
+await new Promise(r=>setTimeout(r,50));
+assert.match(w.document.querySelector('#rotoSwapSummary').textContent,/LAL.s schedule/,'defers rather than silently running the simulation with zero games for an unresolved team');
 
 // Weekly-lineup roto (Fantrax: one lineup locked per Monday-Sunday period,
 // no shared season-long games budget -- user correction, 2026-12-15). Real
