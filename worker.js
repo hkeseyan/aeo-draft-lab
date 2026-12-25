@@ -2,6 +2,8 @@ import { analyzeScheduleWaivers, planningWindow, localDate } from './waiver-plan
 import { fetchGameSchedule, manualGameSchedule } from './waiver-schedules.js';
 import { buildYahooHockeyWaiverExport } from './yahoo-hockey-export.js';
 import { normalizeYahooPendingTrades } from './yahoo-pending-trades.js';
+import { IR_SLOTS, nextIrState, suggestFixes, pickupCost, irAlertEmail } from './ir-alerts.js';
+import { buildFootballCopy } from './football-copies.js';
 import { handleDraftLabMcp, readMcpReturn, clearMcpReturnCookie } from './draft-lab-mcp.js';
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
@@ -38,6 +40,9 @@ var inSeasonTicketsKey = /* @__PURE__ */ __name((lg) => `inseasonTickets:${lg}`,
 var inSeasonTicketKey = /* @__PURE__ */ __name((lg, id) => `inseasonTicket:${lg}:${id}`, "inSeasonTicketKey");
 var leagueSourceConfigKey = /* @__PURE__ */ __name((lg) => `leagueSource:${lg}`, "leagueSourceConfigKey");
 var leagueSnapshotKey = /* @__PURE__ */ __name((lg) => `leagueSnapshot:${lg}`, "leagueSnapshotKey");
+var irCheckKey = /* @__PURE__ */ __name((lg) => `irCheck:${lg}`, "irCheckKey");
+var footballCopyKey = /* @__PURE__ */ __name((lg, savedAt) => `footballCopy:${lg}:${savedAt}`, "footballCopyKey");
+var footballCopyLatestKey = /* @__PURE__ */ __name((lg) => `footballCopyLatest:${lg}`, "footballCopyLatestKey");
 var auctionResultsKey = /* @__PURE__ */ __name((lg) => `auctionResults:${lg}`, "auctionResultsKey");
 var rotoCurrentKey = /* @__PURE__ */ __name((lg) => `rotoCurrent:${lg}`, "rotoCurrentKey");
 // Fantrax's public fxea/general API started requiring an API key (not needed as
@@ -805,7 +810,13 @@ __name(analyzeFaab, "analyzeFaab");
 function flattenYahooMeta(value, out = {}) {
   if (Array.isArray(value)) value.forEach((v) => flattenYahooMeta(v, out));
   else if (value && typeof value === "object") Object.entries(value).forEach(([k, v]) => {
-    if (v == null || typeof v !== "object") out[k] = v;
+    if (v == null || typeof v !== "object") {
+      out[k] = v;
+      // Yahoo's is_keeper object has its own `status` (true/false/null), which
+      // lands on top of the injury status in out.status. That stays as is, because
+      // the pickup planners read it today; injury_status holds the real one.
+      if (k === "status" && typeof v === "string") out.injury_status = v;
+    }
     else if (k === "name" && v.full) out.name = v.full;
     else if (k === "bye_weeks" && v.week) out.bye_week = v.week;
     else if (k === "selected_position") {
@@ -816,6 +827,8 @@ function flattenYahooMeta(value, out = {}) {
       const positions=[];
       const collect=x=>{if(Array.isArray(x))x.forEach(collect);else if(x&&typeof x==='object')Object.entries(x).forEach(([key,val])=>key==='position'&&typeof val==='string'?positions.push(val):collect(val));};
       collect(v);out.eligible_positions=[...new Set(positions)].filter(pos=>!['BN','IR','IR+','IL','IL+'].includes(pos));
+      // null when Yahoo sent no positions at all: unknown, not "not eligible".
+      out.ir_eligible_positions=positions.length?[...new Set(positions)].filter(pos=>IR_SLOTS.includes(pos)):null;
     }
     else if (k === "percent_owned") {
       const pct = flattenYahooMeta(v, {});
@@ -915,7 +928,9 @@ function yahooPlayerRows(raw, availabilityStatus = "", sport = 'nfl') {
     trend_source: p.percent_owned == null ? "" : "yahoo",
     metadata_updated_at: p.percent_owned == null ? "" : new Date().toISOString(),
     roster_slot: p.roster_slot || "",
-    notes: p.injury_note || ""
+    notes: p.injury_note || "",
+    injury_status: p.injury_status || "",
+    ir_eligible_positions: p.ir_eligible_positions || null
   }));
 }
 __name(yahooPlayerRows, "yahooPlayerRows");
@@ -1506,16 +1521,22 @@ function reportEmailHtml(report) {
   return `<h1>${h(report.leagueName)} — Week ${report.week} FAAB</h1><p>Budget remaining: $${report.remainingBudget}. Calibration: ${h(report.calibrationVersion)}</p><table border="1" cellpadding="6" cellspacing="0"><thead><tr><th>Player</th><th>Pos</th><th>Suggested</th><th>Competitive market</th><th>Projected win</th><th>Outlier winner</th><th>Stretch</th><th>Why</th></tr></thead><tbody>${rows}</tbody></table><p>${h(report.assumptions.join(" "))}</p>`;
 }
 __name(reportEmailHtml, "reportEmailHtml");
-async function emailInSeasonReport(env, to, report) {
+// Resend answers 403 to any request without a User-Agent, and Workers' fetch
+// does not add one.
+async function sendEmail(env, to, { subject, html }, idempotencyKey = "") {
   if (!env.RESEND_API_KEY || !env.FAAB_REPORT_FROM) return { sent: false, reason: "Email is not configured (RESEND_API_KEY and FAAB_REPORT_FROM are required)." };
   if (!to) return { sent: false, reason: "No report email address is configured." };
   const r = await fetch("https://api.resend.com/emails", {
     method: "POST",
-    headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from: env.FAAB_REPORT_FROM, to: [to], subject: report.planner==='schedule'?`${report.leagueName} ${report.window.start} waiver opportunities`:`${report.leagueName} Week ${report.week} FAAB recommendations`, html: reportEmailHtml(report) })
+    headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json", "User-Agent": "fantasy-alerts/1.0", ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}) },
+    body: JSON.stringify({ from: env.FAAB_REPORT_FROM, to: [to], subject, html })
   });
   if (!r.ok) throw new Error(`Email provider returned ${r.status}: ${(await r.text()).slice(0, 240)}`);
   return { sent: true };
+}
+__name(sendEmail, "sendEmail");
+async function emailInSeasonReport(env, to, report) {
+  return sendEmail(env, to, { subject: report.planner==='schedule'?`${report.leagueName} ${report.window.start} waiver opportunities`:`${report.leagueName} Week ${report.week} FAAB recommendations`, html: reportEmailHtml(report) });
 }
 __name(emailInSeasonReport, "emailInSeasonReport");
 function pacificParts(date = /* @__PURE__ */ new Date()) {
@@ -1639,6 +1660,83 @@ async function runScheduledSportsWaivers(env, date) {
     await kv.put(inSeasonStateKey(profile.id),JSON.stringify({...state,lastSportsScheduledRun:outcome,...(outcome.status==='created'?{lastSportsScheduledDate:dateKey}:{})}));
   }
 }
+// ALERT_EMAIL_TO wins; otherwise the admin's Google sign-in address, already in
+// KV. Neither is ever in the repository.
+async function alertRecipient(env, kv) {
+  if (env.ALERT_EMAIL_TO) return env.ALERT_EMAIL_TO;
+  const users = await kv.get(USERS_INDEX, { type: "json" }) || [];
+  return (users.find((u) => u.admin && u.email) || {}).email || "";
+}
+__name(alertRecipient, "alertRecipient");
+// snapshot is null when the refresh itself failed; failure then says why.
+async function runIrCheck(env, kv, originUrl, profile, snapshot, failure) {
+  const state = nextIrState(await kv.get(irCheckKey(profile.id), { type: "json" }), profile, snapshot, Date.now(), failure);
+  // An older problem stays open but unsendable while Yahoo cannot settle it.
+  const unsettled = new Set(state.unverified.map((p) => p.playerKey));
+  const unsent = state.result === "not_checked" ? [] : Object.values(state.open).filter((p) => !p.emailedAt && !unsettled.has(p.playerKey));
+  if (unsent.length) {
+    let settings = null;
+    try {
+      settings = await yahooJson(await getYahooAccessToken(env, kv, originUrl), `league/${snapshot.sourceStatus.yahoo.yahooLeagueKey}/settings`);
+    } catch (e) {
+      console.error({ event: "ir_check_settings_failed", leagueId: profile.id, error: e.message });
+    }
+    const to = await alertRecipient(env, kv);
+    const stuck = Object.values(state.open).map((p) => unsettled.has(p.playerKey) ? { ...p, uncertain: "unsettled" } : p);
+    for (const player of unsent) {
+      player.fixes = suggestFixes(player, snapshot, settings, stuck.length);
+      const cost = pickupCost(player, snapshot, settings, stuck);
+      // Stops a repeat email when a send worked but saving that fact did not.
+      // Counting attempts gives a real retry a new key.
+      const cleared = state.resolved.find((p) => p.playerKey === player.playerKey);
+      const key = `ir-${profile.id}-${player.playerKey}-${cleared ? cleared.resolvedAt : 0}-${player.attempts}`;
+      try {
+        const outcome = await sendEmail(env, to, irAlertEmail(player, state.leagueName, state.lastGoodReadAt, player.fixes, cost), key);
+        if (outcome.sent) player.emailedAt = Date.now();
+        player.emailError = outcome.sent ? "" : outcome.reason;
+      } catch (e) {
+        player.attempts += 1;
+        // Resend quotes the account's address back in some errors.
+        player.emailError = e.message.replace(/[^\s`'"(<]+@[^\s`'")>]+/g, "[address]");
+      }
+    }
+  }
+  await kv.put(irCheckKey(profile.id), JSON.stringify(state));
+  console.log({ event: "ir_check", leagueId: profile.id, result: state.result, open: Object.keys(state.open).length, waitingToSend: Object.values(state.open).filter((p) => !p.emailedAt).length });
+  return state;
+}
+__name(runIrCheck, "runIrCheck");
+function yahooTransactionRows(raw) {
+  return collectYahooEntityNodes(raw, "transaction").map((node) => {
+    // Players hang off the same node, so read the transaction's own fields from
+    // a copy without them.
+    const own = flattenYahooMeta(JSON.parse(JSON.stringify(node, (k, v) => k === "players" ? void 0 : v)));
+    const players = collectYahooEntityNodes(node, "player").map((playerNode) => {
+      const p = flattenYahooMeta(playerNode);
+      const move = collectYahooEntityNodes(playerNode, "transaction_data").map((v) => flattenYahooMeta(v))[0] || {};
+      return { player_key: p.player_key || "", name: p.name || "", pos: p.display_position || "", team: p.editorial_team_abbr || "", type: move.type || "", source_type: move.source_type || "", source_team_key: move.source_team_key || "", destination_type: move.destination_type || "", destination_team_key: move.destination_team_key || "" };
+    });
+    return { transaction_key: own.transaction_key || "", type: own.type || "", status: own.status || "", timestamp: n(own.timestamp, 0), faab_bid: own.faab_bid ?? null, players };
+  }).filter((t) => t.transaction_key);
+}
+__name(yahooTransactionRows, "yahooTransactionRows");
+async function saveFootballCopy(env, kv, originUrl, profile, snapshot) {
+  if (!snapshot.sourceStatus.yahoo || !snapshot.sourceStatus.yahoo.ok) return;
+  let transactions = null;
+  try {
+    const raw = await yahooJson(await getYahooAccessToken(env, kv, originUrl), `league/${snapshot.sourceStatus.yahoo.yahooLeagueKey}/transactions;types=add,drop,trade,commish;count=50`);
+    transactions = yahooTransactionRows(raw);
+  } catch (e) {
+    console.error({ event: "football_copy_transactions_failed", leagueId: profile.id, error: e.message });
+  }
+  const latest = await kv.get(footballCopyLatestKey(profile.id), { type: "json" }) || {};
+  const next = await buildFootballCopy(profile, snapshot, transactions, latest.hashes);
+  if (!next) return;
+  const key = footballCopyKey(profile.id, next.copy.savedAt);
+  await kv.put(key, JSON.stringify(next.copy));
+  await kv.put(footballCopyLatestKey(profile.id), JSON.stringify({ key, hashes: next.hashes }));
+}
+__name(saveFootballCopy, "saveFootballCopy");
 async function runScheduledLeagueRefresh(env) {
   if (!env.MOCKS) return;
   const kv = env.MOCKS;
@@ -1648,10 +1746,24 @@ async function runScheduledLeagueRefresh(env) {
   for (const profile of profiles) {
     const config = await kv.get(leagueSourceConfigKey(profile.id), { type: "json" }) || {};
     if (config.enabled !== false && (config.fantasyProsLeagueKey || profile.yahooLeagueId || profile.yahooLeagueKey || profile.leagueType === "guillotine")) {
+      let snapshot = null, failure = "";
       try {
-        await syncLeagueSnapshot(env, kv, originUrl, profile);
+        snapshot = await syncLeagueSnapshot(env, kv, originUrl, profile);
       } catch (e) {
+        failure = e.message;
         console.error({ event: "scheduled_league_refresh_failed", leagueId: profile.id, error: e.message });
+      }
+      try {
+        await runIrCheck(env, kv, originUrl, profile, snapshot, failure);
+      } catch (e) {
+        console.error({ event: "ir_check_failed", leagueId: profile.id, error: e.message });
+      }
+      if (snapshot && (profile.sport || "nfl") === "nfl") {
+        try {
+          await saveFootballCopy(env, kv, originUrl, profile, snapshot);
+        } catch (e) {
+          console.error({ event: "football_copy_failed", leagueId: profile.id, error: e.message });
+        }
       }
     }
     // A real auction's prices are a one-time historical fact once the draft is
@@ -2841,7 +2953,8 @@ var worker_default = {
             coverage: snapshot && snapshot.coverage || null,
             freshness: snapshot && snapshot.freshness || null,
             budgets: snapshot && snapshot.budgets || null,
-            sourceStatus: snapshot && snapshot.sourceStatus || null
+            sourceStatus: snapshot && snapshot.sourceStatus || null,
+            irCheck: await kv.get(irCheckKey(lg), { type: "json" })
           });
         }
         if (request.method === "PUT") {
