@@ -70,6 +70,40 @@ function rotoForecastCategories(){
     return c;
   });
 }
+// Shared by the Lineup Budget player-row builder above and the waiver test
+// below: a player's raw per-game stats scaled to a requested number of
+// games, with the hockey goalie-specific derived fields the ratio categories
+// (SV%, GAA) need. gp is passed in rather than recomputed so both callers
+// scale against the same denominator they already have on hand.
+function rotoScaledStats(p,games,gp){
+  const st={...(p.st||{})};
+  if(SPORT.id==='nhl'&&nhlCatGroup(p)==='goalie'){
+    st._shotsAgainst=(+st.sv||0)+(+st.ga||0);
+    // The embedded goalie prior lacks minutes; retain its games-weighted
+    // GAA rather than averaging individual rates or using shooting volume.
+    st._gaaExposure=gp;st._gaaNumerator=nhlGoalieGaa(p)*gp;
+  }
+  Object.keys(st).forEach(k=>{st[k]=gp>0?Number(st[k])*games/gp:0;});
+  return st;
+}
+// Waiver testing: which pool players are actually available to add, given
+// the roster source currently in play. A Yahoo-synced snapshot's real
+// ownership (every name across every team's actual roster) always wins when
+// one is loaded; draft/mock mode falls back to the existing local draft
+// board's drafted flag, same as the rest of the app already uses for it.
+function rotoOwnedPlayerIds(model){
+  if(!model.snapshot)return new Set(PLAYERS.filter(p=>p.drafted).map(p=>p.id));
+  const ids=new Set();
+  model.snapshot.teams.forEach(t=>(t.players||[]).forEach(row=>{
+    const p=row.modelPlayer||findPlayer(row.name,row.pos);
+    if(p)ids.add(p.id);
+  }));
+  return ids;
+}
+function rotoAvailablePlayers(model){
+  const owned=rotoOwnedPlayerIds(model);
+  return PLAYERS.filter(p=>!owned.has(p.id)).sort((a,b)=>marketAdp(a)-marketAdp(b));
+}
 function rotoForecastInput(){
   const profile=LEAGUES[CURRENT_LEAGUE_ID]||{},horizon=Number(profile.seasonGames)||(SPORT.id==='nhl'?84:82);
   const cap=Number(LEAGUE.maxGamesPlayed)>0?Number(LEAGUE.maxGamesPlayed):horizon;
@@ -117,14 +151,7 @@ function rotoForecastInput(){
         manualPlan=typeof override==='number'&&Number.isFinite(override);
         games=manualPlan?Math.max(0,Math.min(playerCap,override)):Math.max(0,Math.min(playerCap,gp));
       }
-      const st={...(p.st||{})};
-      if(SPORT.id==='nhl'&&nhlCatGroup(p)==='goalie'){
-        st._shotsAgainst=(+st.sv||0)+(+st.ga||0);
-        // The embedded goalie prior lacks minutes; retain its games-weighted
-        // GAA rather than averaging individual rates or using shooting volume.
-        st._gaaExposure=gp;st._gaaNumerator=nhlGoalieGaa(p)*gp;
-      }
-      Object.keys(st).forEach(k=>{st[k]=gp>0?Number(st[k])*games/gp:0;});
+      const st=rotoScaledStats(p,games,gp);
       const positions=row.pos?row.pos.split(/[\/,]/).map(x=>x.trim().toUpperCase()):null;
       const eligibleSlots=slots.filter(s=>positions?(positions.includes(s.key)||(slotGroup(s.key)||[]).some(pos=>positions.includes(pos))):playerFillsPos(p,s.key)).map(s=>s.key);
       return [{id,name:p.name,team:p.team||'',games,forced:manualPlan,sourceGames:gp,cap:playerCap,scheduleCap,weeksRemaining,gamesPerWeek,plannedWeeks,stats:st,eligibleSlots,group:SPORT.id==='nba'?'player':nhlCatGroup(p),priority:100/Math.sqrt(p.myRank||p.ecr||p.adp||999),status:row.status||p.review?.status||'',rosterSlot:row.roster_slot||''}];
@@ -411,19 +438,46 @@ function renderRotoForecast(){
   });
   el('rotoResetGames').onclick=()=>{ROTO_FORECAST.games={};ROTO_FORECAST.weeks={};renderRotoForecast();saveSetup();};
   const from=el('rotoSwapFrom'),to=el('rotoSwapTo'),previous=[from.value,to.value];
-  const opts=team.players.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');from.innerHTML=opts;to.innerHTML=opts;
-  [from,to].forEach((s,i)=>{if(team.players.some(p=>p.id===previous[i]))s.value=previous[i];else if(i&&s.options.length>1)s.selectedIndex=1;});
+  const opts=team.players.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+  from.innerHTML=opts;
+  // "Favor" can also target a real available (waiver) player, not just
+  // someone already on the roster -- the top names by market value, same
+  // ranking the draft board itself uses, scoped to who's actually unowned
+  // right now (a real Yahoo snapshot's own rosters when one is loaded).
+  const wireOptions=rotoAvailablePlayers(model).slice(0,25).map(p=>`<option value="wire:${esc(p.id)}">${esc(p.name)} (${esc(p.pos)}${p.team?', '+esc(p.team):''})</option>`).join('');
+  to.innerHTML=opts+(wireOptions?`<optgroup label="Available (waiver)">${wireOptions}</optgroup>`:'');
+  [from,to].forEach((s,i)=>{if([...s.options].some(o=>o.value===previous[i]))s.value=previous[i];else if(i&&s.options.length>1)s.selectedIndex=1;});
   [from,to,el('rotoSwapGames')].forEach(control=>control.onchange=renderRotoSwap);
   renderRotoSwap();
 }
 function renderRotoSwap(){
   const model=ROTO_LAST_MODEL;if(!model)return;
   const team=model.teams.find(t=>t.id===el('rotoPlanTeam').value);if(!team)return;
-  const result=RotoForecast.transfer(team,model.slots,model.categories,el('rotoSwapFrom').value,el('rotoSwapTo').value,Number(el('rotoSwapGames').value));
-  const before=model.standings.find(t=>t.id===team.id),after=RotoForecast.standings(model.teams.map(t=>t.id===team.id?result.team:t),model.categories).find(t=>t.id===team.id);
+  const toVal=el('rotoSwapTo').value,fromId=el('rotoSwapFrom').value,requested=Number(el('rotoSwapGames').value);
+  let result,afterTeam;
+  if(toVal.startsWith('wire:')){
+    // A wire player isn't on the roster to move games FROM/TO -- this
+    // simulates the real decision instead: drop the benched player, add the
+    // available one for the requested games, and re-run the same allocator
+    // every other scenario here already uses, rather than inventing new math.
+    const p=PLAYERS.find(x=>String(x.id)===toVal.slice(5));
+    const dropped=team.players.find(x=>x.id===fromId);
+    if(!p||!dropped){el('rotoSwapSummary').textContent='Choose a player to bench and an available player to test.';el('rotoSwapTable').innerHTML='';return;}
+    const games=Math.max(0,requested),gp=statGames(p);
+    const positions=p.pos?String(p.pos).split(/[\/,]/).map(x=>x.trim().toUpperCase()):null;
+    const eligibleSlots=model.slots.filter(s=>positions?(positions.includes(s.key)||(slotGroup(s.key)||[]).some(pos=>positions.includes(pos))):playerFillsPos(p,s.key)).map(s=>s.key);
+    const waiverEntry={id:toVal,name:p.name,team:p.team||'',games,forced:true,sourceGames:gp,cap:games,stats:rotoScaledStats(p,games,gp),eligibleSlots,group:SPORT.id==='nba'?'player':nhlCatGroup(p),priority:100/Math.sqrt(p.myRank||p.ecr||p.adp||999),status:p.review?.status||'',rosterSlot:''};
+    const augmented={...team,players:team.players.filter(x=>x.id!==fromId).concat([waiverEntry])};
+    afterTeam=RotoForecast.projectTeam(augmented,model.slots,model.categories,model.coverage);
+    result={moved:games>0?games:0,reason:games>0?'':'Set Counted games above 0 to test an addition.'};
+  } else {
+    result=RotoForecast.transfer(team,model.slots,model.categories,fromId,toVal,requested);
+    afterTeam=result.team;
+  }
+  const before=model.standings.find(t=>t.id===team.id),after=RotoForecast.standings(model.teams.map(t=>t.id===team.id?afterTeam:t),model.categories).find(t=>t.id===team.id);
   const fmt=v=>Number.isFinite(v)?v.toFixed(1):'—',delta=v=>Number.isFinite(v)?(v>0?'+':'')+v.toFixed(1):'—';
   const pointDelta=Number.isFinite(before.points)&&Number.isFinite(after.points)?after.points-before.points:null;
-  el('rotoSwapSummary').textContent=result.moved?`${fmt(result.moved)} counted games shifted within projected availability. Team roto points: ${fmt(before.points)} → ${fmt(after.points)} (${delta(pointDelta)}). This tests a game allocation, not a dated lineup instruction.`:result.reason;
+  el('rotoSwapSummary').textContent=result.moved?(toVal.startsWith('wire:')?`Testing: drop ${faabEsc(team.players.find(x=>x.id===fromId)?.name||'')}, add ${faabEsc(PLAYERS.find(x=>String(x.id)===toVal.slice(5))?.name||'')} for ${fmt(result.moved)} games. Team roto points: ${fmt(before.points)} → ${fmt(after.points)} (${delta(pointDelta)}). This tests a hypothetical add/drop, not a real roster move.`:`${fmt(result.moved)} counted games shifted within projected availability. Team roto points: ${fmt(before.points)} → ${fmt(after.points)} (${delta(pointDelta)}). This tests a game allocation, not a dated lineup instruction.`):result.reason;
   el('rotoSwapTable').innerHTML=result.moved?'<thead><tr><th>Category</th><th>Before</th><th>After</th><th>Change</th><th>Roto points change</th></tr></thead><tbody>'+model.categories.map(c=>{
     const a=before.values[c.key],b=after.values[c.key],d=Number.isFinite(a)&&Number.isFinite(b)?b-a:null,dp=Number.isFinite(after.categoryPoints[c.key])&&Number.isFinite(before.categoryPoints[c.key])?after.categoryPoints[c.key]-before.categoryPoints[c.key]:null;
     return `<tr><td>${faabEsc(c.key)}</td><td>${nhlCatFormat(c.key,a)}</td><td>${nhlCatFormat(c.key,b)}</td><td style="${Number.isFinite(d)&&d?nhlCatColor((c.lowerBetter?-1:1)*Math.sign(d)) :''}">${d==null?'—':(d>0?'+':'')+(catDef(c.key).rate?d.toFixed(4):d.toFixed(1))}</td><td>${delta(dp)}</td></tr>`;
