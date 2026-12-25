@@ -98,11 +98,10 @@
         // otherwise show all-zero stats here) -- category-fit color is meant
         // to help decide that plan, so it can't also be an input to it.
         const perGameStats=scaledStats(p,1,gp);
-        // row.injury_status is the real Yahoo injury status (a Yahoo
-        // snapshot's own row.status can be overwritten by the unrelated
-        // is_keeper flag -- see flattenYahooMeta in worker.js); row.status
-        // only still matters for older cached snapshots or mock/draft-board
-        // rows that never had the split field.
+        // row.injury_status is the real Yahoo injury status (row.status
+        // falls back to the waiver flag, W/FA); row.status only still
+        // matters for older cached snapshots or mock/draft-board rows that
+        // never had the split field.
         return [{id,name:p.name,team:p.team||'',games,forced:manualPlan,sourceGames:gp,cap:playerCap,scheduleCap,scheduleDates:dates,weeksRemaining:weeksLeft,gamesPerWeek,plannedWeeks,stats:st,perGameStats,eligibleSlots:eligibleSlots(p,row,slots),group:group(p),priority:priority(p),status:row.injury_status||row.status||p.review?.status||'',rosterSlot:row.roster_slot||''}];
       });
       return {...t,players,partial:t.players.length<(league.rosterSize||league.rounds),unmatched:t.players.length-players.length};
