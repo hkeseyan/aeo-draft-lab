@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import {JSDOM} from 'jsdom';
 
 let source=fs.readFileSync('public/index.html','utf8');
-for(const file of ['auction-values','roto-forecast','roto-ui','auction-review','category-gaps','trade-partners'])source=source.replace(`<script src="/${file}.js"></script>`,()=>'<script>'+fs.readFileSync(`public/${file}.js`,'utf8')+'</script>');
+for(const file of ['auction-values','roto-forecast','roto-input','roto-ui','auction-review','category-gaps','trade-partners'])source=source.replace(`<script src="/${file}.js"></script>`,()=>'<script>'+fs.readFileSync(`public/${file}.js`,'utf8')+'</script>');
 const puts=[],history=[],setups=new Map(),errors=[];
 let cloud=[],adminDraftResults=null,publicAuctionCache=null;
 // Real official Yahoo results for the completed Game of Zones 2026 auction

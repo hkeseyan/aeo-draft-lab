@@ -91,7 +91,7 @@ assert.equal(calPartial.players.find(p=>p.id==='nodata').countedGames,0);
 assert.equal(calPartial.players.find(p=>p.id==='star').countedGames,3,'a player with real scheduleDates is unaffected by a roster-mate missing his');
 
 let html=fs.readFileSync('public/index.html','utf8');
-for(const script of ['auction-values','roto-forecast','roto-ui','category-gaps','category-fit'])html=html.replace(`<script src="/${script}.js"></script>`,()=>'<script>'+fs.readFileSync(`public/${script}.js`,'utf8')+'</script>');
+for(const script of ['auction-values','roto-forecast','roto-input','roto-ui','category-gaps','category-fit'])html=html.replace(`<script src="/${script}.js"></script>`,()=>'<script>'+fs.readFileSync(`public/${script}.js`,'utf8')+'</script>');
 const errors=[],saves=[];let snapshot=null,nbaSchedules=null,nhlTeamSchedules=null,espnInjuriesStub=null;
 const dom=new JSDOM(html,{url:'https://example.test/',runScripts:'dangerously',pretendToBeVisual:true,beforeParse(w){
   w.fetch=async(raw,options={})=>{

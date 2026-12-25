@@ -146,72 +146,40 @@ function rotoAvailablePlayers(model){
   const owned=rotoOwnedPlayerIds(model);
   return PLAYERS.filter(p=>!owned.has(p.id)).sort((a,b)=>marketAdp(a)-marketAdp(b));
 }
+// Thin browser wrapper around RotoInput.buildInput() (public/roto-input.js):
+// gathers every global the pure assembly used to read directly -- the
+// active league/sport, the player pool via findPlayer/statGames, the
+// schedule caches, saved per-player overrides -- and hands them over as
+// explicit arguments. Behavior is unchanged; only where the global reads
+// happen moved, so the assembly itself has no ambient state left to port
+// later.
 function rotoForecastInput(){
-  const profile=LEAGUES[CURRENT_LEAGUE_ID]||{},horizon=Number(profile.seasonGames)||(SPORT.id==='nhl'?84:82);
-  const cap=Number(LEAGUE.maxGamesPlayed)>0?Number(LEAGUE.maxGamesPlayed):horizon;
-  // Fantrax weekly leagues lock one lineup per Monday-Sunday period and have
-  // no shared season-long games budget -- a correctly-rostered starter keeps
-  // ALL his own games every week he's started, full stop; a benched player
-  // keeps none, no partial/probabilistic backfill (lineups don't get fumbled
-  // mid-week the way a daily league's can). So each slot's capacity here is
-  // sized to never be the shared resource a daily league's is -- large enough
-  // for every one of its `count` occupants to keep their own full total --
-  // and it degenerates to pure position-legality matching: at most `count`
-  // players of that type ever get any games, and whoever legally qualifies
-  // keeps their own number uncut. See teamWeeksRemaining/the `weekly` player
-  // fields below for the weeks-based planning control this backs.
-  const weekly=LEAGUE.lineupPeriod==='weekly'&&SPORT.id==='nba';
-  const slots=Object.entries(LEAGUE.starters||{}).filter(([key,n])=>n>0&&!/^(BN|IR|IL|NA)/.test(key)).map(([key,count])=>({key,count,capacity:count*(weekly?horizon:cap),gamesPerSlot:weekly?horizon:cap}));
+  const profile=LEAGUES[CURRENT_LEAGUE_ID]||{};
   const snapshot=ROTO_FORECAST.source==='yahoo'?ROTO_FORECAST.yahoo:null;
   const rawTeams=snapshot?.teams||Array.from({length:LEAGUE.teams},(_,i)=>({id:'draft-'+(i+1),name:teamLabel(SLOT_OWNER[i+1])||'Team '+(i+1),mine:i+1===mySlot,players:rosterOf(i+1).map(p=>({modelPlayer:p}))}));
-  const unmatched=[];
-  const teams=rawTeams.map(t=>{
-    const players=t.players.flatMap(row=>{
-      const p=row.modelPlayer||findPlayer(row.name,row.pos);if(!p){unmatched.push(row.name);return [];}
-      const gp=statGames(p),id=String(row.player_key||p.id);
-      // Lineup Budget: a player's real cap is his own team's remaining
-      // schedule through the fantasy league's own end date -- not a flat
-      // season-wide number every player shares regardless of what's actually
-      // left on their team's calendar. Falls back to the flat horizon until
-      // that team's schedule has loaded.
-      const scheduleDates=teamScheduleDates(p.team,profile.seasonEndDate);
-      const scheduleCap=scheduleDates?scheduleDates.length:null;
-      const playerCap=scheduleCap!=null?Math.min(horizon,scheduleCap):horizon;
-      let games,manualPlan,weeksRemaining=null,gamesPerWeek=null,plannedWeeks=null;
-      if(weekly){
-        weeksRemaining=teamWeeksRemaining(p.team,profile.seasonEndDate);
-        gamesPerWeek=(weeksRemaining!=null&&weeksRemaining>0&&scheduleCap!=null)?scheduleCap/weeksRemaining:null;
-        const weeksOverride=ROTO_FORECAST.weeks?.[t.id+'|'+id];
-        manualPlan=typeof weeksOverride==='number'&&Number.isFinite(weeksOverride);
-        // Default (no manual plan) assumes every rostered player stays in the
-        // starting lineup every remaining week -- the common case for a
-        // stable roster -- rather than a market-priority-derived fraction,
-        // since there's no games budget for priority to arbitrate here.
-        plannedWeeks=manualPlan?Math.max(0,Math.min(weeksRemaining??0,weeksOverride)):(weeksRemaining??0);
-        games=gamesPerWeek!=null?Math.max(0,Math.min(playerCap,plannedWeeks*gamesPerWeek)):Math.max(0,Math.min(playerCap,gp));
-      } else {
-        const override=ROTO_FORECAST.games?.[t.id+'|'+id];
-        manualPlan=typeof override==='number'&&Number.isFinite(override);
-        games=manualPlan?Math.max(0,Math.min(playerCap,override)):Math.max(0,Math.min(playerCap,gp));
-      }
-      const st=rotoScaledStats(p,games,gp);
-      // A true per-game rate, independent of how many games this player is
-      // CURRENTLY planned for (a benched player planned at 0 games would
-      // otherwise show all-zero stats here) -- category-fit color is meant
-      // to help decide that plan, so it can't also be an input to it.
-      const perGameStats=rotoScaledStats(p,1,gp);
+  const input=RotoInput.buildInput({
+    league:{...LEAGUE,seasonGames:profile.seasonGames,seasonEndDate:profile.seasonEndDate},
+    sportId:SPORT.id,
+    horizonDefault:SPORT.id==='nhl'?84:82,
+    rawTeams,
+    findPlayer,
+    statGames,
+    categories:rotoForecastCategories(),
+    scaledStats:rotoScaledStats,
+    eligibleSlots:(p,row,slots)=>{
       const positions=row.pos?row.pos.split(/[\/,]/).map(x=>x.trim().toUpperCase()):null;
-      const eligibleSlots=slots.filter(s=>positions?(positions.includes(s.key)||(slotGroup(s.key)||[]).some(pos=>positions.includes(pos))):playerFillsPos(p,s.key)).map(s=>s.key);
-      // row.injury_status is the real Yahoo injury status (row.status falls
-      // back to the waiver flag, W/FA); row.status only still matters for
-      // older cached snapshots or mock/draft-board rows that never had the
-      // split field.
-      return [{id,name:p.name,team:p.team||'',games,forced:manualPlan,sourceGames:gp,cap:playerCap,scheduleCap,scheduleDates,weeksRemaining,gamesPerWeek,plannedWeeks,stats:st,perGameStats,eligibleSlots,group:SPORT.id==='nba'?'player':nhlCatGroup(p),priority:100/Math.sqrt(p.myRank||p.ecr||p.adp||999),status:row.injury_status||row.status||p.review?.status||'',rosterSlot:row.roster_slot||''}];
-    });
-    return {...t,players,partial:t.players.length<(LEAGUE.rosterSize||LEAGUE.rounds),unmatched:t.players.length-players.length};
+      return slots.filter(s=>positions?(positions.includes(s.key)||(slotGroup(s.key)||[]).some(pos=>positions.includes(pos))):playerFillsPos(p,s.key)).map(s=>s.key);
+    },
+    group:p=>SPORT.id==='nba'?'player':nhlCatGroup(p),
+    priority:p=>100/Math.sqrt(p.myRank||p.ecr||p.adp||999),
+    scheduleDates:teamScheduleDates,
+    weeksRemaining:teamWeeksRemaining,
+    overrides:{games:ROTO_FORECAST.games,weeks:ROTO_FORECAST.weeks},
+    snapshot
   });
-  const nbaTeamsNeeded=[...new Set(teams.flatMap(t=>t.players.map(p=>p.team)).filter(Boolean))];
-  return {teams,slots,categories:rotoForecastCategories(),unmatched,snapshot,horizon,cap,weekly,seasonEndDate:profile.seasonEndDate||null,nbaTeamsNeeded,nbaTeamsMissing:nbaTeamsNeeded.filter(t=>!teamScheduleStore()[t])};
+  // Which teams are still missing a schedule is relative to this browser's
+  // own cache -- not something the pure assembly can know about.
+  return {...input,nbaTeamsMissing:input.nbaTeamsNeeded.filter(t=>!teamScheduleStore()[t])};
 }
 function rotoForecastModel(){
   const input=rotoForecastInput();
