@@ -246,6 +246,7 @@
       <button type="button" data-view="commish">Members &amp; dues</button>
       <button type="button" data-view="data">Data</button>
       <button type="button" data-view="tools-home">Overview</button>
+      <button type="button" data-view="lookup">Player lookup</button>
       <button type="button" data-view="ranker">Player Ranker</button>
     </nav>
   </div>
@@ -308,7 +309,22 @@
   </section>
   <!-- GENERAL TOOLS -->
   <section class="view" id="view-tools-home" aria-label="Tools overview">
-    <div class="card"><h2>Tools</h2><h3>Player Ranker <span class="tag">NFL</span></h3><p>Compare player pairs and save your preferences with the decision and team context.</p><button type="button" class="btn" id="openPlayerRanker">Open NFL Player Ranker</button></div>
+    <div class="card"><h2>Tools</h2><h3>Player lookup <span class="tag">NFL / NBA / NHL</span></h3><p>Search, filter, sort, and compare players side by side with Season Average (per game) and Season Total views.</p><button type="button" class="btn" id="openPlayerLookup">Open Player lookup</button><h3>Player Ranker <span class="tag">NFL</span></h3><p>Compare player pairs and save your preferences with the decision and team context.</p><button type="button" class="btn" id="openPlayerRanker">Open NFL Player Ranker</button></div>
+  </section>
+  <section class="view" id="view-lookup" aria-label="Player stat lookup">
+    <div class="card" id="playerLookupCard">
+      <h2>Player stat lookup</h2>
+      <div class="row small" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">
+        <input id="lookupQuery" type="search" placeholder="Search player, team, position…" style="min-width:200px">
+        <label>Pos <select id="lookupPos"></select></label>
+        <label>Avail <select id="lookupAvail"><option value="all">All players</option><option value="available">Available (FA)</option><option value="rostered">Rostered / drafted</option></select></label>
+        <label>View <select id="lookupMode"><option value="avg">Season avg (per game)</option><option value="total">Season total</option></select></label>
+        <label>Sort <select id="lookupSort"></select></label>
+      </div>
+      <p class="small muted" id="lookupStatus"></p>
+      <div id="lookupCompareWrap"></div>
+      <div class="scroll"><table class="cat-team-table" id="lookupTable"></table></div>
+    </div>
   </section>
   <!-- PLAYER RANKER -->
   <section class="view" id="view-ranker">
@@ -989,6 +1005,8 @@
 <script src="/category-fit.js"></script>
 <script src="/roto-progression.js"></script>
 <script src="/trade-partners.js"></script>
+<script src="/player-lookup.js"></script>
+<script src="/player-lookup-ui.js"></script>
 <script>
 // ---------- LEAGUE CONFIG ----------
 // LEAGUE / mySlot are set per active league profile by applyLeagueProfile() (see LEAGUES registry + INIT below).
@@ -9107,6 +9125,7 @@ const APP_PAGES={
   commish:{area:'commissioner',label:'Members & dues'},
   data:{area:'commissioner',label:'Data'},
   'tools-home':{area:'tools',label:'Tools overview'},
+  lookup:{area:'tools',label:'Player lookup'},
   ranker:{area:'tools',label:'Player Ranker'},
 };
 let ACTIVE_AREA='inseason',ACTIVE_PAGE=null,APP_NAV_READY=false;
@@ -9174,6 +9193,7 @@ function showAppPage(view,{historyMode='push',load=true}={}){
     if(view==='inseason')loadInSeasonState();
     if(view==='season-trades')loadYahooPendingTrades();
     if(view==='ranker')loadRanker();
+    if(view==='lookup'&&typeof renderPlayerLookup==='function')renderPlayerLookup();
     if(view==='roto'&&typeof renderRotoForecast==='function')renderRotoForecast();
     if(view==='report')renderLeagueReport();
   }
@@ -9203,6 +9223,7 @@ window.addEventListener('popstate',()=>{
 // ---------- EVENTS ----------
 wireRanker();
 wireRadar();
+if(typeof wirePlayerLookup==='function')wirePlayerLookup();
 document.querySelectorAll('#pageNav [data-view]').forEach(b=>b.onclick=()=>showAppPage(b.dataset.view));
 document.querySelectorAll('#workspaceNav [data-area]').forEach(b=>b.onclick=()=>openAppArea(b.dataset.area));
 el('openPlayerRanker').onclick=()=>{if(SPORT.id!=='nfl')switchSport('nfl');showAppPage('ranker');};
@@ -9819,6 +9840,7 @@ function applyLeagueProfile(id){
   }
   restoreAppNavigation();
   if(ACTIVE_PAGE==='season-trades')loadYahooPendingTrades();
+  if(ACTIVE_PAGE==='lookup'&&typeof renderPlayerLookup==='function')renderPlayerLookup();
   loadSetup();
   loadExposure();
 }
