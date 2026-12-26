@@ -2,6 +2,7 @@ import { analyzeScheduleWaivers, planningWindow, localDate } from './waiver-plan
 import { fetchGameSchedule, manualGameSchedule } from './waiver-schedules.js';
 import { buildYahooHockeyWaiverExport } from './yahoo-hockey-export.js';
 import { normalizeYahooPendingTrades } from './yahoo-pending-trades.js';
+import { chooseSleeperDraft, normalizeSleeperDraft } from './sleeper-draft.js';
 import { IR_SLOTS, nextIrState } from './ir-alerts.js';
 import { buildFootballCopy } from './football-copies.js';
 import { playerAvailability } from './player-status.js';
@@ -3341,6 +3342,32 @@ var worker_default = {
           if (!suppliedKey) await kv.put(auctionResultsKey(lg), JSON.stringify(payload));
           return J(payload);
         } catch (e) { return J({ error: "Yahoo draft results request failed: " + e.message }, 502); }
+      }
+      if (path === "/api/sleeper/live-draft") {
+        // Sleeper's API is public/read-only and free for non-commercial use only
+        // (docs.sleeper.com) -- commercial use needs a license from Sleeper. Kept
+        // admin-only like the Yahoo route so guests can't drive upstream traffic.
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        try {
+          const profile = await kv.get(leagueProfileKey(lg), { type: "json" });
+          if (!profile) return J({ error: "Draft Lab league profile not found." }, 404);
+          const leagueId = profile.sleeperLeagueId;
+          if (profile.platform !== "sleeper" || !/^\d+$/.test(String(leagueId || ""))) return J({ error: "This league has no Sleeper league id on its profile." }, 400);
+          const get = async (p) => {
+            const r = await fetch("https://api.sleeper.app/v1" + p, { headers: { accept: "application/json" } });
+            if (r.status === 429) throw new Error("Sleeper rate limit hit (HTTP 429)");
+            if (!r.ok) throw new Error("Sleeper " + p + " returned HTTP " + r.status);
+            return r.json();
+          };
+          const drafts = await get(`/league/${leagueId}/drafts`);
+          const chosen = chooseSleeperDraft(drafts, profile.sleeperDraftId);
+          if (!chosen) return J({ error: "No Sleeper draft found for this league yet." }, 404);
+          const [draft, picks, rosters, users] = await Promise.all([get(`/draft/${chosen.draft_id}`), get(`/draft/${chosen.draft_id}/picks`), get(`/league/${leagueId}/rosters`), get(`/league/${leagueId}/users`)]);
+          if (draft.type && draft.type !== "snake" && draft.type !== "linear") return J({ error: `Sleeper ${draft.type} drafts are not supported by live sync yet.` }, 400);
+          return new Response(JSON.stringify(normalizeSleeperDraft(draft, picks, rosters, users)), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
+        } catch (e) { return J({ error: "Sleeper live draft request failed: " + e.message }, 502); }
       }
       if (path === "/api/yahoo/live-draft") {
         // Uncached on purpose: the Draft Room polls this during a live auction and

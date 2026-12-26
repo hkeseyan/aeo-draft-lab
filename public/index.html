@@ -346,7 +346,7 @@
         <button class="btn ghost" id="advance1">Advance 1 pick (ADP)</button>
         <button class="btn ghost" id="undo">↩ Undo</button>
         <button class="btn warn" id="resetDraft">Reset draft (keep keepers)</button>
-        <button class="btn" id="snakeLiveSync" style="display:none">Start live Yahoo sync</button>
+        <button class="btn" id="snakeLiveSync" style="display:none">Start live draft sync</button>
         <span class="small muted" id="snakeLiveStatus"></span>
         <span class="muted small" id="onClock"></span>
         <label class="small" id="draftSlotControl" style="display:none">My slot <input type="number" id="draftSlotInput" min="1" max="10" style="width:58px"></label>
@@ -440,7 +440,7 @@
               <button class="btn ghost" id="auctionSim1">Sim 1 market sale</button>
               <button class="btn ghost" id="auctionSim5">Sim 5 market sales</button>
               <button class="btn warn" id="auctionResetBtn">Reset auction (keep keepers)</button>
-              <button class="btn" id="auctionLiveSync" style="display:none">Start live Yahoo sync</button>
+              <button class="btn" id="auctionLiveSync" style="display:none">Start live draft sync</button>
               <span class="small muted" id="auctionLiveStatus"></span>
               <span class="small muted" id="auctionStatus"></span>
             </div>
@@ -6282,11 +6282,12 @@ function recordAuctionSale(){
 // Polls the worker for completed Yahoo sales while the Draft Room is open and
 // folds them into auctionPicks (see public/live-draft-sync.js). Yahoo does not
 // publish the current nomination or live bid, so only finished sales sync.
+const LIVE_SYNC_OVERRIDES=new Set();
 let LIVE_SYNC_TIMER=null, LIVE_SYNC_BUSY=false, LIVE_SYNC_FAILS=0;
 const LIVE_SYNC_MS=8000;
 function liveSyncAvailable(){
   const profile=LEAGUES[CURRENT_LEAGUE_ID]||{};
-  return ME.admin&&!GUEST_MODE&&profile.platform==='yahoo';
+  return ME.admin&&!GUEST_MODE&&(profile.platform==='yahoo'||profile.platform==='sleeper');
 }
 function setLiveSyncStatus(t){['auctionLiveStatus','snakeLiveStatus'].forEach(i=>{const e=el(i);if(e)e.textContent=t||'';});}
 function liveSyncButtons(){return ['auctionLiveSync','snakeLiveSync'].map(i=>el(i)).filter(Boolean);}
@@ -6294,12 +6295,13 @@ async function liveSyncOnce(){
   if(LIVE_SYNC_BUSY)return;LIVE_SYNC_BUSY=true;
   const leagueId=CURRENT_LEAGUE_ID;
   try{
-    const r=await fetch('/api/yahoo/live-draft?league='+encodeURIComponent(leagueId),{headers:tokenHdr(),cache:'no-store'}),data=await r.json();
+    const plat=(LEAGUES[leagueId]||{}).platform==='sleeper'?'sleeper':'yahoo';
+    const r=await fetch('/api/'+plat+'/live-draft?league='+encodeURIComponent(leagueId),{headers:tokenHdr(),cache:'no-store'}),data=await r.json();
     if(leagueId!==CURRENT_LEAGUE_ID||!LIVE_SYNC_TIMER)return;
     if(!r.ok)throw new Error(data.error||('HTTP '+r.status));
     const meSlot=OWNER_SLOT[ME_OWNER]||null;
     const common={ownerSlot:OWNER_SLOT,teamNames:Object.fromEntries(Object.entries(OWNER_SLOT).map(([o,sl])=>[sl,TEAM_NAMES[o]]).filter(x=>x[1])),meSlot,
-      findPlayer:n=>findPlayer(n),isKeeper:p=>KEEPERS.some(k=>{const kp=findPlayer(k.name);return kp&&kp.id===p.id;})};
+      findPlayer:(n,pos)=>findPlayer(n,pos),isKeeper:p=>KEEPERS.some(k=>{const kp=findPlayer(k.name);return kp&&kp.id===p.id;})};
     let rec;
     if(LEAGUE.draftType==='auction'){
       rec=LiveDraftSync.reconcile(data,{...common,current:auctionPicks});
@@ -6308,9 +6310,17 @@ async function liveSyncOnce(){
       rec.adds.forEach(a=>{auctionPicks.push(a);const p=PLAYERS.find(x=>x.id===a.playerId);if(p)p.drafted=true;});
     }else{
       rec=LiveDraftSync.reconcileSnake(data,{...common,current:picks,slotForOverall});
-      rec.removes.forEach(ov=>{const i=picks.findIndex(x=>x.overall===ov);if(i>=0){const p=PLAYERS.find(y=>y.id===picks[i].playerId);if(p)p.drafted=false;picks.splice(i,1);}});
-      rec.updates.forEach(u=>{const i=picks.findIndex(x=>x.overall===u.overall);if(i>=0){const o=PLAYERS.find(y=>y.id===picks[i].playerId);if(o)o.drafted=false;picks[i]=u;const p=PLAYERS.find(y=>y.id===u.playerId);if(p)p.drafted=true;}});
-      rec.adds.forEach(u=>{picks.push(u);const p=PLAYERS.find(y=>y.id===u.playerId);if(p)p.drafted=true;});
+      // Roster ownership is derived from ownerOf(overall) (= pickOwnerOverride, else the draft
+      // order), not from pick.slot, so a traded pick must be recorded as an override. Overrides
+      // this sync created are tracked so it never clears one the user set by hand.
+      const setOwner=u=>{
+        if(u.slot!==u.orderSlot){if(pickOwnerOverride[u.overall]==null||LIVE_SYNC_OVERRIDES.has(u.overall)){pickOwnerOverride[u.overall]=u.slot;LIVE_SYNC_OVERRIDES.add(u.overall);}}
+        else clearOwner(u.overall);
+      };
+      const clearOwner=ov=>{if(LIVE_SYNC_OVERRIDES.has(ov)){delete pickOwnerOverride[ov];LIVE_SYNC_OVERRIDES.delete(ov);}};
+      rec.removes.forEach(ov=>{const i=picks.findIndex(x=>x.overall===ov);if(i>=0){const p=PLAYERS.find(y=>y.id===picks[i].playerId);if(p)p.drafted=false;picks.splice(i,1);}clearOwner(ov);});
+      rec.updates.forEach(u=>{const i=picks.findIndex(x=>x.overall===u.overall);if(i>=0){const o=PLAYERS.find(y=>y.id===picks[i].playerId);if(o)o.drafted=false;picks[i]=u;const p=PLAYERS.find(y=>y.id===u.playerId);if(p)p.drafted=true;setOwner(u);}});
+      rec.adds.forEach(u=>{picks.push(u);const p=PLAYERS.find(y=>y.id===u.playerId);if(p)p.drafted=true;setOwner(u);});
       picks.sort((a,b)=>a.overall-b.overall);
       curPick=nextOpenPick(1);
     }
@@ -6335,7 +6345,7 @@ function startLiveSync(){
 }
 function stopLiveSync(keepStatus){
   if(LIVE_SYNC_TIMER){clearInterval(LIVE_SYNC_TIMER);LIVE_SYNC_TIMER=null;}
-  liveSyncButtons().forEach(b=>b.textContent='Start live Yahoo sync');
+  liveSyncButtons().forEach(b=>b.textContent='Start live draft sync');
   if(!keepStatus)setLiveSyncStatus('');
 }
 function refreshLiveSyncButton(){

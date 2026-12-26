@@ -21,6 +21,7 @@
     for(const t of teams||[]){
       let slot=null;
       if(t.mine&&meSlot)slot=+meSlot;
+      else if(t.slot!=null)slot=+t.slot;          // platform told us the slot outright (Sleeper)
       else if(byName.has(norm(t.name)))slot=byName.get(norm(t.name));
       else{
         const m=String(t.key||'').match(/\.t\.(\d+)$/);
@@ -69,7 +70,7 @@
     const adds=[],updates=[],unmatched=[],conflicts=[],seen=new Set();
     for(const r of snapshot.results||[]){
       if(r.keeper||!r.pick||!r.playerKey)continue;
-      const pl=findPlayer(r.name);
+      const pl=findPlayer(r.name,r.pos);
       if(!pl){unmatched.push(r.name);continue;}
       if(isKeeper(pl))continue;
       const {round,slot:orderSlot}=slotForOverall(r.pick);
@@ -79,7 +80,7 @@
       if(prior&&!prior.synced&&prior.overall!==r.pick){conflicts.push(r.name);continue;}
       if(atPick&&!atPick.synced){if(atPick.playerId!==pl.id)conflicts.push(r.name);continue;}
       seen.add(r.pick);
-      const row={overall:r.pick,round:r.round||round,slot,playerId:pl.id,keeper:false,synced:true};
+      const row={overall:r.pick,round:r.round||round,slot,orderSlot,playerId:pl.id,keeper:false,synced:true};
       if(!atPick)adds.push(row);
       else if(atPick.playerId!==pl.id||atPick.slot!==slot)updates.push(row);
     }
