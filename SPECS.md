@@ -1252,3 +1252,20 @@ The tool is read-only: no add/drop transaction, trade execution or lineup writes
 
 The private ChatGPT plugin previously named `aeo-draft-lab-trades` should be updated (not cloned) to request both scopes, expose a hockey-waiver skill and explain required reauthorization. Repository code deployment and plugin release are separate; verify both independently.
 
+## Injury status log (added 2026-12-25)
+
+A quiet record of when Yahoo changes a player's injury status. It measures how
+quickly Yahoo updates; it never sends an alert and has no screen in the app.
+
+- **When:** :05, :20, :35 and :50, from 5:05am to 11:50pm Pacific. Nothing overnight.
+- **Who:** every player on the connected Yahoo account's NBA and NHL teams, read in
+  one request. A player on several teams counts once.
+- **What it keeps:** each change of status or injury note, with the time it was
+  first seen and the time of the last check before it, so the change happened between
+  the two. Three weeks of changes, at most 2,000. A pickup, a drop or the first
+  read is not a change.
+- **Failures:** a failed read, or a sport that suddenly comes back empty, is counted
+  and leaves the last statuses alone. The next change then shows a wider window.
+- **Where:** `injury-log.js`, saved under the `injuryLog` key, read by the admin at
+  `GET /api/injury-log`. Its schedule in `wrangler.toml` must match
+  `INJURY_LOG_CRON`; it runs alone, without the four-hour league refresh.
