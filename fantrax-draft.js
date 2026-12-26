@@ -112,7 +112,10 @@ export function normalizeFantraxDraft(draftResults = {}, leagueInfo = {}, player
   return {
     source: 'Fantrax live draft',
     fetchedAt: new Date().toISOString(),
-    draftType: draftResults && draftResults.draftType ? String(draftResults.draftType).toLowerCase() : null,
+    draftType: (() => {
+      const raw = draftResults && draftResults.draftType ? String(draftResults.draftType).toLowerCase() : null;
+      return raw === 'straight' ? 'linear' : raw;
+    })(),
     status: draftResults && draftResults.draftState ? String(draftResults.draftState).toLowerCase() : null,
     teams,
     results,

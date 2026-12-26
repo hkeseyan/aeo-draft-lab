@@ -33,6 +33,7 @@ assert.deepEqual(snap.tradedPicks,[{round:2,originalKey:'tC',originalSlot:3,owne
 const arrSnap=normalizeFantraxDraft(draftResults,leagueInfo,[{fantraxId:'p1',name:'Ace Center',position:'C'}],null);
 assert.equal(arrSnap.results[0].name,'Ace Center');
 assert.deepEqual(arrSnap.tradedPicks,[]);
+assert.equal(normalizeFantraxDraft({draftType:'STRAIGHT',draftPicks:[]},leagueInfo,playerIds,null).draftType,'linear');
 
 // Round-trips through shared snake reconciler.
 const pool={'Ace Center':{id:1,name:'Ace Center'},'Bo Wing':{id:2,name:'Bo Wing'},'Cy Goalie':{id:3,name:'Cy Goalie'}};
