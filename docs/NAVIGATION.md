@@ -7,7 +7,7 @@ The app has two navigation levels. The first selects an area of work; the second
 | In-season | Waiver Lab; Trade Lab (planned); Roto standings (roto leagues); H2H matchups (planned, head-to-head formats); Add Radar (eligible daily NHL points leagues) |
 | Draft | Draft Room; Teams & Keepers; Draft Trades; Mocks; Strategy Lab |
 | Commissioner | Leagues; Members & dues; Data |
-| Tools | Overview; Player Ranker (NFL) |
+| Tools | Overview; Player lookup (NFL / NBA / NHL); Player Ranker (NFL) |
 
 Trade Lab and H2H matchup projections have clearly marked planned pages. No new valuation or matchup engine is implied by those navigation entries. Draft Trades continues editing keeper rights, draft rosters and draft-pick ownership; it does not submit in-season player trades. Player Ranker retains its existing private NFL preference ledger; community aggregation and additional sports are separate future work. Tools Overview can open the existing NFL ranker from another sport, explicitly switching to NFL.
 
