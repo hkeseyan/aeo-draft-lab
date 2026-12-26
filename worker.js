@@ -1222,14 +1222,18 @@ async function yahooDraftResultsSnapshot(env, kv, originUrl, profile, suppliedKe
   const [draftRaw, teamsRaw] = await Promise.all([yahooJson(token, `league/${key}/draftresults`), yahooJson(token, `league/${key}/teams`)]);
   const teams = collectYahooEntities(teamsRaw, "team").filter((t) => t.team_key).map((t) => ({ key: t.team_key, name: t.name || "", mine: String(t.is_owned_by_current_login || "") === "1" }));
   const teamNames = new Map(teams.map((t) => [t.key, t.name]));
-  const picks = collectYahooEntities(draftRaw, "draft_result").filter((p) => p.player_key && p.team_key);
+  const allEntries = collectYahooEntities(draftRaw, "draft_result");
+  // Whoever Yahoo says holds each pick number, made or not -- the only place a traded pick can show up
+  // before it is used. Not confirmed that Yahoo lists unmade picks; the client treats an empty list as "unknown".
+  const pickOwners = allEntries.filter((p) => Number(p.pick) && p.team_key).map((p) => ({ pick: Number(p.pick), round: Number(p.round) || null, teamKey: p.team_key }));
+  const picks = allEntries.filter((p) => p.player_key && p.team_key);
   const playerKeys = [...new Set(picks.map((p) => p.player_key))];
   const batches = [];
   for (let i = 0; i < playerKeys.length; i += 25) batches.push(playerKeys.slice(i, i + 25));
   const playerRaw = await Promise.all(batches.map((keys) => yahooJson(token, `players;player_keys=${keys.join(",")}`)));
   const names = new Map(playerRaw.flatMap((raw) => collectYahooEntities(raw, "player")).filter((p) => p.player_key).map((p) => [p.player_key, p.name]));
   const results = picks.map((p) => ({ pick: Number(p.pick) || null, round: Number(p.round) || null, teamKey: p.team_key, team: teamNames.get(p.team_key) || p.team_key, playerKey: p.player_key, name: names.get(p.player_key) || p.player_key, cost: p.cost != null && p.cost !== "" && Number.isFinite(Number(p.cost)) ? Number(p.cost) : null, keeper: String(p.is_keeper || "") === "1" })).sort((a, b) => (a.pick || 0) - (b.pick || 0));
-  return { key, source: "Yahoo official draft results", fetchedAt: new Date().toISOString(), teams, results, count: results.length };
+  return { key, source: "Yahoo official draft results", fetchedAt: new Date().toISOString(), teams, results, pickOwners, count: results.length };
 }
 __name(yahooDraftResultsSnapshot, "yahooDraftResultsSnapshot");
 function yahooStatCategoryRows(node) {
@@ -3364,9 +3368,9 @@ var worker_default = {
           const drafts = await get(`/league/${leagueId}/drafts`);
           const chosen = chooseSleeperDraft(drafts, profile.sleeperDraftId);
           if (!chosen) return J({ error: "No Sleeper draft found for this league yet." }, 404);
-          const [draft, picks, rosters, users] = await Promise.all([get(`/draft/${chosen.draft_id}`), get(`/draft/${chosen.draft_id}/picks`), get(`/league/${leagueId}/rosters`), get(`/league/${leagueId}/users`)]);
+          const [draft, picks, rosters, users, traded] = await Promise.all([get(`/draft/${chosen.draft_id}`), get(`/draft/${chosen.draft_id}/picks`), get(`/league/${leagueId}/rosters`), get(`/league/${leagueId}/users`), get(`/draft/${chosen.draft_id}/traded_picks`)]);
           if (draft.type && draft.type !== "snake" && draft.type !== "linear") return J({ error: `Sleeper ${draft.type} drafts are not supported by live sync yet.` }, 400);
-          return new Response(JSON.stringify(normalizeSleeperDraft(draft, picks, rosters, users)), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
+          return new Response(JSON.stringify(normalizeSleeperDraft(draft, picks, rosters, users, traded)), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
         } catch (e) { return J({ error: "Sleeper live draft request failed: " + e.message }, 502); }
       }
       if (path === "/api/yahoo/live-draft") {

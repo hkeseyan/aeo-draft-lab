@@ -88,5 +88,45 @@
     return {adds,updates,removes,unmapped,unmatched,conflicts};
   }
 
-  root.LiveDraftSync={buildTeamSlotMap,reconcile,reconcileSnake};
+  // Who owns each pick *number*, including picks not made yet. Two source shapes:
+  //   snapshot.tradedPicks [{round,originalSlot,ownerKey}]  (Sleeper: only the traded ones)
+  //   snapshot.pickOwners  [{pick,teamKey}]                 (Yahoo: the whole order, if it lists unmade picks)
+  // existing: pickOwnerOverride {overall:slot}; syncOwned: Set of overalls this sync created.
+  // made: Set of overalls already drafted (their owner comes from the pick itself, see reconcileSnake).
+  // Returns {set:[{overall,slot}], clear:[overall], conflicts:[overall], unmapped:[], suspicious:bool, known:bool}.
+  function ownershipPlan(snapshot,{ownerSlot,teamNames,meSlot,overall,slotForOverall,existing={},syncOwned=new Set(),made=new Set()}={}){
+    const {map,unmapped}=buildTeamSlotMap(snapshot.teams,{ownerSlot,teamNames,meSlot});
+    const desired=new Map();   // overall -> slot the source says holds it
+    let fullOrder=false;
+    for(const t of snapshot.tradedPicks||[]){
+      if(t.originalSlot==null||map[t.ownerKey]==null)continue;
+      desired.set(overall(t.round,t.originalSlot),map[t.ownerKey]);
+    }
+    if(Array.isArray(snapshot.pickOwners)&&snapshot.pickOwners.length){
+      fullOrder=true;
+      for(const o of snapshot.pickOwners){if(map[o.teamKey]!=null)desired.set(o.pick,map[o.teamKey]);}
+    }
+    const known=desired.size>0||(snapshot.tradedPicks||[]).length>0;
+    const differing=[...desired].filter(([ov,s])=>!made.has(ov)&&slotForOverall(ov).slot!==s);
+    const open=[...desired].filter(([ov])=>!made.has(ov)).length;
+    // A full order that disagrees with ours on many picks almost certainly means the two draft orders
+    // differ (slots mis-mapped), not that a third of the picks were traded. Don't rewrite ownership on that.
+    const suspicious=fullOrder&&open>=6&&differing.length/open>0.35;
+    const set=[],clear=[],conflicts=[];
+    if(!suspicious){
+      for(const [ov,slot] of desired){
+        if(made.has(ov))continue;
+        const base=slotForOverall(ov).slot;
+        if(slot===base){if(syncOwned.has(ov))clear.push(ov);continue;}
+        const cur=existing[ov];
+        if(cur!=null&&!syncOwned.has(ov)){if(cur!==slot)conflicts.push(ov);continue;}   // hand-entered trade wins, but say so
+        if(cur!==slot)set.push({overall:ov,slot});
+      }
+      // A trade this sync recorded that the source no longer reports was undone.
+      for(const ov of syncOwned){if(!made.has(ov)&&!desired.has(ov)&&!clear.includes(ov))clear.push(ov);}
+    }
+    return {set,clear,conflicts,unmapped,suspicious,known};
+  }
+
+  root.LiveDraftSync={buildTeamSlotMap,reconcile,reconcileSnake,ownershipPlan};
 })(typeof globalThis==='object'?globalThis:this);

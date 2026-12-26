@@ -55,3 +55,45 @@ console.log('live-draft-sync ok');
   assert.equal(r.adds.length,1);
   console.log('live-draft-sync snake ok');
 }
+
+// ---- traded picks (ownership of picks not made yet) ----
+{
+  const N=4, slotForOverall=ov=>{const r=Math.ceil(ov/N),i=ov-(r-1)*N;return {round:r,slot:r%2===1?i:N-i+1};};
+  const overall=(r,s)=>(r-1)*N+(r%2===1?s:N-s+1);
+  const teams=[{key:'t1',name:'A',slot:1},{key:'t2',name:'B',slot:2},{key:'t3',name:'C',slot:3},{key:'t4',name:'D',slot:4}];
+  const base={ownerSlot:{},teamNames:{},overall,slotForOverall};
+
+  // Sleeper shape: round 2, original column 4 (overall 5) now belongs to team 1.
+  let snap={teams,tradedPicks:[{round:2,originalSlot:4,ownerKey:'t1'}]};
+  let p=L.ownershipPlan(snap,{...base});
+  assert.deepEqual(p.set,[{overall:5,slot:1}]);
+  assert.equal(p.suspicious,false);
+  // Already applied -> idempotent; picks already made are left to the pick itself.
+  assert.equal(L.ownershipPlan(snap,{...base,existing:{5:1},syncOwned:new Set([5])}).set.length,0);
+  assert.equal(L.ownershipPlan(snap,{...base,made:new Set([5])}).set.length,0);
+  // Trade reversed on the platform -> the override this sync made is cleared.
+  p=L.ownershipPlan({teams,tradedPicks:[]},{...base,existing:{5:1},syncOwned:new Set([5])});
+  assert.deepEqual(p.clear,[5]);
+  // A hand-entered override is never replaced or cleared, but a disagreement is reported.
+  p=L.ownershipPlan(snap,{...base,existing:{5:3}});
+  assert.deepEqual(p.set,[]);assert.deepEqual(p.conflicts,[5]);
+  p=L.ownershipPlan({teams,tradedPicks:[]},{...base,existing:{5:3}});
+  assert.deepEqual(p.clear,[]);
+  // A second trade arriving mid-draft is picked up on the next poll.
+  p=L.ownershipPlan({teams,tradedPicks:[{round:2,originalSlot:4,ownerKey:'t1'},{round:3,originalSlot:2,ownerKey:'t4'}]},{...base,existing:{5:1},syncOwned:new Set([5])});
+  assert.deepEqual(p.set,[{overall:overall(3,2),slot:4}]);
+
+  // Yahoo shape: full order. Only differences become overrides.
+  const order=[];for(let ov=1;ov<=12;ov++)order.push({pick:ov,teamKey:'t'+slotForOverall(ov).slot});
+  order[6].teamKey='t1';   // overall 7 traded to team 1
+  p=L.ownershipPlan({teams,pickOwners:order},{...base});
+  assert.deepEqual(p.set,[{overall:7,slot:1}]);
+  // ...but if the orders simply disagree (mis-mapped slots), refuse to rewrite ownership.
+  const flipped=order.map(o=>({pick:o.pick,teamKey:'t'+(5-Number(o.teamKey.slice(1)))}));
+  p=L.ownershipPlan({teams,pickOwners:flipped},{...base});
+  assert.equal(p.suspicious,true);assert.equal(p.set.length,0);
+  // Yahoo not listing unmade picks at all -> nothing known, nothing changed.
+  p=L.ownershipPlan({teams,pickOwners:[]},{...base});
+  assert.equal(p.known,false);assert.equal(p.set.length+p.clear.length,0);
+  console.log('live-draft-sync traded picks ok');
+}

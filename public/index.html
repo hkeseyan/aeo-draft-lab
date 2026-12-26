@@ -6322,13 +6322,20 @@ async function liveSyncOnce(){
       rec.updates.forEach(u=>{const i=picks.findIndex(x=>x.overall===u.overall);if(i>=0){const o=PLAYERS.find(y=>y.id===picks[i].playerId);if(o)o.drafted=false;picks[i]=u;const p=PLAYERS.find(y=>y.id===u.playerId);if(p)p.drafted=true;setOwner(u);}});
       rec.adds.forEach(u=>{picks.push(u);const p=PLAYERS.find(y=>y.id===u.playerId);if(p)p.drafted=true;setOwner(u);});
       picks.sort((a,b)=>a.overall-b.overall);
+      // Ownership of picks not made yet (trades can land at any moment, even mid-draft).
+      const plan=LiveDraftSync.ownershipPlan(data,{...common,overall,slotForOverall,existing:pickOwnerOverride,syncOwned:LIVE_SYNC_OVERRIDES,made:new Set(picks.map(p=>p.overall))});
+      plan.clear.forEach(clearOwner);
+      plan.set.forEach(o=>{pickOwnerOverride[o.overall]=o.slot;LIVE_SYNC_OVERRIDES.add(o.overall);});
+      rec.tradedChanges=plan.set.length+plan.clear.length;rec.tradeConflicts=plan.conflicts;rec.orderMismatch=plan.suspicious;
       curPick=nextOpenPick(1);
     }
     LIVE_SYNC_FAILS=0;
-    const changed=rec.adds.length+rec.updates.length+rec.removes.length;
+    const changed=rec.adds.length+rec.updates.length+rec.removes.length+(rec.tradedChanges||0);
     if(changed){LEAGUE.draftType==='auction'?renderAuctionRoom():render();saveSetup();}
     const warn=[];
     if(rec.unmapped.length)warn.push('unmapped teams: '+rec.unmapped.join(', '));
+    if(rec.orderMismatch)warn.push('draft order differs from Draft Lab\'s slots, so Yahoo pick owners were NOT applied');
+    if(rec.tradeConflicts&&rec.tradeConflicts.length)warn.push('your manual pick trade disagrees with the platform on #'+rec.tradeConflicts.slice(0,5).join(', #'));
     if(rec.conflicts&&rec.conflicts.length)warn.push('conflicts with manual picks: '+[...new Set(rec.conflicts)].slice(0,5).join(', '));
     if(rec.unmatched.length)warn.push('unmatched players: '+[...new Set(rec.unmatched)].slice(0,5).join(', ')+(rec.unmatched.length>5?'…':''));
     setLiveSyncStatus(`Live · ${new Date().toLocaleTimeString()} · ${data.count} Yahoo picks`+(changed?` · ${changed} change${changed>1?'s':''}`:'')+(warn.length?' · ⚠ '+warn.join('; '):''));

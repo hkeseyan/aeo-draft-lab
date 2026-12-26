@@ -10,7 +10,7 @@ export function chooseSleeperDraft(drafts, wantedId) {
   return drafts.find((d) => d.status === 'drafting') || drafts[0];
 }
 
-export function normalizeSleeperDraft(draft, picks, rosters = [], users = []) {
+export function normalizeSleeperDraft(draft, picks, rosters = [], users = [], tradedPicks = []) {
   const userById = new Map((users || []).map((u) => [String(u.user_id), u]));
   const slotByRoster = new Map(Object.entries((draft && draft.slot_to_roster_id) || {}).map(([slot, r]) => [String(r), Number(slot)]));
   const teams = (rosters || []).map((r) => {
@@ -37,6 +37,18 @@ export function normalizeSleeperDraft(draft, picks, rosters = [], users = []) {
       };
     })
     .sort((a, b) => a.pick - b.pick);
+  // Picks traded before/during the draft. `roster_id` is the ORIGINAL owner (which board column the pick
+  // sits in), `owner_id` the current holder; both are roster ids. The client turns (round, originalSlot) into
+  // an overall pick number with its own board maths, so reversal rounds etc. stay in one place.
+  const season = draft && draft.season != null ? String(draft.season) : null;
+  const traded = (Array.isArray(tradedPicks) ? tradedPicks : [])
+    .filter((t) => t && t.round && t.owner_id != null && (season == null || t.season == null || String(t.season) === season))
+    .map((t) => ({
+      round: Number(t.round),
+      originalKey: String(t.roster_id),
+      originalSlot: slotByRoster.get(String(t.roster_id)) ?? null,
+      ownerKey: String(t.owner_id),
+    }));
   return {
     source: 'Sleeper live draft',
     fetchedAt: new Date().toISOString(),
@@ -45,6 +57,7 @@ export function normalizeSleeperDraft(draft, picks, rosters = [], users = []) {
     status: draft ? draft.status : null,
     teams,
     results,
+    tradedPicks: traded,
     count: results.length,
   };
 }
