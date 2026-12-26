@@ -141,6 +141,16 @@ own schedule store — team codes collide across sports (BOS is both the
 Celtics and the Bruins), so a league switch must never let one sport's
 cached dates answer for the other's team of the same code.
 
+### Roto progression & weekly note (2026-12-26)
+
+In **In-season → Roto standings**, the collapsible **Roto progression & weekly note** panel turns the current `RotoForecast` model, `CategoryGaps`, and `CategoryFit` into a deterministic, copyable weekly brief via the pure module `public/roto-progression.js` (`RotoProgression`, no AI model, no ambient browser state):
+
+- **Normalized on Me** (`normalizeToTeam`): shows each category alongside the league average, a signed `vs Avg` column (flipped for lower-is-better categories like TO/GAA so positive always means better than average), gap to pass the next team ahead, and cushion over the team behind.
+- **Cap pacing & streaming phase** (`pacingSummary`): reports used/total slot capacity, unfilled ("filler") games open, tight slots (≥95% used), open slots (>2 unfilled), and a deterministic pace phase (`over-cap`, `patient`, `ramp` for Jan–Mar, `push` within 35 days of `seasonEndDate`, `weekly`, or `balanced`).
+- **Sure starts & injured list** (`playerBuckets`): groups rostered players by `CategoryFit` tier with remaining scheduled games and planned/counted GP, and lists injured players with optional return-date/missed-game estimates when available.
+- **Filler target per-game profile** (`fillerTargetLine`): derived strictly from the team's own roster baselines (no hardcoded stat numbers) — contested counting categories target the roster's 75th percentile (25th for lower-is-better), uncontested categories hold the roster average, and ratio categories target the roster's pooled rate so filler starts do not dilute percentages.
+- **Copy weekly note**: plain-text summary ready to paste or hand off to a future scheduled report. Live per-position Yahoo games-used counters and reconciliation against prior-season spreadsheet formulas remain open. See `docs/ROTO_PROGRESSION.md`.
+
 ### Game of Zones keeper auction (2026-10-27)
 
 NBA category draft pages offer per-category priority dropdowns: 0, 0.25, 0.5, 0.75, 1, 1.5 and 2. Defaults are 1 except TO at 0.25; zero is a hard punt. Draft-specific overrides are saved in setup and config/mock snapshots, reset on league switches, and immediately update personal category values, ranks, tiers and bids. Opponent market weights retain default category priorities. These preferences never alter the league's scoring or projected raw category totals. All nine signed contributions follow the same z-score weighting; FT receives no additional special markdown.

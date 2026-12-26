@@ -91,7 +91,7 @@ assert.equal(calPartial.players.find(p=>p.id==='nodata').countedGames,0);
 assert.equal(calPartial.players.find(p=>p.id==='star').countedGames,3,'a player with real scheduleDates is unaffected by a roster-mate missing his');
 
 let html=fs.readFileSync('public/index.html','utf8');
-for(const script of ['auction-values','roto-forecast','roto-input','roto-ui','category-gaps','category-fit'])html=html.replace(`<script src="/${script}.js"></script>`,()=>'<script>'+fs.readFileSync(`public/${script}.js`,'utf8')+'</script>');
+for(const script of ['auction-values','roto-forecast','roto-input','roto-ui','category-gaps','category-fit','roto-progression'])html=html.replace(`<script src="/${script}.js"></script>`,()=>'<script>'+fs.readFileSync(`public/${script}.js`,'utf8')+'</script>');
 const errors=[],saves=[];let snapshot=null,nbaSchedules=null,nhlTeamSchedules=null,espnInjuriesStub=null;
 const dom=new JSDOM(html,{url:'https://example.test/',runScripts:'dangerously',pretendToBeVisual:true,beforeParse(w){
   w.fetch=async(raw,options={})=>{
@@ -430,6 +430,9 @@ assert.equal(w.document.querySelector('[data-roto-gp="h.1"]').max,'5');
 const makar=nhlModel.teams.find(t=>t.mine).players.find(p=>p.name==='Cale Makar');
 assert.equal(makar.scheduleCap,null,'COL schedule was never stubbed -- falls back to the flat season horizon, not zero');
 assert.equal(w.document.querySelector('[data-roto-gp="h.2"]').max,String(nhlModel.horizon),'falls back to the flat season horizon, same as NBA does');
+assert.ok(w.document.querySelector('#rotoWeeklyNoteText').textContent.includes('My NHL team'),'weekly progression note renders for NHL roto');
+assert.equal(w.document.querySelectorAll('#rotoNormalizedTable tbody tr').length,nhlModel.categories.length);
+assert.equal(w.document.querySelectorAll('#rotoFillerTargetTable tbody tr').length,nhlModel.categories.length);
 ev('applyLeagueProfile("yahoo-nba-public-cat")');
 assert.equal(w.document.querySelector('#rotoForecastCard').style.display,'none','H2H is not mislabeled roto');
 await new Promise(r=>setTimeout(r,800));

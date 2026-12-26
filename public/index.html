@@ -279,6 +279,14 @@
         <p class="small" id="rotoSwapSummary"></p>
         <div class="scroll"><table class="cat-team-table" id="rotoSwapTable"></table></div>
       </details>
+      <details style="margin-top:10px"><summary>Roto progression &amp; weekly note</summary>
+        <div class="row small" style="margin:8px 0;flex-wrap:wrap"><button type="button" class="btn ghost small" id="rotoCopyWeeklyNote">Copy weekly note</button><span class="small muted" id="rotoWeeklyNoteStatus"></span></div>
+        <pre class="small" id="rotoWeeklyNoteText" style="white-space:pre-wrap;background:rgba(128,128,128,.08);padding:10px;border-radius:6px;margin:0 0 10px"></pre>
+        <p class="small muted" id="rotoProgressionMeta"></p>
+        <div class="scroll"><table class="cat-team-table" id="rotoNormalizedTable"></table></div>
+        <p class="small muted" style="margin:10px 0 4px"><b>Filler target per-game profile</b> (derived from this roster; contested categories target upper-quartile teammates, ratios hold team rate):</p>
+        <div class="scroll"><table class="cat-team-table" id="rotoFillerTargetTable"></table></div>
+      </details>
       <details class="small muted" style="margin-top:10px"><summary>Forecast assumptions</summary><p id="rotoForecastMethod"></p></details>
     </div>
   </section>
@@ -979,6 +987,7 @@
 <script src="/auction-review.js"></script>
 <script src="/category-gaps.js"></script>
 <script src="/category-fit.js"></script>
+<script src="/roto-progression.js"></script>
 <script src="/trade-partners.js"></script>
 <script>
 // ---------- LEAGUE CONFIG ----------
