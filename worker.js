@@ -3,6 +3,7 @@ import { fetchGameSchedule, manualGameSchedule } from './waiver-schedules.js';
 import { buildYahooHockeyWaiverExport } from './yahoo-hockey-export.js';
 import { normalizeYahooPendingTrades } from './yahoo-pending-trades.js';
 import { IR_SLOTS, nextIrState } from './ir-alerts.js';
+import { INJURY_LOG_CRON, INJURY_LOG_KEY, INJURY_LOG_SPORTS, isInjuryLogTime, nextInjuryLog } from './injury-log.js';
 import { buildFootballCopy } from './football-copies.js';
 import { playerAvailability } from './player-status.js';
 import { handleDraftLabMcp, readMcpReturn, clearMcpReturnCookie } from './draft-lab-mcp.js';
@@ -1701,6 +1702,29 @@ async function saveFootballCopy(env, kv, originUrl, profile, snapshot) {
   await kv.put(footballCopyLatestKey(profile.id), JSON.stringify({ key, hashes: next.hashes }));
 }
 __name(saveFootballCopy, "saveFootballCopy");
+// One Yahoo request covers every team the connected account has in these sports.
+async function runInjuryLog(env, date) {
+  if (!env.MOCKS || !isInjuryLogTime(date)) return;
+  const kv = env.MOCKS;
+  const reads = {};
+  let failure = "";
+  try {
+    const token = await getYahooAccessToken(env, kv, new URL(env.PUBLIC_ORIGIN || "https://aeo-draft-lab.hkeseyan.workers.dev"));
+    if (!token) throw new Error("Yahoo account is not connected.");
+    const raw = await yahooJson(token, `users;use_login=1/games;game_keys=${INJURY_LOG_SPORTS.join(",")}/teams/roster`);
+    for (const node of collectYahooEntityNodes(raw, "game")) {
+      const sport = (Array.isArray(node) ? node : [node]).map((v) => v && v.code).find(Boolean);
+      if (INJURY_LOG_SPORTS.includes(sport)) reads[sport] = (reads[sport] || []).concat(yahooPlayerRows(node, "", sport));
+    }
+    if (!Object.values(reads).some((rows) => rows.length)) throw new Error("Yahoo returned no NBA or NHL players.");
+  } catch (e) {
+    failure = e.message;
+    console.error({ event: "injury_log_failed", error: e.message });
+  }
+  const log = nextInjuryLog(await kv.get(INJURY_LOG_KEY, { type: "json" }), reads, date.getTime(), failure);
+  await kv.put(INJURY_LOG_KEY, JSON.stringify(log));
+}
+__name(runInjuryLog, "runInjuryLog");
 async function runScheduledLeagueRefresh(env) {
   if (!env.MOCKS) return;
   const kv = env.MOCKS;
@@ -2944,6 +2968,12 @@ var worker_default = {
           return J({ error: e.message }, 502);
         }
       }
+      if (path === "/api/injury-log") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        return J(await kv.get(INJURY_LOG_KEY, { type: "json" }) || {});
+      }
       if (path === "/api/data-sources") {
         const denied = requireAdmin();
         if (denied) return denied;
@@ -3460,6 +3490,8 @@ var worker_default = {
   async scheduled(event, env, ctx) {
     ctx.waitUntil((async () => {
       const scheduledDate = new Date(event.scheduledTime || Date.now());
+      // Its own schedule: the heavier league refresh must not run every 15 minutes.
+      if (event.cron === INJURY_LOG_CRON) return runInjuryLog(env, scheduledDate);
       await runScheduledLeagueRefresh(env);
       await runScheduledFaab(env, scheduledDate);
       await runScheduledSportsWaivers(env, scheduledDate);
