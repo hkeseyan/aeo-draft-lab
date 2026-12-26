@@ -22,6 +22,13 @@ it later. To keep that from getting lost on handoff:
   to `FEEDBACK.md` as a new 🆕 entry before doing anything else, even if you're also
   acting on it immediately in the same turn.
 
+- **Daily OS, at milestones** (the user, 2026-12-25): when something ships or a PR
+  opens, a decision or plan changes, work is stuck or needs the user, or the session
+  ends, update the matching Daily OS card if that connection is available. Include
+  new ideas and requests mentioned along the way. Not every turn. `FEEDBACK.md`
+  still holds Draft Lab feedback; the card gets the result and the next step. This
+  repo is public, so personal details go on the card, never here.
+
 ## What it is
 A single-page web app (`public/index.html`) for pre-draft prep: ranked player board,
 per-team rosters + keeper modeling, draft-pick & player trades, a need-aware
