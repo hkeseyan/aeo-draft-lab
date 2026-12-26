@@ -3342,6 +3342,21 @@ var worker_default = {
           return J(payload);
         } catch (e) { return J({ error: "Yahoo draft results request failed: " + e.message }, 502); }
       }
+      if (path === "/api/yahoo/live-draft") {
+        // Uncached on purpose: the Draft Room polls this during a live auction and
+        // must never be handed a stale snapshot as "current". Admin-only because it
+        // spends the connected Yahoo account's API quota.
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        try {
+          const profile = await kv.get(leagueProfileKey(lg), { type: "json" });
+          if (!profile) return J({ error: "Draft Lab league profile not found." }, 404);
+          if (profile.platform !== "yahoo") return J({ error: "Live draft sync is only available for Yahoo leagues." }, 400);
+          const payload = await yahooDraftResultsSnapshot(env, kv, url, profile);
+          return new Response(JSON.stringify({ ...payload, source: "Yahoo live draft results" }), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
+        } catch (e) { return J({ error: "Yahoo live draft request failed: " + e.message }, 502); }
+      }
       if (path === "/api/auction-results") {
         if (request.method !== "GET") return J({ error: "method" }, 405);
         const cached = await kv.get(auctionResultsKey(lg), { type: "json" });

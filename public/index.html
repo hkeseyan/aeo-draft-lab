@@ -438,6 +438,8 @@
               <button class="btn ghost" id="auctionSim1">Sim 1 market sale</button>
               <button class="btn ghost" id="auctionSim5">Sim 5 market sales</button>
               <button class="btn warn" id="auctionResetBtn">Reset auction (keep keepers)</button>
+              <button class="btn" id="auctionLiveSync" style="display:none">Start live Yahoo sync</button>
+              <span class="small muted" id="auctionLiveStatus"></span>
               <span class="small muted" id="auctionStatus"></span>
             </div>
             <p class="small muted" style="margin-bottom:0"><b>Market $</b> is the opponent-price anchor (Yahoo default/average salary first when loaded; market-source fallbacks otherwise). <b>Target $</b> is Hovo's separate bid ceiling/value layer (external valuation sources + our league-aware model when loaded). Until those feeds are populated, both fall back to the provisional rank/scarcity curve and are labeled as estimates.</p>
@@ -977,6 +979,7 @@
 <script src="/roto-input.js"></script>
 <script src="/roto-ui.js"></script>
 <script src="/auction-review.js"></script>
+<script src="/live-draft-sync.js"></script>
 <script src="/category-gaps.js"></script>
 <script src="/category-fit.js"></script>
 <script src="/trade-partners.js"></script>
@@ -6272,6 +6275,58 @@ function recordAuctionSale(){
   el('auctionPlayerInput').value='';el('auctionPrice').value='';el('auctionStatus').textContent=`Recorded ${p.name} → ${owner} for $${price}.`;
   renderAuctionRoom();saveSetup();
 }
+// ---------- LIVE YAHOO AUCTION SYNC ----------
+// Polls the worker for completed Yahoo sales while the Draft Room is open and
+// folds them into auctionPicks (see public/live-draft-sync.js). Yahoo does not
+// publish the current nomination or live bid, so only finished sales sync.
+let LIVE_SYNC_TIMER=null, LIVE_SYNC_BUSY=false, LIVE_SYNC_FAILS=0;
+const LIVE_SYNC_MS=8000;
+function liveSyncAvailable(){
+  const profile=LEAGUES[CURRENT_LEAGUE_ID]||{};
+  return ME.admin&&!GUEST_MODE&&profile.platform==='yahoo'&&LEAGUE.draftType==='auction';
+}
+function setLiveSyncStatus(t){el('auctionLiveStatus').textContent=t||'';}
+async function liveSyncOnce(){
+  if(LIVE_SYNC_BUSY)return;LIVE_SYNC_BUSY=true;
+  const leagueId=CURRENT_LEAGUE_ID;
+  try{
+    const r=await fetch('/api/yahoo/live-draft?league='+encodeURIComponent(leagueId),{headers:tokenHdr(),cache:'no-store'}),data=await r.json();
+    if(leagueId!==CURRENT_LEAGUE_ID||!LIVE_SYNC_TIMER)return;
+    if(!r.ok)throw new Error(data.error||('HTTP '+r.status));
+    const meSlot=OWNER_SLOT[ME_OWNER]||null;
+    const rec=LiveDraftSync.reconcile(data,{current:auctionPicks,ownerSlot:OWNER_SLOT,teamNames:Object.fromEntries(Object.entries(OWNER_SLOT).map(([o,sl])=>[sl,TEAM_NAMES[o]]).filter(x=>x[1])),meSlot,
+      findPlayer:n=>findPlayer(n),isKeeper:p=>KEEPERS.some(k=>{const kp=findPlayer(k.name);return kp&&kp.id===p.id;})});
+    rec.removes.forEach(id=>{const i=auctionPicks.findIndex(a=>a.playerId===id);if(i>=0)auctionPicks.splice(i,1);const p=PLAYERS.find(x=>x.id===id);if(p)p.drafted=false;});
+    rec.updates.forEach(u=>{const a=auctionPicks.find(x=>x.playerId===u.playerId);if(a){a.owner=u.owner;a.price=u.price;}});
+    rec.adds.forEach(a=>{auctionPicks.push(a);const p=PLAYERS.find(x=>x.id===a.playerId);if(p)p.drafted=true;});
+    LIVE_SYNC_FAILS=0;
+    const changed=rec.adds.length+rec.updates.length+rec.removes.length;
+    if(changed){renderAuctionRoom();saveSetup();}
+    const warn=[];
+    if(rec.unmapped.length)warn.push('unmapped teams: '+rec.unmapped.join(', '));
+    if(rec.unmatched.length)warn.push('unmatched players: '+[...new Set(rec.unmatched)].slice(0,5).join(', ')+(rec.unmatched.length>5?'…':''));
+    setLiveSyncStatus(`Live · ${new Date().toLocaleTimeString()} · ${data.count} Yahoo picks`+(changed?` · ${changed} change${changed>1?'s':''}`:'')+(warn.length?' · ⚠ '+warn.join('; '):''));
+  }catch(e){
+    LIVE_SYNC_FAILS++;
+    setLiveSyncStatus('Sync error: '+e.message+(LIVE_SYNC_FAILS>=3?' — stopped after 3 failures.':' — retrying'));
+    if(LIVE_SYNC_FAILS>=3)stopLiveSync(true);
+  }finally{LIVE_SYNC_BUSY=false;}
+}
+function startLiveSync(){
+  if(LIVE_SYNC_TIMER)return;LIVE_SYNC_FAILS=0;
+  LIVE_SYNC_TIMER=setInterval(liveSyncOnce,LIVE_SYNC_MS);
+  el('auctionLiveSync').textContent='Stop live sync';setLiveSyncStatus('Starting…');liveSyncOnce();
+}
+function stopLiveSync(keepStatus){
+  if(LIVE_SYNC_TIMER){clearInterval(LIVE_SYNC_TIMER);LIVE_SYNC_TIMER=null;}
+  const b=el('auctionLiveSync');if(b)b.textContent='Start live Yahoo sync';
+  if(!keepStatus)setLiveSyncStatus('');
+}
+function refreshLiveSyncButton(){
+  const b=el('auctionLiveSync');if(!b)return;
+  const ok=liveSyncAvailable();b.style.display=ok?'':'none';
+  if(!ok)stopLiveSync();
+}
 function undoAuctionSale(i){
   const sale=auctionPicks[i];if(!sale)return;auctionPicks.splice(i,1);const p=PLAYERS.find(x=>x.id===sale.playerId);if(p)p.drafted=false;renderAuctionRoom();saveSetup();
 }
@@ -6353,6 +6408,7 @@ function renderKeeperScenario(){
   card.innerHTML=`<h2>Game of Zones · final keepers loaded</h2><p>${LEAGUE.teams} teams · $${LEAGUE.auctionBudget} · ${starterCount} starters / ${benchCount} bench · ${LEAGUE.irSlots} IL. <b>Contend · 4/5. Nine-category roto · adjust priorities above.</b></p><p>${KEEPERS.length} keepers · $${cash} left league-wide · ${open} auction spots. Your budget: <b>$${auctionTeamState(mySlot).left}</b> for ${auctionTeamState(mySlot).open} spots. Keeper declarations: Murphy kept at $15; Barnes, Davis, Zion and Powell released.</p>${best?`<p><b>Top remaining tier: ${top.map(p=>p.name).join(', ')}.</b> ${next?'Next tier starts with '+next.name+'.':''} ${top.length===1?'Only one player remains in this tier.':''} ${guide?'For '+best.name+': target $'+guide.target+' · projected win $'+guide.winning+' · stretch $'+guide.stretch+'.':''}</p>`:'<p>Auction complete.</p>'}<p class="small muted">Targets and tier drops follow remaining roto category value; winning bids separately estimate rival spending and legal budgets. All prices update after sales. These are estimates, not quoted Yahoo salaries. Reviewed ${NBA_ROTO_REVIEW.asOf}: ${NBA_ROTO_REVIEW.observations.rows.length} ESPN observations; official injury report Oct 27. Production is strongly regressed; opportunity changes carry more weight. Contribution tiers do not use dollars or market perception. Occasional missed games are covered; long absences receive less replacement credit. Use the nomination controls to record sales or run mocks. Nomination order remains unverified unless already imported.</p>`;
 }
 function renderAuctionRoom(){
+  refreshLiveSyncButton();
   if(!el('auctionRoom'))return;
   if(!PLAYERS.length){el('auctionStatus').textContent='No player data loaded for this league yet.';return;}
   renderCatTeamTable();
@@ -9217,6 +9273,7 @@ if(el('auctionSearch'))el('auctionSearch').oninput=renderAuctionRoom;
 if(el('auctionRosterOwner'))el('auctionRosterOwner').onchange=renderAuctionRoom;
 el('auctionSim1').onclick=()=>simAuctionSales(1);
 el('auctionSim5').onclick=()=>simAuctionSales(5);
+el('auctionLiveSync').onclick=()=>LIVE_SYNC_TIMER?stopLiveSync():startLiveSync();
 el('auctionResetBtn').onclick=()=>{if(confirm('Reset auction purchases but keep the selected keepers?')){resetDraft();saveSetup();}};
 el('clearKeepers').onclick=clearRivalKeepers;
 el('tendAllOn').onclick=()=>{OWNERS.forEach(o=>{TENDENCIES[o].enabled=true;});renderTendencies();saveSetup();};
@@ -9814,6 +9871,7 @@ function applyLeagueProfile(id){
   loadExposure();
 }
 function switchLeague(id){
+  stopLiveSync();
   if(!LEAGUES[id])return;
   try{localStorage.setItem('league',id);localStorage.setItem('league:'+((LEAGUES[id].sport)||'nfl'),id);}catch(e){}
   applyLeagueProfile(id);
