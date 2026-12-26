@@ -1156,10 +1156,17 @@ finish), not in the overall layout.
 
 ### Deliberately out of scope
 
-- Live-draft sync with Yahoo/ESPN/Sleeper (Draft Assistant's real-time
-  tracking) — this league doesn't draft on a synced platform. (Sleeper is
-  used for a one-time, review-before-save structure import — see "League
-  profiles" — not live sync.)
+- Live-draft sync with ESPN/MFL (Yahoo auction + snake/linear, Sleeper
+  snake/linear, and Fantrax snake/linear now have an admin-only live-draft
+  polling MVP via `/api/{yahoo,sleeper,fantrax}/live-draft`, `sleeper-draft.js`,
+  `fantrax-draft.js`, and `public/live-draft-sync.js`; live responses are not
+  yet verified against active drafts and Fantrax awaits API keys). Note:
+  Yahoo only exposes completed sales/picks (no current nomination or live bid);
+  manual `pickOwnerOverride` trades take precedence over the platform and are
+  shown as pending until the platform matches; slotted keepers reserve their
+  pick slot (`keeper: true`) and unslotted pre-draft keepers live in
+  `SYNCED_KEEPERS` so rosters display them and the pool hides them before the
+  draft starts.
 - Advanced auction realism beyond the current MVP — exact nomination-order
   strategy, live bid-timer behavior, price-enforcement against a real Yahoo
   room, and calibrated custom auction values still depend on future ranking /

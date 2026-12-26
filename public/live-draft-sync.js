@@ -1,16 +1,17 @@
-// Live auction-draft sync: pure reconciliation of a Yahoo draft-results
-// snapshot against the Draft Room's own auctionPicks. No DOM, no network --
-// index.html owns polling and rendering; this decides what changed.
+// Live draft sync: pure reconciliation of a Yahoo, Sleeper, or Fantrax draft
+// snapshot against the Draft Room's own auctionPicks, picks, KEEPERS, and
+// pickOwnerOverride. No DOM, no network -- index.html owns polling and rendering.
 //
-// Yahoo only publishes *completed* sales (player, team, price). It does not
+// Yahoo only publishes *completed* sales (player, team, price) and does not
 // expose the current nomination or live bid, so those stay manual.
 (function(root){
   'use strict';
 
   const norm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[.'’`-]/g,'').replace(/\s+/g,' ').trim();
 
-  // Map Yahoo team -> Draft Lab slot. Priority: your own team (is_owned_by_current_login),
-  // then owner/team-name match, then the numeric suffix of the team key (…t.N).
+  // Map platform team -> Draft Lab slot. Priority: your own team (Yahoo),
+  // explicit slot from the platform (Sleeper/Fantrax), owner/team-name match,
+  // then numeric suffix of Yahoo team key (…t.N).
   function buildTeamSlotMap(teams,{ownerSlot={},teamNames={},meSlot=null}={}){
     const byName=new Map();
     Object.entries(ownerSlot).forEach(([o,s])=>byName.set(norm(o),+s));
@@ -21,7 +22,7 @@
     for(const t of teams||[]){
       let slot=null;
       if(t.mine&&meSlot)slot=+meSlot;
-      else if(t.slot!=null)slot=+t.slot;          // platform told us the slot outright (Sleeper)
+      else if(t.slot!=null)slot=+t.slot;
       else if(byName.has(norm(t.name)))slot=byName.get(norm(t.name));
       else{
         const m=String(t.key||'').match(/\.t\.(\d+)$/);
@@ -32,18 +33,31 @@
     return {map,unmapped};
   }
 
-  // snapshot: {teams,results} from /api/yahoo/live-draft
+  // Auction reconciliation.
+  // snapshot: {teams,results,keepers?}
   // current:  existing auctionPicks [{playerId,owner,price,synced?}]
-  // findPlayer(name) -> {id,drafted?} | null
-  // isKeeper(player)  -> true when the player is already a declared keeper
+  // findPlayer(name, pos?) -> {id,name,drafted?} | null
+  // isKeeper(player)       -> true when player is already a *manual* keeper
+  // Returns {adds,updates,removes,keepers,unmapped,unmatched}.
   function reconcile(snapshot,{current=[],findPlayer,isKeeper=()=>false,ownerSlot,teamNames,meSlot}={}){
     const {map,unmapped}=buildTeamSlotMap(snapshot.teams,{ownerSlot,teamNames,meSlot});
     const have=new Map(current.map(a=>[a.playerId,a]));
     const adds=[],updates=[],unmatched=[],seen=new Set();
+    const keepers=[],keeperSeen=new Set();
+    const addKeeper=(raw,cost)=>{
+      if(!raw||!raw.name){if(raw&&raw.unresolved)unmatched.push('player '+raw.playerKey);return;}
+      const p=findPlayer(raw.name,raw.pos);
+      if(!p){unmatched.push(raw.name);return;}
+      if(isKeeper(p)||keeperSeen.has(p.id))return;
+      const slot=map[raw.teamKey];
+      if(slot==null)return;
+      keeperSeen.add(p.id);
+      keepers.push({playerId:p.id,name:p.name||raw.name,team:slot,round:cost!=null?cost:null,synced:true});
+    };
     for(const r of snapshot.results||[]){
-      if(r.keeper)continue;                                  // keepers are loaded separately
+      if(r.keeper){addKeeper(r,r.cost);continue;}             // keep separately from live sales log
       if(r.cost==null)continue;                              // nominated/in progress, no price yet
-      const p=findPlayer(r.name);
+      const p=findPlayer(r.name,r.pos);
       if(!p){unmatched.push(r.name);continue;}
       if(isKeeper(p))continue;
       const slot=map[r.teamKey];
@@ -53,47 +67,75 @@
       if(!ex)adds.push({playerId:p.id,owner:slot,price:r.cost,synced:true});
       else if(ex.synced&&(ex.owner!==slot||ex.price!==r.cost))updates.push({playerId:p.id,owner:slot,price:r.cost});
     }
-    // A pick we synced earlier that Yahoo no longer reports was undone by the commissioner.
+    for(const k of snapshot.keepers||[])addKeeper(k,k.cost!=null?k.cost:k.round);
+    // A pick we synced earlier that the platform no longer reports was undone by the commissioner.
     const removes=current.filter(a=>a.synced&&!seen.has(a.playerId)).map(a=>a.playerId);
-    return {adds,updates,removes,unmapped,unmatched};
+    return {adds,updates,removes,keepers,unmapped,unmatched};
   }
 
-  // Snake/linear drafts. Yahoo's `pick` is the overall pick number and its team
-  // is authoritative (traded picks included), so the slot comes from the team map,
+  // Snake/linear drafts. The platform's `pick` is the overall pick number and its
+  // team is authoritative (traded picks included), so the slot comes from the team map,
   // falling back to the slot the draft order assigns that overall.
+  // Keepers WITH a pick number reserve that pick slot in `picks` (keeper:true, synced:true).
+  // Keepers WITHOUT a pick number (e.g. Sleeper rosters.keepers before round cost is set)
+  // are returned in `unslottedKeepers` so rosters show them and the pool hides them.
   // current: existing picks [{overall,round,slot,playerId,keeper,synced?}]
   // slotForOverall(ov) -> {round,slot}
   function reconcileSnake(snapshot,{current=[],findPlayer,isKeeper=()=>false,slotForOverall,ownerSlot,teamNames,meSlot}={}){
     const {map,unmapped}=buildTeamSlotMap(snapshot.teams,{ownerSlot,teamNames,meSlot});
     const byOverall=new Map(current.map(p=>[p.overall,p]));
     const byPlayer=new Map(current.map(p=>[p.playerId,p]));
-    const adds=[],updates=[],unmatched=[],conflicts=[],seen=new Set();
+    const adds=[],updates=[],unmatched=[],conflicts=[],seen=new Set(),placedPlayers=new Set();
+    const unslottedKeepers=[],unslottedSeen=new Set();
     for(const r of snapshot.results||[]){
-      if(r.keeper||!r.pick||!r.playerKey)continue;
+      if(!r.pick||!r.playerKey){
+        if(r.keeper)unslottedKeepers.push(r);                // handled in pass below
+        continue;
+      }
       const pl=findPlayer(r.name,r.pos);
-      if(!pl){unmatched.push(r.name);continue;}
-      if(isKeeper(pl))continue;
+      if(!pl){unmatched.push(r.name||('player '+r.playerKey));continue;}
       const {round,slot:orderSlot}=slotForOverall(r.pick);
       const slot=map[r.teamKey]!=null?map[r.teamKey]:orderSlot;
       const atPick=byOverall.get(r.pick),prior=byPlayer.get(pl.id);
-      // Never touch a pick the user entered by hand; surface a disagreement instead.
+      const isK=!!r.keeper;
+      // Never touch a pick the user entered by hand; if it agrees, accept silently, else flag conflict.
       if(prior&&!prior.synced&&prior.overall!==r.pick){conflicts.push(r.name);continue;}
-      if(atPick&&!atPick.synced){if(atPick.playerId!==pl.id)conflicts.push(r.name);continue;}
+      if(atPick&&!atPick.synced){
+        if(atPick.playerId!==pl.id)conflicts.push(r.name);
+        else placedPlayers.add(pl.id);
+        continue;
+      }
       seen.add(r.pick);
-      const row={overall:r.pick,round:r.round||round,slot,orderSlot,playerId:pl.id,keeper:false,synced:true};
+      placedPlayers.add(pl.id);
+      const row={overall:r.pick,round:r.round||round,slot,orderSlot,playerId:pl.id,keeper:isK,synced:true};
+      if(isK)row.costRound=r.round||round;
       if(!atPick)adds.push(row);
-      else if(atPick.playerId!==pl.id||atPick.slot!==slot)updates.push(row);
+      else if(atPick.playerId!==pl.id||atPick.slot!==slot||!!atPick.keeper!==isK)updates.push(row);
+    }
+    // Unslotted keepers: from snapshot.keepers plus any keeper result lacking a pick number.
+    const extraKeepers=[...(snapshot.keepers||[]),...unslottedKeepers.splice(0)];
+    for(const k of extraKeepers){
+      if(!k||!k.name){if(k&&k.unresolved)unmatched.push('player '+k.playerKey);continue;}
+      const pl=findPlayer(k.name,k.pos);
+      if(!pl){unmatched.push(k.name);continue;}
+      if(placedPlayers.has(pl.id)||unslottedSeen.has(pl.id)||isKeeper(pl))continue;
+      const prior=byPlayer.get(pl.id);
+      if(prior&&!prior.synced)continue;                      // manual board already placed this player
+      const slot=map[k.teamKey];
+      if(slot==null)continue;
+      unslottedSeen.add(pl.id);
+      unslottedKeepers.push({playerId:pl.id,name:pl.name||k.name,team:slot,round:k.round!=null?k.round:null,synced:true});
     }
     const removes=current.filter(p=>p.synced&&!seen.has(p.overall)).map(p=>p.overall);
-    return {adds,updates,removes,unmapped,unmatched,conflicts};
+    return {adds,updates,removes,unslottedKeepers,unmapped,unmatched,conflicts};
   }
 
   // Who owns each pick *number*, including picks not made yet. Two source shapes:
-  //   snapshot.tradedPicks [{round,originalSlot,ownerKey}]  (Sleeper: only the traded ones)
+  //   snapshot.tradedPicks [{round,originalSlot,ownerKey}]  (Sleeper/Fantrax: only the traded ones)
   //   snapshot.pickOwners  [{pick,teamKey}]                 (Yahoo: the whole order, if it lists unmade picks)
   // existing: pickOwnerOverride {overall:slot}; syncOwned: Set of overalls this sync created.
   // made: Set of overalls already drafted (their owner comes from the pick itself, see reconcileSnake).
-  // Returns {set:[{overall,slot}], clear:[overall], conflicts:[overall], unmapped:[], suspicious:bool, known:bool}.
+  // Returns {set:[{overall,slot}], clear:[overall], conflicts:[overall], pendingManual:[overall], unmapped:[], suspicious:bool, known:bool}.
   function ownershipPlan(snapshot,{ownerSlot,teamNames,meSlot,overall,slotForOverall,existing={},syncOwned=new Set(),made=new Set()}={}){
     const {map,unmapped}=buildTeamSlotMap(snapshot.teams,{ownerSlot,teamNames,meSlot});
     const desired=new Map();   // overall -> slot the source says holds it
@@ -112,20 +154,33 @@
     // A full order that disagrees with ours on many picks almost certainly means the two draft orders
     // differ (slots mis-mapped), not that a third of the picks were traded. Don't rewrite ownership on that.
     const suspicious=fullOrder&&open>=6&&differing.length/open>0.35;
-    const set=[],clear=[],conflicts=[];
+    const set=[],clear=[],conflicts=[],pendingManual=[];
     if(!suspicious){
       for(const [ov,slot] of desired){
         if(made.has(ov))continue;
         const base=slotForOverall(ov).slot;
-        if(slot===base){if(syncOwned.has(ov))clear.push(ov);continue;}
         const cur=existing[ov];
+        if(slot===base){
+          if(syncOwned.has(ov))clear.push(ov);
+          // Hand-entered trade waiting for the commissioner to apply it on the platform.
+          else if(cur!=null&&cur!==base)pendingManual.push(ov);
+          continue;
+        }
         if(cur!=null&&!syncOwned.has(ov)){if(cur!==slot)conflicts.push(ov);continue;}   // hand-entered trade wins, but say so
         if(cur!==slot)set.push({overall:ov,slot});
       }
       // A trade this sync recorded that the source no longer reports was undone.
       for(const ov of syncOwned){if(!made.has(ov)&&!desired.has(ov)&&!clear.includes(ov))clear.push(ov);}
+      // Manual trade overrides not reported at all on a platform that publishes trades are still pending.
+      if(!fullOrder&&Array.isArray(snapshot.tradedPicks)){
+        for(const ovStr of Object.keys(existing)){
+          const ov=+ovStr;
+          if(made.has(ov)||syncOwned.has(ov)||desired.has(ov))continue;
+          if(existing[ov]!=null&&existing[ov]!==slotForOverall(ov).slot)pendingManual.push(ov);
+        }
+      }
     }
-    return {set,clear,conflicts,unmapped,suspicious,known};
+    return {set,clear,conflicts,pendingManual,unmapped,suspicious,known};
   }
 
   root.LiveDraftSync={buildTeamSlotMap,reconcile,reconcileSnake,ownershipPlan};

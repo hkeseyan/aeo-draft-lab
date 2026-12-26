@@ -4536,6 +4536,13 @@ function renderSignInNote(){
 // ---------- STATE ----------
 let PLAYERS=[]; // {id,name,pos,team,adp,ecr,proj,drafted:false, keeper:null}
 let KEEPERS=[]; // {name, team, round}
+let SYNCED_KEEPERS=[]; // platform-synced keepers (auction declared, or snake with no pick slot yet): {playerId, name, team, round, synced:true}
+function allKeepers(){
+  const seen=new Set(), out=[];
+  KEEPERS.forEach(k=>{const pl=findPlayer(k.name); if(pl)seen.add(pl.id); out.push(k);});
+  SYNCED_KEEPERS.forEach(k=>{if(!seen.has(k.playerId)){seen.add(k.playerId); out.push(k);}});
+  return out;
+}
 let picks=[];   // snake/linear picks: {overall, round, slot, playerId, keeper:bool}
 let auctionPicks=[]; // auction sales: {playerId, owner, price}
 let curPick=1;  // next overall pick to make
@@ -5765,6 +5772,7 @@ function applyKeepers(){
     return;
   }
   KEEPERS.forEach(k=>{const p=findPlayer(k.name); if(p){p.keeper={team:k.team,round:k.round};}});
+  SYNCED_KEEPERS.forEach(k=>{const p=PLAYERS.find(x=>x.id===k.playerId)||findPlayer(k.name); if(p&&!p.keeper){p.keeper={team:k.team,round:k.round,synced:true};}});
 }
 
 // ---------- DRAFT ENGINE ----------
@@ -5772,7 +5780,7 @@ function resetDraft(){
   picks=[]; curPick=1; PLAYERS.forEach(p=>p.drafted=false);
   if(LEAGUE.draftType==='auction'){
     auctionPicks=[];
-    KEEPERS.forEach(k=>{const p=findPlayer(k.name); if(p)p.drafted=true;});
+    allKeepers().forEach(k=>{const p=(k.playerId!=null?PLAYERS.find(x=>x.id===k.playerId):null)||findPlayer(k.name); if(p)p.drafted=true;});
     render();
     return;
   }
@@ -5816,6 +5824,7 @@ function resetDraft(){
     picks.push({overall:paid, round:pos.round, slot:pos.slot, playerId:p.id, keeper:true, costRound:k.round});
     p.drafted=true;
   });
+  SYNCED_KEEPERS.forEach(k=>{const p=PLAYERS.find(x=>x.id===k.playerId)||findPlayer(k.name); if(p){p.drafted=true; if(!p.keeper)p.keeper={team:k.team,round:k.round,synced:true};}});
   render();
 }
 // Keepers whose team has no pick left at or before the cost round — they can't
@@ -5834,17 +5843,20 @@ function makePick(playerId, ov){
 }
 function rosterOf(slot){
   if(LEAGUE.draftType==='auction'){
-    const kept=KEEPERS.filter(k=>k.team===slot).map(k=>PLAYERS.find(x=>x.name===k.name)||findPlayer(k.name)).filter(Boolean);
+    const kept=allKeepers().filter(k=>k.team===slot).map(k=>(k.playerId!=null?PLAYERS.find(x=>x.id===k.playerId):null)||PLAYERS.find(x=>x.name===k.name)||findPlayer(k.name)).filter(Boolean);
     const bought=auctionPicks.filter(a=>a.owner===slot).map(a=>PLAYERS.find(x=>x.id===a.playerId)).filter(Boolean);
     return kept.concat(bought);
   }
   const fromPicks=picks.filter(p=>ownerOf(p.overall)===slot).map(p=>PLAYERS.find(x=>x.id===p.playerId)).filter(Boolean);
+  const inPicks=new Set(fromPicks.map(p=>p.id));
+  const unslotted=SYNCED_KEEPERS.filter(k=>k.team===slot&&!inPicks.has(k.playerId)).map(k=>PLAYERS.find(x=>x.id===k.playerId)||findPlayer(k.name)).filter(Boolean);
   if(LEAGUE.leagueType==='dynasty'){
     const owner=SLOT_OWNER[slot];
     const kept=owner?dynastyKeptRoster(owner).map(r=>findPlayer(r.player)).filter(Boolean):[];
-    return kept.concat(fromPicks);
+    const seen=new Set(kept.map(p=>p.id));
+    return kept.concat(fromPicks, unslotted.filter(p=>!seen.has(p.id)));
   }
-  return fromPicks;
+  return fromPicks.concat(unslotted);
 }
 
 // ---------- OPPONENT MODEL (need-aware picks + per-owner tendencies) ----------
@@ -6039,9 +6051,10 @@ function renderAuctionPlaceholder(){
 }
 function auctionTeamState(slot){
   const budget=LEAGUE.auctionBudget||200, rosterSize=LEAGUE.rosterSize||LEAGUE.rounds||16, min=LEAGUE.minBid||1;
-  const keeperSpend=KEEPERS.filter(k=>k.team===slot).reduce((n,k)=>n+(+k.round||0),0);
+  const ks=allKeepers().filter(k=>k.team===slot);
+  const keeperSpend=ks.reduce((n,k)=>n+(k.round!=null?(+k.round||0):0),0);
   const draftSpend=auctionPicks.filter(a=>a.owner===slot).reduce((n,a)=>n+(+a.price||0),0);
-  const used=KEEPERS.filter(k=>k.team===slot).length+auctionPicks.filter(a=>a.owner===slot).length;
+  const used=ks.length+auctionPicks.filter(a=>a.owner===slot).length;
   const open=Math.max(0,rosterSize-used), left=budget-keeperSpend-draftSpend;
   const maxBid=open>0?Math.max(0,left-(open-1)*min):0;
   return {budget,rosterSize,min,keeperSpend,draftSpend,used,open,left,maxBid,valid:used<=rosterSize&&left>=open*min};
@@ -6287,7 +6300,7 @@ let LIVE_SYNC_TIMER=null, LIVE_SYNC_BUSY=false, LIVE_SYNC_FAILS=0;
 const LIVE_SYNC_MS=8000;
 function liveSyncAvailable(){
   const profile=LEAGUES[CURRENT_LEAGUE_ID]||{};
-  return ME.admin&&!GUEST_MODE&&(profile.platform==='yahoo'||profile.platform==='sleeper');
+  return ME.admin&&!GUEST_MODE&&(profile.platform==='yahoo'||profile.platform==='sleeper'||profile.platform==='fantrax');
 }
 function setLiveSyncStatus(t){['auctionLiveStatus','snakeLiveStatus'].forEach(i=>{const e=el(i);if(e)e.textContent=t||'';});}
 function liveSyncButtons(){return ['auctionLiveSync','snakeLiveSync'].map(i=>el(i)).filter(Boolean);}
@@ -6295,7 +6308,9 @@ async function liveSyncOnce(){
   if(LIVE_SYNC_BUSY)return;LIVE_SYNC_BUSY=true;
   const leagueId=CURRENT_LEAGUE_ID;
   try{
-    const plat=(LEAGUES[leagueId]||{}).platform==='sleeper'?'sleeper':'yahoo';
+    const rawPlat=(LEAGUES[leagueId]||{}).platform;
+    const plat=(rawPlat==='sleeper'||rawPlat==='fantrax')?rawPlat:'yahoo';
+    const platLabel=plat==='sleeper'?'Sleeper':plat==='fantrax'?'Fantrax':'Yahoo';
     const r=await fetch('/api/'+plat+'/live-draft?league='+encodeURIComponent(leagueId),{headers:tokenHdr(),cache:'no-store'}),data=await r.json();
     if(leagueId!==CURRENT_LEAGUE_ID||!LIVE_SYNC_TIMER)return;
     if(!r.ok)throw new Error(data.error||('HTTP '+r.status));
@@ -6303,11 +6318,25 @@ async function liveSyncOnce(){
     const common={ownerSlot:OWNER_SLOT,teamNames:Object.fromEntries(Object.entries(OWNER_SLOT).map(([o,sl])=>[sl,TEAM_NAMES[o]]).filter(x=>x[1])),meSlot,
       findPlayer:(n,pos)=>findPlayer(n,pos),isKeeper:p=>KEEPERS.some(k=>{const kp=findPlayer(k.name);return kp&&kp.id===p.id;})};
     let rec;
+    const applySyncedKeepers=nextKeepers=>{
+      const prevSig=JSON.stringify(SYNCED_KEEPERS), nextSig=JSON.stringify(nextKeepers);
+      if(prevSig===nextSig)return 0;
+      const nextIds=new Set(nextKeepers.map(k=>k.playerId));
+      const inPicked=new Set(LEAGUE.draftType==='auction'?auctionPicks.map(a=>a.playerId):picks.map(p=>p.playerId));
+      const inManual=new Set(KEEPERS.map(k=>findPlayer(k.name)?.id).filter(Boolean));
+      // Unmark keepers that disappeared from the platform (unless manually kept or drafted).
+      SYNCED_KEEPERS.forEach(k=>{if(!nextIds.has(k.playerId)&&!inPicked.has(k.playerId)&&!inManual.has(k.playerId)){const p=PLAYERS.find(x=>x.id===k.playerId);if(p){p.drafted=false;if(p.keeper&&p.keeper.synced)p.keeper=null;}}});
+      SYNCED_KEEPERS=nextKeepers.slice();
+      SYNCED_KEEPERS.forEach(k=>{const p=PLAYERS.find(x=>x.id===k.playerId);if(p){p.drafted=true;if(!p.keeper||p.keeper.synced)p.keeper={team:k.team,round:k.round,synced:true};}});
+      return 1;
+    };
     if(LEAGUE.draftType==='auction'){
       rec=LiveDraftSync.reconcile(data,{...common,current:auctionPicks});
       rec.removes.forEach(id=>{const i=auctionPicks.findIndex(a=>a.playerId===id);if(i>=0)auctionPicks.splice(i,1);const p=PLAYERS.find(x=>x.id===id);if(p)p.drafted=false;});
       rec.updates.forEach(u=>{const a=auctionPicks.find(x=>x.playerId===u.playerId);if(a){a.owner=u.owner;a.price=u.price;}});
       rec.adds.forEach(a=>{auctionPicks.push(a);const p=PLAYERS.find(x=>x.id===a.playerId);if(p)p.drafted=true;});
+      rec.keeperChanges=applySyncedKeepers(rec.keepers||[]);
+      rec.keeperCount=(rec.keepers||[]).length;
     }else{
       rec=LiveDraftSync.reconcileSnake(data,{...common,current:picks,slotForOverall});
       // Roster ownership is derived from ownerOf(overall) (= pickOwnerOverride, else the draft
@@ -6326,19 +6355,23 @@ async function liveSyncOnce(){
       const plan=LiveDraftSync.ownershipPlan(data,{...common,overall,slotForOverall,existing:pickOwnerOverride,syncOwned:LIVE_SYNC_OVERRIDES,made:new Set(picks.map(p=>p.overall))});
       plan.clear.forEach(clearOwner);
       plan.set.forEach(o=>{pickOwnerOverride[o.overall]=o.slot;LIVE_SYNC_OVERRIDES.add(o.overall);});
-      rec.tradedChanges=plan.set.length+plan.clear.length;rec.tradeConflicts=plan.conflicts;rec.orderMismatch=plan.suspicious;
+      rec.keeperChanges=applySyncedKeepers(rec.unslottedKeepers||[]);
+      rec.keeperCount=picks.filter(p=>p.keeper&&p.synced).length+(rec.unslottedKeepers||[]).length;
+      rec.tradedChanges=plan.set.length+plan.clear.length;rec.tradeConflicts=plan.conflicts;rec.pendingManual=plan.pendingManual||[];rec.orderMismatch=plan.suspicious;
       curPick=nextOpenPick(1);
     }
     LIVE_SYNC_FAILS=0;
-    const changed=rec.adds.length+rec.updates.length+rec.removes.length+(rec.tradedChanges||0);
+    const changed=rec.adds.length+rec.updates.length+rec.removes.length+(rec.tradedChanges||0)+(rec.keeperChanges||0);
     if(changed){LEAGUE.draftType==='auction'?renderAuctionRoom():render();saveSetup();}
     const warn=[];
     if(rec.unmapped.length)warn.push('unmapped teams: '+rec.unmapped.join(', '));
-    if(rec.orderMismatch)warn.push('draft order differs from Draft Lab\'s slots, so Yahoo pick owners were NOT applied');
+    if(rec.orderMismatch)warn.push('draft order differs from Draft Lab\'s slots, so '+platLabel+' pick owners were NOT applied');
+    if(rec.pendingManual&&rec.pendingManual.length)warn.push('pending manual pick trade'+((rec.pendingManual.length>1)?'s':'')+' not yet on '+platLabel+': #'+rec.pendingManual.slice(0,5).join(', #'));
     if(rec.tradeConflicts&&rec.tradeConflicts.length)warn.push('your manual pick trade disagrees with the platform on #'+rec.tradeConflicts.slice(0,5).join(', #'));
     if(rec.conflicts&&rec.conflicts.length)warn.push('conflicts with manual picks: '+[...new Set(rec.conflicts)].slice(0,5).join(', '));
     if(rec.unmatched.length)warn.push('unmatched players: '+[...new Set(rec.unmatched)].slice(0,5).join(', ')+(rec.unmatched.length>5?'…':''));
-    setLiveSyncStatus(`Live · ${new Date().toLocaleTimeString()} · ${data.count} Yahoo picks`+(changed?` · ${changed} change${changed>1?'s':''}`:'')+(warn.length?' · ⚠ '+warn.join('; '):''));
+    const kTxt=rec.keeperCount?` · ${rec.keeperCount} keeper${rec.keeperCount>1?'s':''}`:'';
+    setLiveSyncStatus(`Live · ${new Date().toLocaleTimeString()} · ${data.count} ${platLabel} picks`+kTxt+(changed?` · ${changed} change${changed>1?'s':''}`:'')+(warn.length?' · ⚠ '+warn.join('; '):''));
   }catch(e){
     LIVE_SYNC_FAILS++;
     setLiveSyncStatus('Sync error: '+e.message+(LIVE_SYNC_FAILS>=3?' — stopped after 3 failures.':' — retrying'));
@@ -6396,7 +6429,7 @@ function simAuctionSales(n){for(let i=0;i<n;i++){if(!simAuctionSale())break;}ren
 function auctionPosTiers(availByPos, valOf){
   const need=auctionRosterDemand(), out={};
   const taken={};
-  KEEPERS.forEach(k=>{const p=findPlayer(k.name); if(p)taken[p.pos]=(taken[p.pos]||0)+1;});
+  allKeepers().forEach(k=>{const p=(k.playerId!=null?PLAYERS.find(x=>x.id===k.playerId):null)||findPlayer(k.name); if(p)taken[p.pos]=(taken[p.pos]||0)+1;});
   auctionPicks.forEach(a=>{const p=PLAYERS.find(x=>x.id===a.playerId); if(p)taken[p.pos]=(taken[p.pos]||0)+1;});
   Object.keys(availByPos).forEach(pos=>{
     const list=availByPos[pos].slice().sort((a,b)=>(valOf(b)||0)-(valOf(a)||0));
@@ -6518,11 +6551,11 @@ function renderAuctionRoom(){
     }
     const rslot=+rsel.value||mySlot;
     const priced=new Map();
-    KEEPERS.filter(k=>k.team===rslot).forEach(k=>{const p=findPlayer(k.name); if(p)priced.set(p.id,{price:k.round,keeper:true});});
+    allKeepers().filter(k=>k.team===rslot).forEach(k=>{const p=(k.playerId!=null?PLAYERS.find(x=>x.id===k.playerId):null)||findPlayer(k.name); if(p)priced.set(p.id,{price:k.round,keeper:true});});
     auctionPicks.filter(a=>a.owner===rslot).forEach(a=>priced.set(a.playerId,{price:a.price,keeper:false}));
     const roster=rosterOf(rslot);
     const {starterSlots,bench}=slotRosterPlayers(roster, LEAGUE.starters||{});
-    const tag=p=>{const m=priced.get(p.id); return m?`${m.keeper?' <span class="kchip">KEEP</span>':''}</span><b>$${m.price}</b>`:'</span>';};
+    const tag=p=>{const m=priced.get(p.id); return m?`${m.keeper?' <span class="kchip">KEEP</span>':''}</span><b>${m.price!=null?'$'+m.price:'—'}</b>`:'</span>';};
     const rows=starterSlots.map(sl=>sl.player
       ? `<div class="mypick-row"><span class="muted small" style="min-width:52px;display:inline-block">${sl.label}</span><span><span class="pos ${sl.player.pos}">${sl.player.pos}</span> ${sl.player.name}${tag(sl.player)}</div>`
       : `<div class="mypick-row"><span class="muted small" style="min-width:52px;display:inline-block">${sl.label}</span><span class="muted small">— empty —</span></div>`).join('');
@@ -9380,7 +9413,8 @@ function applyMock(m){
   PLAYERS.forEach(p=>p.drafted=false);
   picks.forEach(pk=>{const pl=PLAYERS.find(x=>x.id===pk.playerId); if(pl)pl.drafted=true;});
   auctionPicks.forEach(pk=>{const pl=PLAYERS.find(x=>x.id===pk.playerId); if(pl)pl.drafted=true;});
-  KEEPERS.forEach(k=>{if(LEAGUE.draftType==='auction'){const pl=findPlayer(k.name);if(pl)pl.drafted=true;}});
+  allKeepers().forEach(k=>{if(LEAGUE.draftType==='auction'){const pl=(k.playerId!=null?PLAYERS.find(x=>x.id===k.playerId):null)||findPlayer(k.name);if(pl)pl.drafted=true;}});
+  SYNCED_KEEPERS.forEach(k=>{const pl=PLAYERS.find(x=>x.id===k.playerId)||findPlayer(k.name);if(pl){pl.drafted=true;if(!pl.keeper)pl.keeper={team:k.team,round:k.round,synced:true};}});
   render(); if(el('teamsWrap'))renderTeams();
 }
 function tokenHdr(){try{const t=localStorage.getItem('aeoToken'); return t?{'x-auth-token':t}:{};}catch(e){return {};}}
@@ -9670,7 +9704,7 @@ let _saveT=null;
 function saveSetup(){
   if(!canSave())return;if(_saveT)clearTimeout(_saveT);
   const leagueId=CURRENT_LEAGUE_ID;
-  const payload={assigned:[...assigned],cutPlayers:[...cutPlayers],pickOwnerOverride,playerTrades,tendencies:TENDENCIES,queued:[...queued],picks,auctionPicks,curPick,myRosterNames:myRoster().map(p=>p.name),streamConfidence:STREAM_CONFIDENCE,puntCats:[...PUNT_CATS],categoryWeights:{...CATEGORY_WEIGHT_OVERRIDES},rotoForecast:ROTO_FORECAST,keeperDataRevision:LEAGUES[leagueId]?.keeperDataRevision,seededLiveSnapshot:!!LEAGUES[leagueId]?.initialPickNames,appliedLiveSnapshotCount:LEAGUES[leagueId]?.initialPickNames?.length||0};
+  const payload={assigned:[...assigned],cutPlayers:[...cutPlayers],pickOwnerOverride,liveSyncOverrides:[...LIVE_SYNC_OVERRIDES],syncedKeepers:SYNCED_KEEPERS,playerTrades,tendencies:TENDENCIES,queued:[...queued],picks,auctionPicks,curPick,myRosterNames:myRoster().map(p=>p.name),streamConfidence:STREAM_CONFIDENCE,puntCats:[...PUNT_CATS],categoryWeights:{...CATEGORY_WEIGHT_OVERRIDES},rotoForecast:ROTO_FORECAST,keeperDataRevision:LEAGUES[leagueId]?.keeperDataRevision,seededLiveSnapshot:!!LEAGUES[leagueId]?.initialPickNames,appliedLiveSnapshotCount:LEAGUES[leagueId]?.initialPickNames?.length||0};
   _saveT=setTimeout(async()=>{try{
     await apiSetup('PUT',payload,leagueId);
     const s=el('setupStatus');if(s&&CURRENT_LEAGUE_ID===leagueId)s.textContent='☁ Setup saved '+new Date().toLocaleTimeString();
@@ -9688,7 +9722,7 @@ async function loadSetup(){try{
     if(canSave())await apiSetup('PUT',{assigned:[],cutPlayers:[],playerTrades:{},pickOwnerOverride:{},puntCats:[],queued:[],picks:[],auctionPicks:[],curPick:1,keeperDataRevision:revision},leagueId);
     if(el('teamsWrap'))renderTeams();return;
   }
-  if(s&&(s.assigned||s.cutPlayers||s.pickOwnerOverride||s.tendencies||s.categoryWeights||s.rotoForecast||s.seededLiveSnapshot||(Array.isArray(s.picks)&&s.picks.length)||(Array.isArray(s.auctionPicks)&&s.auctionPicks.length))){
+  if(s&&(s.assigned||s.cutPlayers||s.pickOwnerOverride||s.syncedKeepers||s.tendencies||s.categoryWeights||s.rotoForecast||s.seededLiveSnapshot||(Array.isArray(s.picks)&&s.picks.length)||(Array.isArray(s.auctionPicks)&&s.auctionPicks.length))){
   ROTO_FORECAST=s.rotoForecast&&typeof s.rotoForecast==='object'?s.rotoForecast:{};
   if(Array.isArray(s.assigned))assigned=new Set(isNbaRotoAuction()?s.assigned.filter(k=>leagueKeeperKeys().includes(k)):s.assigned);
   if(Array.isArray(s.cutPlayers))cutPlayers=new Set(s.cutPlayers);
@@ -9697,6 +9731,8 @@ async function loadSetup(){try{
   applyCategoryPreferences(s.categoryWeights,isNbaRotoAuction()&&!s.categoryWeights?[]:s.puntCats||[]);if(SPORT.id!=='nfl')computeMyRanks();
   auctionPicks=Array.isArray(s.auctionPicks)?s.auctionPicks.slice():[];
   pickOwnerOverride=s.pickOwnerOverride||{}; playerTrades=s.playerTrades||{};
+  LIVE_SYNC_OVERRIDES.clear(); if(Array.isArray(s.liveSyncOverrides))s.liveSyncOverrides.forEach(ov=>LIVE_SYNC_OVERRIDES.add(+ov));
+  SYNCED_KEEPERS=Array.isArray(s.syncedKeepers)?s.syncedKeepers.slice():[];
   applyTendencies(s.tendencies);
   rebuildKeepers(); applyKeepers();
   // A completed official board beats picks saved before it existed (mocks run in
@@ -9708,7 +9744,8 @@ async function loadSetup(){try{
     PLAYERS.forEach(p=>p.drafted=false);
     picks.forEach(pk=>{const pl=PLAYERS.find(x=>x.id===pk.playerId); if(pl)pl.drafted=true;});
     auctionPicks.forEach(pk=>{const pl=PLAYERS.find(x=>x.id===pk.playerId); if(pl)pl.drafted=true;});
-    if(LEAGUE.draftType==='auction')KEEPERS.forEach(k=>{const pl=findPlayer(k.name);if(pl)pl.drafted=true;});
+    if(LEAGUE.draftType==='auction')allKeepers().forEach(k=>{const pl=(k.playerId!=null?PLAYERS.find(x=>x.id===k.playerId):null)||findPlayer(k.name);if(pl)pl.drafted=true;});
+    else SYNCED_KEEPERS.forEach(k=>{const pl=PLAYERS.find(x=>x.id===k.playerId)||findPlayer(k.name);if(pl){pl.drafted=true;if(!pl.keeper)pl.keeper={team:k.team,round:k.round,synced:true};}});
     if(LEAGUE.leagueType==='dynasty')OWNERS.forEach(owner=>{
       dynastyKeptRoster(owner).forEach(r=>{const p=findPlayer(r.player); if(p)p.drafted=true;});
     });
@@ -9843,7 +9880,7 @@ function applyLeagueProfile(id){
   parseRosters();
   rebuildSlotOwner(); rebuildTendencies(); fillRosterOwnerSelect();
 
-  assigned=new Set(); cutPlayers=new Set(); pickOwnerOverride={}; playerTrades={}; queued=new Set(); KEEPERS=[]; picks=[]; auctionPicks=[]; curPick=1;
+  assigned=new Set(); cutPlayers=new Set(); pickOwnerOverride={}; LIVE_SYNC_OVERRIDES.clear(); playerTrades={}; queued=new Set(); KEEPERS=[]; SYNCED_KEEPERS=[]; picks=[]; auctionPicks=[]; curPick=1;
   STREAM_CONFIDENCE={...DEFAULT_STREAM_CONFIDENCE,...(LEAGUE.defaultStreamConfidence||{})};
   PUNT_CATS=new Set();CATEGORY_WEIGHT_OVERRIDES={};
   ROTO_FORECAST={};

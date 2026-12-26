@@ -2,7 +2,8 @@ import { analyzeScheduleWaivers, planningWindow, localDate } from './waiver-plan
 import { fetchGameSchedule, manualGameSchedule } from './waiver-schedules.js';
 import { buildYahooHockeyWaiverExport } from './yahoo-hockey-export.js';
 import { normalizeYahooPendingTrades } from './yahoo-pending-trades.js';
-import { chooseSleeperDraft, normalizeSleeperDraft } from './sleeper-draft.js';
+import { chooseSleeperDraft, needsSleeperPlayerLookup, normalizeSleeperDraft } from './sleeper-draft.js';
+import { normalizeFantraxDraft } from './fantrax-draft.js';
 import { IR_SLOTS, nextIrState } from './ir-alerts.js';
 import { buildFootballCopy } from './football-copies.js';
 import { playerAvailability } from './player-status.js';
@@ -1233,7 +1234,9 @@ async function yahooDraftResultsSnapshot(env, kv, originUrl, profile, suppliedKe
   const playerRaw = await Promise.all(batches.map((keys) => yahooJson(token, `players;player_keys=${keys.join(",")}`)));
   const names = new Map(playerRaw.flatMap((raw) => collectYahooEntities(raw, "player")).filter((p) => p.player_key).map((p) => [p.player_key, p.name]));
   const results = picks.map((p) => ({ pick: Number(p.pick) || null, round: Number(p.round) || null, teamKey: p.team_key, team: teamNames.get(p.team_key) || p.team_key, playerKey: p.player_key, name: names.get(p.player_key) || p.player_key, cost: p.cost != null && p.cost !== "" && Number.isFinite(Number(p.cost)) ? Number(p.cost) : null, keeper: String(p.is_keeper || "") === "1" })).sort((a, b) => (a.pick || 0) - (b.pick || 0));
-  return { key, source: "Yahoo official draft results", fetchedAt: new Date().toISOString(), teams, results, pickOwners, count: results.length };
+  // Declared keepers that Yahoo hasn't assigned a pick number yet.
+  const keepers = results.filter((r) => r.keeper && !r.pick).map((r) => ({ playerKey: r.playerKey, name: r.name, teamKey: r.teamKey, round: r.round, cost: r.cost }));
+  return { key, source: "Yahoo official draft results", fetchedAt: new Date().toISOString(), teams, results, pickOwners, keepers, count: results.length };
 }
 __name(yahooDraftResultsSnapshot, "yahooDraftResultsSnapshot");
 function yahooStatCategoryRows(node) {
@@ -3370,8 +3373,75 @@ var worker_default = {
           if (!chosen) return J({ error: "No Sleeper draft found for this league yet." }, 404);
           const [draft, picks, rosters, users, traded] = await Promise.all([get(`/draft/${chosen.draft_id}`), get(`/draft/${chosen.draft_id}/picks`), get(`/league/${leagueId}/rosters`), get(`/league/${leagueId}/users`), get(`/draft/${chosen.draft_id}/traded_picks`)]);
           if (draft.type && draft.type !== "snake" && draft.type !== "linear") return J({ error: `Sleeper ${draft.type} drafts are not supported by live sync yet.` }, 400);
-          return new Response(JSON.stringify(normalizeSleeperDraft(draft, picks, rosters, users, traded)), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
+          let playersById = null;
+          // Only touch Sleeper's ~5MB /players/<sport> endpoint when an unslotted keeper needs a name.
+          if (needsSleeperPlayerLookup(rosters, picks)) {
+            const sport = /^[a-z]+$/.test(String(draft.sport || profile.sport || "nfl").toLowerCase()) ? String(draft.sport || profile.sport || "nfl").toLowerCase() : "nfl";
+            const cacheKey = sport === "nfl" ? "sleeper:players:cache" : `sleeper:players:${sport}:cache`;
+            const tsKey = sport === "nfl" ? "sleeper:players:ts" : `sleeper:players:${sport}:ts`;
+            try {
+              playersById = await kv.get(cacheKey, { type: "json" });
+              const cachedAt = await kv.get(tsKey);
+              const stale = !cachedAt || Date.now() - Number(cachedAt) > 24 * 60 * 60 * 1e3;
+              if (!playersById || stale) {
+                playersById = await get(`/players/${sport}`);
+                if (playersById && !playersById.error) {
+                  await kv.put(cacheKey, JSON.stringify(playersById));
+                  await kv.put(tsKey, String(Date.now()));
+                }
+              }
+            } catch (_) { /* keep going with unresolved keepers instead of failing the whole poll */ }
+          }
+          return new Response(JSON.stringify(normalizeSleeperDraft(draft, picks, rosters, users, traded, playersById)), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
         } catch (e) { return J({ error: "Sleeper live draft request failed: " + e.message }, 502); }
+      }
+      if (path === "/api/fantrax/live-draft") {
+        // Admin-only & uncached during live snake/linear drafts. Reuses the existing
+        // fantraxApiKeyFor/fantraxUrl helpers (keys pending Fantrax review).
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        try {
+          const profile = await kv.get(leagueProfileKey(lg), { type: "json" });
+          if (!profile) return J({ error: "Draft Lab league profile not found." }, 404);
+          const fxId = String(profile.fantraxLeagueId || "").trim();
+          if (profile.platform !== "fantrax" || !fxId) return J({ error: "This league has no Fantrax league id on its profile." }, 400);
+          const apiKey = await fantraxApiKeyFor(kv, env, fxId);
+          if (!apiKey) return J({ error: "No Fantrax API key configured yet. Set one via PUT /api/fantrax-auth/" + encodeURIComponent(fxId) + ", or configure the FANTRAX_API_KEY secret once a multi-league key is approved." }, 400);
+          const base = "https://www.fantrax.com/fxea/general";
+          const fxHeaders = { "user-agent": FANTRAX_UA };
+          const fxGet = async (endpoint, params) => {
+            const r = await fetch(fantraxUrl(`${base}/${endpoint}`, params, apiKey), { headers: fxHeaders });
+            if (r.status === 429) throw new Error("Fantrax rate limit hit (HTTP 429)");
+            if (!r.ok) throw new Error(`Fantrax ${endpoint} returned HTTP ${r.status}`);
+            return r.json();
+          };
+          const sport = String(profile.sport || "nhl").toUpperCase();
+          const idsCacheKey = `fantrax:playerIds:${sport}:cache`;
+          const idsTsKey = `fantrax:playerIds:${sport}:ts`;
+          const [draftResults, leagueInfo, draftPicks] = await Promise.all([
+            fxGet("getDraftResults", { leagueId: fxId }),
+            fxGet("getLeagueInfo", { leagueId: fxId }),
+            fxGet("getDraftPicks", { leagueId: fxId }).catch(() => null),
+          ]);
+          const errOf = (x) => x && x.error && (x.error.message || x.error.code);
+          if (errOf(draftResults)) return J({ error: "Fantrax: " + errOf(draftResults) }, 502);
+          const dtype = draftResults && draftResults.draftType ? String(draftResults.draftType).toLowerCase() : "";
+          if (dtype && dtype !== "snake" && dtype !== "linear") return J({ error: `Fantrax ${draftResults.draftType} drafts are not supported by live sync yet.` }, 400);
+          let playerIds = null;
+          try {
+            playerIds = await kv.get(idsCacheKey, { type: "json" });
+            const cachedAt = await kv.get(idsTsKey);
+            if (!playerIds || !cachedAt || Date.now() - Number(cachedAt) > 24 * 60 * 60 * 1e3) {
+              playerIds = await fxGet("getPlayerIds", { sport });
+              if (playerIds && !errOf(playerIds)) {
+                await kv.put(idsCacheKey, JSON.stringify(playerIds));
+                await kv.put(idsTsKey, String(Date.now()));
+              }
+            }
+          } catch (_) { playerIds = null; }
+          return new Response(JSON.stringify(normalizeFantraxDraft(draftResults, leagueInfo, playerIds || {}, draftPicks)), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
+        } catch (e) { return J({ error: "Fantrax live draft request failed: " + e.message }, 502); }
       }
       if (path === "/api/yahoo/live-draft") {
         // Uncached on purpose: the Draft Room polls this during a live auction and
