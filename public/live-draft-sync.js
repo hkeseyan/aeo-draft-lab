@@ -57,5 +57,35 @@
     return {adds,updates,removes,unmapped,unmatched};
   }
 
-  root.LiveDraftSync={buildTeamSlotMap,reconcile};
+  // Snake/linear drafts. Yahoo's `pick` is the overall pick number and its team
+  // is authoritative (traded picks included), so the slot comes from the team map,
+  // falling back to the slot the draft order assigns that overall.
+  // current: existing picks [{overall,round,slot,playerId,keeper,synced?}]
+  // slotForOverall(ov) -> {round,slot}
+  function reconcileSnake(snapshot,{current=[],findPlayer,isKeeper=()=>false,slotForOverall,ownerSlot,teamNames,meSlot}={}){
+    const {map,unmapped}=buildTeamSlotMap(snapshot.teams,{ownerSlot,teamNames,meSlot});
+    const byOverall=new Map(current.map(p=>[p.overall,p]));
+    const byPlayer=new Map(current.map(p=>[p.playerId,p]));
+    const adds=[],updates=[],unmatched=[],conflicts=[],seen=new Set();
+    for(const r of snapshot.results||[]){
+      if(r.keeper||!r.pick||!r.playerKey)continue;
+      const pl=findPlayer(r.name);
+      if(!pl){unmatched.push(r.name);continue;}
+      if(isKeeper(pl))continue;
+      const {round,slot:orderSlot}=slotForOverall(r.pick);
+      const slot=map[r.teamKey]!=null?map[r.teamKey]:orderSlot;
+      const atPick=byOverall.get(r.pick),prior=byPlayer.get(pl.id);
+      // Never touch a pick the user entered by hand; surface a disagreement instead.
+      if(prior&&!prior.synced&&prior.overall!==r.pick){conflicts.push(r.name);continue;}
+      if(atPick&&!atPick.synced){if(atPick.playerId!==pl.id)conflicts.push(r.name);continue;}
+      seen.add(r.pick);
+      const row={overall:r.pick,round:r.round||round,slot,playerId:pl.id,keeper:false,synced:true};
+      if(!atPick)adds.push(row);
+      else if(atPick.playerId!==pl.id||atPick.slot!==slot)updates.push(row);
+    }
+    const removes=current.filter(p=>p.synced&&!seen.has(p.overall)).map(p=>p.overall);
+    return {adds,updates,removes,unmapped,unmatched,conflicts};
+  }
+
+  root.LiveDraftSync={buildTeamSlotMap,reconcile,reconcileSnake};
 })(typeof globalThis==='object'?globalThis:this);

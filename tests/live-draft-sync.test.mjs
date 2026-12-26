@@ -27,3 +27,31 @@ assert.deepEqual(r.updates,[{playerId:1,owner:1,price:40}]);
 r=L.reconcile({teams,results:[]},{...opts,current:[{playerId:1,owner:1,price:40,synced:true},{playerId:3,owner:2,price:7}]});
 assert.deepEqual(r.removes,[1]);
 console.log('live-draft-sync ok');
+
+// ---- snake ----
+{
+  const N=4, slotForOverall=ov=>{const r=Math.ceil(ov/N),i=ov-(r-1)*N;return {round:r,slot:r%2===1?i:N-i+1};};
+  const teams=[{key:'9.t.1',name:'Pennybags',mine:true},{key:'9.t.2',name:'Red Rockets'},{key:'9.t.3',name:'Blue'}];
+  const o={ownerSlot:{Hovo:1,Dan:2},teamNames:{3:'Blue'},meSlot:1,findPlayer,isKeeper:p=>p.id===4,slotForOverall};
+  const snap={teams,results:[
+    {pick:1,round:1,name:'Ace Back',teamKey:'9.t.1',playerKey:'a'},
+    {pick:2,round:1,name:'Bo Wide',teamKey:'9.t.2',playerKey:'b'},
+    {pick:3,round:1,name:'Keeper Guy',teamKey:'9.t.3',playerKey:'k',keeper:true},
+    {pick:4,round:1,name:'Cy Tight',teamKey:'9.t.3',playerKey:'c'},   // traded pick: Yahoo team wins over draft order (slot 4)
+  ]};
+  let r=L.reconcileSnake(snap,{...o,current:[]});
+  assert.deepEqual(r.adds.map(a=>[a.overall,a.slot,a.playerId]),[[1,1,1],[2,2,2],[4,3,3]]);
+  const have=r.adds;
+  r=L.reconcileSnake(snap,{...o,current:have});
+  assert.equal(r.adds.length+r.updates.length+r.removes.length,0);
+  // Commissioner swaps the player at pick 2 -> update; undone pick 4 -> remove.
+  const snap2={teams,results:[snap.results[0],{pick:2,round:1,name:'Cy Tight',teamKey:'9.t.2',playerKey:'c'}]};
+  r=L.reconcileSnake(snap2,{...o,current:have});
+  assert.deepEqual(r.updates.map(u=>[u.overall,u.playerId]),[[2,3]]);
+  assert.deepEqual(r.removes,[4]);
+  // Manual picks are preserved and conflicts reported.
+  r=L.reconcileSnake(snap,{...o,current:[{overall:1,round:1,slot:1,playerId:2,keeper:false}]});
+  assert.deepEqual(r.conflicts,['Ace Back','Bo Wide']);
+  assert.equal(r.adds.length,1);
+  console.log('live-draft-sync snake ok');
+}

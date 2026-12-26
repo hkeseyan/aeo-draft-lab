@@ -346,6 +346,8 @@
         <button class="btn ghost" id="advance1">Advance 1 pick (ADP)</button>
         <button class="btn ghost" id="undo">↩ Undo</button>
         <button class="btn warn" id="resetDraft">Reset draft (keep keepers)</button>
+        <button class="btn" id="snakeLiveSync" style="display:none">Start live Yahoo sync</button>
+        <span class="small muted" id="snakeLiveStatus"></span>
         <span class="muted small" id="onClock"></span>
         <label class="small" id="draftSlotControl" style="display:none">My slot <input type="number" id="draftSlotInput" min="1" max="10" style="width:58px"></label>
         <label class="row small" style="margin-left:auto;gap:4px">Rival noise
@@ -6029,6 +6031,7 @@ function setDraftRoomMode(auction){
 function render(){
   const isAuction=LEAGUE.draftType==='auction'; setDraftRoomMode(isAuction);
   if(isAuction){renderAuctionRoom();return;}
+  refreshLiveSyncButton();
   renderPool();renderBoard();renderMyPicks();renderRoster();renderOnClock();renderCues();renderKeeperList();renderQueue();renderNhlLivePicks();renderCatTeamTable();
 }
 function renderAuctionPlaceholder(){
@@ -6283,9 +6286,10 @@ let LIVE_SYNC_TIMER=null, LIVE_SYNC_BUSY=false, LIVE_SYNC_FAILS=0;
 const LIVE_SYNC_MS=8000;
 function liveSyncAvailable(){
   const profile=LEAGUES[CURRENT_LEAGUE_ID]||{};
-  return ME.admin&&!GUEST_MODE&&profile.platform==='yahoo'&&LEAGUE.draftType==='auction';
+  return ME.admin&&!GUEST_MODE&&profile.platform==='yahoo';
 }
-function setLiveSyncStatus(t){el('auctionLiveStatus').textContent=t||'';}
+function setLiveSyncStatus(t){['auctionLiveStatus','snakeLiveStatus'].forEach(i=>{const e=el(i);if(e)e.textContent=t||'';});}
+function liveSyncButtons(){return ['auctionLiveSync','snakeLiveSync'].map(i=>el(i)).filter(Boolean);}
 async function liveSyncOnce(){
   if(LIVE_SYNC_BUSY)return;LIVE_SYNC_BUSY=true;
   const leagueId=CURRENT_LEAGUE_ID;
@@ -6294,16 +6298,28 @@ async function liveSyncOnce(){
     if(leagueId!==CURRENT_LEAGUE_ID||!LIVE_SYNC_TIMER)return;
     if(!r.ok)throw new Error(data.error||('HTTP '+r.status));
     const meSlot=OWNER_SLOT[ME_OWNER]||null;
-    const rec=LiveDraftSync.reconcile(data,{current:auctionPicks,ownerSlot:OWNER_SLOT,teamNames:Object.fromEntries(Object.entries(OWNER_SLOT).map(([o,sl])=>[sl,TEAM_NAMES[o]]).filter(x=>x[1])),meSlot,
-      findPlayer:n=>findPlayer(n),isKeeper:p=>KEEPERS.some(k=>{const kp=findPlayer(k.name);return kp&&kp.id===p.id;})});
-    rec.removes.forEach(id=>{const i=auctionPicks.findIndex(a=>a.playerId===id);if(i>=0)auctionPicks.splice(i,1);const p=PLAYERS.find(x=>x.id===id);if(p)p.drafted=false;});
-    rec.updates.forEach(u=>{const a=auctionPicks.find(x=>x.playerId===u.playerId);if(a){a.owner=u.owner;a.price=u.price;}});
-    rec.adds.forEach(a=>{auctionPicks.push(a);const p=PLAYERS.find(x=>x.id===a.playerId);if(p)p.drafted=true;});
+    const common={ownerSlot:OWNER_SLOT,teamNames:Object.fromEntries(Object.entries(OWNER_SLOT).map(([o,sl])=>[sl,TEAM_NAMES[o]]).filter(x=>x[1])),meSlot,
+      findPlayer:n=>findPlayer(n),isKeeper:p=>KEEPERS.some(k=>{const kp=findPlayer(k.name);return kp&&kp.id===p.id;})};
+    let rec;
+    if(LEAGUE.draftType==='auction'){
+      rec=LiveDraftSync.reconcile(data,{...common,current:auctionPicks});
+      rec.removes.forEach(id=>{const i=auctionPicks.findIndex(a=>a.playerId===id);if(i>=0)auctionPicks.splice(i,1);const p=PLAYERS.find(x=>x.id===id);if(p)p.drafted=false;});
+      rec.updates.forEach(u=>{const a=auctionPicks.find(x=>x.playerId===u.playerId);if(a){a.owner=u.owner;a.price=u.price;}});
+      rec.adds.forEach(a=>{auctionPicks.push(a);const p=PLAYERS.find(x=>x.id===a.playerId);if(p)p.drafted=true;});
+    }else{
+      rec=LiveDraftSync.reconcileSnake(data,{...common,current:picks,slotForOverall});
+      rec.removes.forEach(ov=>{const i=picks.findIndex(x=>x.overall===ov);if(i>=0){const p=PLAYERS.find(y=>y.id===picks[i].playerId);if(p)p.drafted=false;picks.splice(i,1);}});
+      rec.updates.forEach(u=>{const i=picks.findIndex(x=>x.overall===u.overall);if(i>=0){const o=PLAYERS.find(y=>y.id===picks[i].playerId);if(o)o.drafted=false;picks[i]=u;const p=PLAYERS.find(y=>y.id===u.playerId);if(p)p.drafted=true;}});
+      rec.adds.forEach(u=>{picks.push(u);const p=PLAYERS.find(y=>y.id===u.playerId);if(p)p.drafted=true;});
+      picks.sort((a,b)=>a.overall-b.overall);
+      curPick=nextOpenPick(1);
+    }
     LIVE_SYNC_FAILS=0;
     const changed=rec.adds.length+rec.updates.length+rec.removes.length;
-    if(changed){renderAuctionRoom();saveSetup();}
+    if(changed){LEAGUE.draftType==='auction'?renderAuctionRoom():render();saveSetup();}
     const warn=[];
     if(rec.unmapped.length)warn.push('unmapped teams: '+rec.unmapped.join(', '));
+    if(rec.conflicts&&rec.conflicts.length)warn.push('conflicts with manual picks: '+[...new Set(rec.conflicts)].slice(0,5).join(', '));
     if(rec.unmatched.length)warn.push('unmatched players: '+[...new Set(rec.unmatched)].slice(0,5).join(', ')+(rec.unmatched.length>5?'…':''));
     setLiveSyncStatus(`Live · ${new Date().toLocaleTimeString()} · ${data.count} Yahoo picks`+(changed?` · ${changed} change${changed>1?'s':''}`:'')+(warn.length?' · ⚠ '+warn.join('; '):''));
   }catch(e){
@@ -6315,16 +6331,17 @@ async function liveSyncOnce(){
 function startLiveSync(){
   if(LIVE_SYNC_TIMER)return;LIVE_SYNC_FAILS=0;
   LIVE_SYNC_TIMER=setInterval(liveSyncOnce,LIVE_SYNC_MS);
-  el('auctionLiveSync').textContent='Stop live sync';setLiveSyncStatus('Starting…');liveSyncOnce();
+  liveSyncButtons().forEach(b=>b.textContent='Stop live sync');setLiveSyncStatus('Starting…');liveSyncOnce();
 }
 function stopLiveSync(keepStatus){
   if(LIVE_SYNC_TIMER){clearInterval(LIVE_SYNC_TIMER);LIVE_SYNC_TIMER=null;}
-  const b=el('auctionLiveSync');if(b)b.textContent='Start live Yahoo sync';
+  liveSyncButtons().forEach(b=>b.textContent='Start live Yahoo sync');
   if(!keepStatus)setLiveSyncStatus('');
 }
 function refreshLiveSyncButton(){
-  const b=el('auctionLiveSync');if(!b)return;
-  const ok=liveSyncAvailable();b.style.display=ok?'':'none';
+  const ok=liveSyncAvailable(),isAuc=LEAGUE.draftType==='auction';
+  el('auctionLiveSync').style.display=ok&&isAuc?'':'none';
+  el('snakeLiveSync').style.display=ok&&!isAuc?'':'none';
   if(!ok)stopLiveSync();
 }
 function undoAuctionSale(i){
@@ -9273,7 +9290,7 @@ if(el('auctionSearch'))el('auctionSearch').oninput=renderAuctionRoom;
 if(el('auctionRosterOwner'))el('auctionRosterOwner').onchange=renderAuctionRoom;
 el('auctionSim1').onclick=()=>simAuctionSales(1);
 el('auctionSim5').onclick=()=>simAuctionSales(5);
-el('auctionLiveSync').onclick=()=>LIVE_SYNC_TIMER?stopLiveSync():startLiveSync();
+liveSyncButtons().forEach(b=>b.onclick=()=>LIVE_SYNC_TIMER?stopLiveSync():startLiveSync());
 el('auctionResetBtn').onclick=()=>{if(confirm('Reset auction purchases but keep the selected keepers?')){resetDraft();saveSetup();}};
 el('clearKeepers').onclick=clearRivalKeepers;
 el('tendAllOn').onclick=()=>{OWNERS.forEach(o=>{TENDENCIES[o].enabled=true;});renderTendencies();saveSetup();};
