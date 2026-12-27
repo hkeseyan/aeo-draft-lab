@@ -12,11 +12,15 @@ incomplete, not final.
 
 ## Management areas and navigation (2026-11-07)
 
-Navigation has four top-level areas with contextual pages underneath: **In-season** (Waiver Lab, Trade Lab, Roto standings, H2H matchups, applicable Add Radar); **Draft** (Draft Room, Teams & Keepers, Draft Trades, Mocks, Strategy Lab); **Commissioner** (Leagues, Members & dues, Data); **Tools** (Overview and the existing NFL Player Ranker). Trade Lab and H2H calculations are marked planned. Draft Trades remains the keeper/draft roster/pick editing tool; it is distinct from in-season trade analysis. Tools Overview provides explicit access to the NFL ranker while its additional-sport/community evolution remains future work.
+Navigation has four top-level areas with contextual pages underneath: **In-season** (Waiver Lab, Trade Lab, Roto standings, H2H matchups, applicable Add Radar); **Draft** (Draft Room, Teams & Keepers, Draft Trades, Mocks, Strategy Lab); **Commissioner** (Leagues, Members & dues, Data); **Tools** (Overview, Player lookup across NFL/NBA/NHL, and the existing NFL Player Ranker). Trade Lab and H2H calculations are marked planned. Draft Trades remains the keeper/draft roster/pick editing tool; it is distinct from in-season trade analysis. Tools Overview provides explicit access to the NFL ranker while its additional-sport/community evolution remains future work.
 
 Roto projected standings now occupies its own In-season page, outside Draft Room, with the existing saved roster/GP/coverage state and an expandable category-priority control. Fresh signed-in visits start in In-season (Roto for roto leagues, Waiver Lab otherwise); guests keep Draft Room only. The browser remembers the selected area and per-league pages, retains the current area across league changes and chooses an applicable fallback there. League/page links and back/forward navigation are supported. Existing admin-only pages and removal of private guest DOM are preserved. Navigation changes never rewrite fantasy or projection state. See `docs/NAVIGATION.md`.
 
 ## Sports
+
+### Player-stat lookup (2026-12-26)
+
+Available under **Tools → Player lookup** for NFL, NBA, and NHL via the pure module `public/player-lookup.js` (`PlayerLookup`) and controller `public/player-lookup-ui.js`. Defaults to **Season avg (per game)** with a **Season total** toggle, accent-insensitive search by name/team/position, multi-platform position filter and eligibility tooltips (Yahoo/Fantrax/Sleeper), ADP comparison tooltips, availability filtering (respecting a loaded Yahoo snapshot when present), clickable column sorting (with lower-is-better defaults for `TO`, `GA`, `ADP`, `ECR`, `Rank`), and side-by-side comparison of up to 4 pinned players highlighting best values per row. Where NFL's embedded pool omits a `gp` column, `Proj/g` is explicitly labeled `≈ /17g pace` (`avgBasis: 'pace_17'`) rather than inventing a player-level games projection. See `docs/PLAYER_LOOKUP.md`.
 
 ### Roto projected standings (2026-10-31)
 
@@ -140,6 +144,16 @@ stats API's `club-schedule-season`), kept in a separate cache from NBA's
 own schedule store — team codes collide across sports (BOS is both the
 Celtics and the Bruins), so a league switch must never let one sport's
 cached dates answer for the other's team of the same code.
+
+### Roto progression & weekly note (2026-12-26)
+
+In **In-season → Roto standings**, the collapsible **Roto progression & weekly note** panel turns the current `RotoForecast` model, `CategoryGaps`, and `CategoryFit` into a deterministic, copyable weekly brief via the pure module `public/roto-progression.js` (`RotoProgression`, no AI model, no ambient browser state):
+
+- **Normalized on Me** (`normalizeToTeam`): shows each category alongside the league average, a signed `vs Avg` column (flipped for lower-is-better categories like TO/GAA so positive always means better than average), gap to pass the next team ahead, and cushion over the team behind.
+- **Cap pacing & streaming phase** (`pacingSummary`): reports used/total slot capacity, unfilled ("filler") games open, tight slots (≥95% used), open slots (>2 unfilled), and a deterministic pace phase (`over-cap`, `patient`, `ramp` for Jan–Mar, `push` within 35 days of `seasonEndDate`, `weekly`, or `balanced`).
+- **Sure starts & injured list** (`playerBuckets`): groups rostered players by `CategoryFit` tier with remaining scheduled games and planned/counted GP, and lists injured players with optional return-date/missed-game estimates when available.
+- **Filler target per-game profile** (`fillerTargetLine`): derived strictly from the team's own roster baselines (no hardcoded stat numbers) — contested counting categories target the roster's 75th percentile (25th for lower-is-better), uncontested categories hold the roster average, and ratio categories target the roster's pooled rate so filler starts do not dilute percentages.
+- **Copy weekly note**: plain-text summary ready to paste or hand off to a future scheduled report. Live per-position Yahoo games-used counters and reconciliation against prior-season spreadsheet formulas remain open. See `docs/ROTO_PROGRESSION.md`.
 
 ### Game of Zones keeper auction (2026-10-27)
 
