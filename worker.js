@@ -2892,6 +2892,9 @@ var worker_default = {
             owners,
             ownerSlot,
             rostersRaw: rosterLines.join("\n"),
+            platform: "sleeper",
+            sleeperLeagueId: sleeperId,
+            sport: league.sport ? String(league.sport).toLowerCase() : "nfl",
             _source: "sleeper",
             _sleeperLeagueId: sleeperId,
             _note: "Structure only \u2014 review draft type, superflex, scoring, keeper rules, and dates before saving. Keeper flags reflect Sleeper's keeper list where available; drafted round is not tracked by Sleeper so it's marked FA."

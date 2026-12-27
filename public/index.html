@@ -3033,7 +3033,7 @@ const LEAGUES_DEFAULT = {
     poolDataRevision:'nba-2026-10-24-injury-minutes',
   },
   'fantastic-auction': {
-    id:'fantastic-auction', name:'Fantastic Keeper Auction', leagueType:'keeper',
+    id:'fantastic-auction', name:'Fantastic Keeper Auction', platform:'yahoo', leagueType:'keeper',
     teams:14, rounds:16, mySlot:11, draftType:'auction', superflex:false,
     scoringLabel:'Full PPR · 6-pt pass TD', draftDateLabel:'Sep 7 · 7:00 PM PDT', keeperDeadlineLabel:'Aug 30 · 12:00 AM PDT',
     starters:{QB:1,RB:2,WR:2,TE:1,FLEX:2,DST:1}, flexEligible:['RB','WR','TE'],
@@ -3190,7 +3190,7 @@ const LEAGUES_DEFAULT = {
     myLocked:[], myKeepers:[], rostersRaw:ROSTERS_RAW_FANTASTIC, playersCsv:PLAYERS_CSV_FANTASTIC,
   },
   'aeok-auction': {
-    id:'aeok-auction', name:'AEOK Auction League', leagueType:'keeper',
+    id:'aeok-auction', name:'AEOK Auction League', platform:'yahoo', leagueType:'keeper',
     teams:12, rounds:18, mySlot:12, draftType:'auction', superflex:true,
     scoringLabel:'Full PPR · Superflex · bonuses', draftDateLabel:'Sep 8 · 9:00 PM PDT', keeperDeadlineLabel:'Sep 8 · 12:00 AM PDT',
     starters:{QB:1,RB:2,WR:2,TE:1,FLEX:2,SUPERFLEX:1}, flexEligible:['RB','WR','TE'],
@@ -5166,9 +5166,20 @@ const LIVE_SYNC_OVERRIDES=new Set();
 let LIVE_SYNC_REVERSAL_ROUND=0;
 let LIVE_SYNC_TIMER=null, LIVE_SYNC_BUSY=false, LIVE_SYNC_FAILS=0;
 const LIVE_SYNC_MS=8000;
+function liveSyncPlatform(profile){
+  if(!profile)return null;
+  const p=String(profile.platform||'').toLowerCase();
+  if(p==='sleeper')return profile.sleeperLeagueId?'sleeper':null;
+  if(p==='fantrax')return profile.fantraxLeagueId?'fantrax':null;
+  if(p==='yahoo')return (profile.yahooLeagueKey||profile.yahooLeagueId)?'yahoo':null;
+  // Fallback for legacy profiles that saved a platform ID without `platform`.
+  if(profile.sleeperLeagueId)return 'sleeper';
+  if(profile.fantraxLeagueId)return 'fantrax';
+  if(profile.yahooLeagueKey||profile.yahooLeagueId)return 'yahoo';
+  return null;
+}
 function liveSyncAvailable(){
-  const profile=LEAGUES[CURRENT_LEAGUE_ID]||{};
-  return ME.admin&&!GUEST_MODE&&(profile.platform==='yahoo'||profile.platform==='sleeper'||profile.platform==='fantrax');
+  return ME.admin&&!GUEST_MODE&&!!liveSyncPlatform(LEAGUES[CURRENT_LEAGUE_ID]);
 }
 function setLiveSyncStatus(t){['auctionLiveStatus','snakeLiveStatus'].forEach(i=>{const e=el(i);if(e)e.textContent=t||'';});}
 function liveSyncButtons(){return ['auctionLiveSync','snakeLiveSync'].map(i=>el(i)).filter(Boolean);}
@@ -5176,8 +5187,7 @@ async function liveSyncOnce(){
   if(LIVE_SYNC_BUSY)return;LIVE_SYNC_BUSY=true;
   const leagueId=CURRENT_LEAGUE_ID;
   try{
-    const rawPlat=(LEAGUES[leagueId]||{}).platform;
-    const plat=(rawPlat==='sleeper'||rawPlat==='fantrax')?rawPlat:'yahoo';
+    const plat=liveSyncPlatform(LEAGUES[leagueId])||'yahoo';
     const platLabel=plat==='sleeper'?'Sleeper':plat==='fantrax'?'Fantrax':'Yahoo';
     const r=await fetch('/api/'+plat+'/live-draft?league='+encodeURIComponent(leagueId),{headers:tokenHdr(),cache:'no-store'}),data=await r.json();
     if(leagueId!==CURRENT_LEAGUE_ID||!LIVE_SYNC_TIMER)return;
@@ -5247,7 +5257,8 @@ async function liveSyncOnce(){
     if(rec.conflicts&&rec.conflicts.length)warn.push('conflicts with manual picks: '+[...new Set(rec.conflicts)].slice(0,5).join(', '));
     if(rec.unmatched.length)warn.push('unmatched players: '+[...new Set(rec.unmatched)].slice(0,5).join(', ')+(rec.unmatched.length>5?'…':''));
     const kTxt=rec.keeperCount?` · ${rec.keeperCount} keeper${rec.keeperCount>1?'s':''}`:'';
-    setLiveSyncStatus(`Live · ${new Date().toLocaleTimeString()} · ${data.count} ${platLabel} picks`+kTxt+(changed?` · ${changed} change${changed>1?'s':''}`:'')+(warn.length?' · ⚠ '+warn.join('; '):''));
+    const manualKept=(!changed&&data.count>0&&LEAGUE.draftType!=='auction'&&picks.some(p=>!p.synced))?' · manual picks kept (Reset draft to replace)':'';
+    setLiveSyncStatus(`Live · ${new Date().toLocaleTimeString()} · ${data.count} ${platLabel} picks`+kTxt+(changed?` · ${changed} change${changed>1?'s':''}`:manualKept)+(warn.length?' · ⚠ '+warn.join('; '):''));
   }catch(e){
     LIVE_SYNC_FAILS++;
     setLiveSyncStatus('Sync error: '+e.message+(LIVE_SYNC_FAILS>=3?' — stopped after 3 failures.':' — retrying'));
@@ -7054,6 +7065,9 @@ async function importFromSleeper(){
     const r=await fetch('/api/import/sleeper/'+encodeURIComponent(sid));
     const data=await r.json();
     if(!r.ok)throw new Error(data.error||('HTTP '+r.status));
+    PENDING_LEAGUE_META.platform=data.platform||'sleeper';
+    PENDING_LEAGUE_META.sleeperLeagueId=data.sleeperLeagueId||data._sleeperLeagueId||sid;
+    if(data.sport)PENDING_LEAGUE_META.sport=data.sport;
     el('lgName').value=data.name||'';
     el('lgTeams').value=data.teams||12;
     el('lgOwners').value=(data.owners||[]).join(', ');
@@ -7073,6 +7087,8 @@ async function importFromFantrax(){
     const data=await r.json();
     if(!r.ok)throw new Error(data.error||('HTTP '+r.status));
     ['platform','sport','platformEligibility','rosterPositions','scoringMode','scoring','categoryStats','maxAcquisitionsPerWeek','minGoalieGamesPerWeek'].forEach(k=>{if(data[k]!==undefined)PENDING_LEAGUE_META[k]=data[k];});
+    PENDING_LEAGUE_META.fantraxLeagueId=data.fantraxLeagueId||data._fantraxLeagueId||fid;
+    if(!PENDING_LEAGUE_META.platform)PENDING_LEAGUE_META.platform='fantrax';
     el('lgName').value=data.name||'';
     el('lgTeams').value=data.teams||12;
     el('lgOwners').value=(data.owners||[]).join(', ');
@@ -8892,7 +8908,7 @@ async function fetchCloudLeagues(){
       // already in KV, so production kept running the generic defaults and priced
       // a backup quarterback at $9. Backfill each such field independently, and
       // only where the cloud copy has no value at all.
-      const BACKFILL=['waiverRules','leagueKeepers','auctionDecay','auctionShape','auctionMaxPriceShare','keeperHorizon','keeperRules','sport','platform','platformEligibility','scoring','scoringMode','categoryStats','maxGamesPlayed','maxAcquisitionsPerWeek','minGoalieGamesPerWeek','rosterPositions','lineupPeriod','marketAdpSource','defaultStreamConfidence','projectionSources','availabilityDiscounts','assumptions','lockinCeilingWeight'];
+      const BACKFILL=['waiverRules','leagueKeepers','auctionDecay','auctionShape','auctionMaxPriceShare','keeperHorizon','keeperRules','sport','platform','sleeperLeagueId','fantraxLeagueId','yahooLeagueId','yahooLeagueKey','platformEligibility','scoring','scoringMode','categoryStats','maxGamesPlayed','maxAcquisitionsPerWeek','minGoalieGamesPerWeek','rosterPositions','lineupPeriod','marketAdpSource','defaultStreamConfidence','projectionSources','availabilityDiscounts','assumptions','lockinCeilingWeight'];
       const isEmpty=v=>v==null||v===''||(Array.isArray(v)&&!v.length)||(typeof v==='object'&&!Array.isArray(v)&&!Object.keys(v).length);
       const toPatch=[...gozUpdates];
       Object.values(LEAGUES_DEFAULT).forEach(def=>{
