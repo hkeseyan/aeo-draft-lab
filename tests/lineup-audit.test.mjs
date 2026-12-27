@@ -8,6 +8,7 @@ import {
   slotAcceptsPlayer,
 } from '../lineup-audit.js';
 import { COVERAGE_STATUS } from '../coverage-ledger.js';
+import { buildNbaSeasonSnapshot, currentNbaSeason, nbaSeasonKey } from '../waiver-schedules.js';
 
 const NOW = Date.parse('2026-12-26T22:00:00Z');
 const NBA_PROFILE = {
@@ -241,17 +242,15 @@ const shiftIso = (iso, d) => {
 };
 const d0 = todayPt, d1 = shiftIso(todayPt, 1), d2 = shiftIso(todayPt, 2);
 
-const nbaCdnSchedule = {
-  leagueSchedule: {
-    gameDates: [d0, d1, d2].map((d) => ({
-      games: [
-        { gameId: '0022600001', gameDateEst: `${d}T00:00:00Z`, awayTeam: { teamTricode: 'GSW' }, homeTeam: { teamTricode: 'BOS' } },
-        { gameId: '0022600002', gameDateEst: `${d}T00:00:00Z`, awayTeam: { teamTricode: 'DEN' }, homeTeam: { teamTricode: 'LAL' } },
-        { gameId: '0022600003', gameDateEst: `${d}T00:00:00Z`, awayTeam: { teamTricode: 'OKC' }, homeTeam: { teamTricode: 'MIA' } },
-      ],
-    })),
-  },
-};
+const nbaSeason = currentNbaSeason();
+const nbaSeasonSnap = buildNbaSeasonSnapshot(
+  [d0, d1, d2].flatMap((d, i) => [
+    { provider: 'balldontlie', id: `${i}-1`, season: nbaSeason, away: 'GSW', home: 'BOS', tipoff: `${d}T23:00:00Z`, dateHint: d, status: 'scheduled' },
+    { provider: 'balldontlie', id: `${i}-2`, season: nbaSeason, away: 'DEN', home: 'LAL', tipoff: `${d}T23:30:00Z`, dateHint: d, status: 'scheduled' },
+    { provider: 'balldontlie', id: `${i}-3`, season: nbaSeason, away: 'OKC', home: 'MIA', tipoff: `${d}T23:45:00Z`, dateHint: d, status: 'scheduled' },
+  ]),
+  { season: nbaSeason, fetchedAt: Date.now() }
+);
 
 const yahooSettingsJson = {
   fantasy_content: {
@@ -284,9 +283,6 @@ globalThis.fetch = async (url) => {
   if (u.includes('/team/478.l.69840.t.1/roster;date=')) {
     return new Response(JSON.stringify(yahooRosterJson(cleanNbaRoster)), { status: 200 });
   }
-  if (u.includes('cdn.nba.com/static/json/staticData/scheduleLeagueV2_1.json')) {
-    return new Response(JSON.stringify(nbaCdnSchedule), { status: 200 });
-  }
   throw new Error('Unexpected fetch: ' + u);
 };
 
@@ -310,6 +306,7 @@ try {
       sourceStatus: { yahoo: { ok: true, syncedAt: nowLive - 60_000, yahooLeagueKey: '478.l.69840' } },
     },
     'irCheck:yahoo-exhibit-10': { result: 'clear', open: {}, unverified: [], checkedAt: nowLive - 60_000 },
+    [nbaSeasonKey(nbaSeason)]: nbaSeasonSnap,
   });
   const env = { MOCKS: kv, AUTH_TOKEN: 'secret' };
 

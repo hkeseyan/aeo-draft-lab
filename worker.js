@@ -1,5 +1,5 @@
 import { analyzeScheduleWaivers, planningWindow, localDate, shiftDate } from './waiver-planner.js';
-import { fetchGameSchedule, manualGameSchedule } from './waiver-schedules.js';
+import { advanceNbaSeasonRefresh, currentNbaSeason, fetchGameSchedule, manualGameSchedule, nbaTeamsScheduleResponse } from './waiver-schedules.js';
 import { buildYahooHockeyWaiverExport } from './yahoo-hockey-export.js';
 import { normalizeYahooPendingTrades } from './yahoo-pending-trades.js';
 import { chooseSleeperDraft, needsSleeperPlayerLookup, normalizeSleeperDraft } from './sleeper-draft.js';
@@ -1687,7 +1687,7 @@ async function runScheduledSportsWaivers(env, date) {
       // Old add limits/effective dates are not reliable next-week state.
       input.acquisitionsRemaining=null; input.acquisitionsActiveFrom='';
       const window=planningWindow(input,date);
-      input.gameSchedule=await fetchGameSchedule(kv,profile.sport,window);
+      input.gameSchedule=await fetchGameSchedule(kv,profile.sport,window,{env});
       const report=await saveInSeasonReport(kv,profile.id,analyzeScheduleWaivers(input,profile,parseCsvObjects,date));
       outcome={status:'created',date:dateKey,reportId:report.id};
     }catch(e){outcome={status:'failed',date:dateKey,reason:e.message};}
@@ -1808,7 +1808,7 @@ async function runLineupAudit(env, kv, originUrl, profile, snapshot, txnScanStat
       }
     }
     try {
-      const sched = await fetchGameSchedule(kv, sport, { start: dates[0], end: dates[2], days: dates });
+      const sched = await fetchGameSchedule(kv, sport, { start: dates[0], end: dates[2], days: dates }, { env });
       for (const dateStr of dates) {
         const playing = [];
         for (const [teamCode, teamDates] of Object.entries(sched.teams || {})) {
@@ -2011,6 +2011,12 @@ async function runScheduledLeagueRefresh(env) {
       }
     }
   }
+  try {
+    const refresh = await advanceNbaSeasonRefresh(kv, { key: env.BALLDONTLIE_API_KEY, maxPages: 4 });
+    if (refresh.status !== "fresh") console.log({ event: "nba_schedule_refresh", ...refresh });
+  } catch (e) {
+    console.error({ event: "nba_schedule_refresh_failed", error: e.message });
+  }
 }
 __name(runScheduledLeagueRefresh, "runScheduledLeagueRefresh");
 // ---------- NBA PRESEASON PROJECTION SOURCES ----------
@@ -2018,32 +2024,7 @@ __name(runScheduledLeagueRefresh, "runScheduledLeagueRefresh");
 // ast, stl, blk, to, tpm, fgm?, fga?, ftm?, fta?}. League scoring and the blend
 // weights belong to the browser, exactly as for the NHL preseason feed.
 var NBA_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
-// Our embedded pool's team code -> ESPN's team slug, verified live 2026-12-11
-// against ESPN's own team list, Fantrax's public getPlayerIds feed, and a real
-// production Yahoo roster sync (leagueSnapshot:game-of-zones-dynasty); NBA.com's
-// own site blocked every request tried (Akamai 403), so it isn't a source here.
-// No source collides two different teams onto the same code -- only spelling/
-// length varies, and only for these seven -- so an identity map covers the rest.
-var NBA_TEAM_ESPN_SLUG = {
-  GSW: "gs", NOR: "no", NOP: "no", NO: "no", NYK: "ny", NY: "ny",
-  PHO: "phx", PHX: "phx", SAS: "sa", SA: "sa", UTH: "utah", UTA: "utah", WAS: "wsh", WSH: "wsh"
-};
-function nbaEspnSlug(team) {
-  const code = String(team || "").toUpperCase();
-  return NBA_TEAM_ESPN_SLUG[code] || code.toLowerCase();
-}
-__name(nbaEspnSlug, "nbaEspnSlug");
-async function nbaTeamSchedule(team) {
-  const slug = nbaEspnSlug(team);
-  const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams/${slug}/schedule`, { headers: { "User-Agent": NBA_UA } });
-  if (!r.ok) throw new Error(`ESPN schedule for ${team} returned ${r.status}`);
-  const data = await r.json();
-  const games = (data.events || []).map((e) => String(e.date || "").slice(0, 10)).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
-  if (!games.length) throw new Error(`ESPN returned no games for ${team} (slug ${slug})`);
-  return games;
-}
-__name(nbaTeamSchedule, "nbaTeamSchedule");
-// Full-season equivalent of nbaTeamSchedule, for NHL Lineup Budget. Distinct
+// Full-season equivalent of the NBA schedule cache, for NHL Lineup Budget. Distinct
 // from /api/nhl/schedule below, which is deliberately a short (<=21-day)
 // window for Add Radar/streaming decisions - club-schedule-season returns a
 // team's entire season in one call, same shape of need as NBA's per-team
@@ -2830,31 +2811,32 @@ var worker_default = {
           return J({ error: "NHL schedule fetch failed: " + e.message }, 502);
         }
       }
+      if (path === "/api/nba/schedule/refresh") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "POST") return J({ error: "method" }, 405);
+        let b = {};
+        try { b = await request.json(); } catch {}
+        const rawSeason = b.season ?? url.searchParams.get("season");
+        const parsedSeason = rawSeason != null && rawSeason !== "" ? Number(rawSeason) : NaN;
+        const season = Number.isInteger(parsedSeason) && parsedSeason >= 1946 && parsedSeason <= 2100 ? parsedSeason : currentNbaSeason();
+        const maxPages = Number(b.maxPages ?? url.searchParams.get("maxPages")) || 4;
+        const force = b.force === true || url.searchParams.get("force") === "1";
+        const result = await advanceNbaSeasonRefresh(kv, { key: env.BALLDONTLIE_API_KEY, season, maxPages, force });
+        return new Response(JSON.stringify(result), {
+          status: result.status === "error" ? 502 : 200,
+          headers: { "Content-Type": "application/json", "Cache-Control": "no-store" }
+        });
+      }
       if (path === "/api/nba/schedule") {
         if (request.method !== "GET") return J({ error: "method" }, 405);
-        // Each team's own cache entry is reused across every request that touches
-        // that team, not keyed to the full requested set -- a full NBA schedule
-        // changes rarely enough that a day-long cache is plenty, and per-team
-        // caching means two different rosters sharing a team only fetch it once.
+        // Reads from the shared BALLDONTLIE canonical season snapshot (24h fresh
+        // window, last-known-good fallback retained on outage/stale). Team code
+        // aliases are normalized by nba-schedule-source.js.
         const teams = [...new Set((url.searchParams.get("teams") || "").toUpperCase().split(",").map((t) => t.trim()).filter(Boolean))].slice(0, 30);
         if (!teams.length) return J({ error: "Pass ?teams=TEAM1,TEAM2,..." }, 400);
-        const errors = {};
-        const results = await Promise.all(teams.map(async (team) => {
-          const cacheKey = `nba:sched:${team}`;
-          const cached = await kv.get(cacheKey, { type: "json" });
-          if (cached) return [team, cached];
-          try {
-            const games = await nbaTeamSchedule(team);
-            await kv.put(cacheKey, JSON.stringify(games), { expirationTtl: 24 * 60 * 60 });
-            return [team, games];
-          } catch (e) {
-            errors[team] = e.message;
-            return [team, null];
-          }
-        }));
-        const out = { fetchedAt: new Date().toISOString(), teams: Object.fromEntries(results.filter(([, games]) => games)) };
-        if (Object.keys(errors).length) out.errors = errors;
-        return J(out, Object.keys(out.teams).length ? 200 : 502);
+        const { status, body } = await nbaTeamsScheduleResponse(kv, teams);
+        return J(body, status);
       }
       if (path === "/api/injuries") {
         if (request.method !== "GET") return J({ error: "method" }, 405);
@@ -3499,7 +3481,7 @@ var worker_default = {
                 input.rosterCsv='';input.availableCsv='';
               }
               const window = planningWindow(input);
-              input.gameSchedule = input.gameScheduleCsv?.trim() ? manualGameSchedule(csvMatrix(input.gameScheduleCsv), window) : await fetchGameSchedule(kv, profile.sport, window);
+              input.gameSchedule = input.gameScheduleCsv?.trim() ? manualGameSchedule(csvMatrix(input.gameScheduleCsv), window) : await fetchGameSchedule(kv, profile.sport, window, { env });
             }
             analysis=analyzeFaab(input,profile);
           } catch(e) { return J({error:e.message,fallback:'Check planning dates, roster slots and schedule coverage; paste schedule CSV if the live feed is unavailable.'},422); }
