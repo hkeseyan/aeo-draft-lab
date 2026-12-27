@@ -4,11 +4,15 @@ import worker from '../worker.js';
 // Accounts are off when GOOGLE_CLIENT_ID/SECRET are absent, which makes the
 // caller an admin — enough to reach the import route without a real session.
 const kv = { get: async () => null, put: async () => {}, delete: async () => {}, list: async () => ({ keys: [] }) };
-const env = { MOCKS: kv };
+// FANTRAX_API_KEY stands in for an approved multi-league key so the existing
+// behavior below can still be tested; the key-resolution/missing-key paths
+// get their own dedicated section at the end of this file.
+const env = { MOCKS: kv, FANTRAX_API_KEY: 'test-fantrax-key' };
 
 function stubFantrax(responses) {
   globalThis.fetch = async (url) => {
     const u = String(url);
+    assert.match(u, /[?&]apiKey=test-fantrax-key(&|$)/, 'every Fantrax call must carry the resolved apiKey: ' + u);
     const key = u.includes('getLeagueInfo') ? 'info' : u.includes('getTeamRosters') ? 'rosters' : u.includes('getPlayerIds') ? 'ids' : u.includes('getAdp') ? 'adp' : null;
     assert.ok(key, 'unexpected outbound request: ' + u);
     return { ok: true, status: 200, json: async () => responses[key] || {} };
@@ -144,5 +148,52 @@ stubFantrax({
 });
 body = await (await call('bare')).json();
 assert.equal(body.rosterPositions, null, 'missing constraints must not invent a position list');
+
+// ---- no API key configured anywhere: a clear local error, no network call ---
+globalThis.fetch = async (url) => { throw new Error('should never call Fantrax with no key resolved: ' + url); };
+const noKeyEnv = { MOCKS: kv };
+let noKeyRes = await worker.fetch(new Request('https://x.test/api/import/fantrax/anyid'), noKeyEnv, {});
+assert.equal(noKeyRes.status, 400);
+assert.match((await noKeyRes.json()).error, /No Fantrax API key configured/);
+noKeyRes = await worker.fetch(new Request('https://x.test/api/nhl/fantrax-adp'), noKeyEnv, {});
+assert.equal(noKeyRes.status, 400);
+assert.match((await noKeyRes.json()).error, /No Fantrax API key configured/);
+
+// ---- admin can set/clear a per-league key, stored separately from any public profile ---
+const keyStore = {};
+const authKv = {
+  get: async (k, opts) => { const v = keyStore[k]; return v == null ? null : (opts?.type === 'json' ? v : JSON.stringify(v)); },
+  put: async (k, v) => { keyStore[k] = JSON.parse(v); },
+  delete: async (k) => { delete keyStore[k]; },
+  list: async ({ prefix }) => ({ keys: Object.keys(keyStore).filter((k) => k.startsWith(prefix)).map((name) => ({ name })) })
+};
+const authEnv = { MOCKS: authKv };
+let putRes = await worker.fetch(new Request('https://x.test/api/fantrax-auth/single123', { method: 'PUT', body: JSON.stringify({ apiKey: 'solo-key' }) }), authEnv, {});
+assert.equal(putRes.status, 200);
+assert.equal((await putRes.json()).saved, true);
+
+// A per-league key takes priority over any global key, and is resolved even
+// with no FANTRAX_API_KEY secret configured at all (the single-league case).
+globalThis.fetch = async (url) => {
+  assert.match(String(url), /[?&]apiKey=solo-key(&|$)/, 'the per-league key must be used: ' + url);
+  return { ok: true, status: 200, json: async () => ({}) };
+};
+let importRes = await worker.fetch(new Request('https://x.test/api/import/fantrax/single123'), authEnv, {});
+assert.equal(importRes.status, 200);
+
+// The league-agnostic ADP call falls back to any already-issued single-league
+// key when no global multi-league key is configured yet, per Fantrax's own
+// docs (a single-league key also works for Retrieve Player Info/getAdp).
+globalThis.fetch = async (url) => {
+  assert.match(String(url), /[?&]apiKey=solo-key(&|$)/, 'ADP must fall back to an available single-league key: ' + url);
+  return { ok: true, status: 200, json: async () => ([]) };
+};
+let fallbackAdpRes = await worker.fetch(new Request('https://x.test/api/nhl/fantrax-adp'), authEnv, {});
+assert.equal(fallbackAdpRes.status, 200);
+
+let delRes = await worker.fetch(new Request('https://x.test/api/fantrax-auth/single123', { method: 'DELETE' }), authEnv, {});
+assert.equal(delRes.status, 200);
+assert.equal((await delRes.json()).deleted, true);
+assert.equal(keyStore['fantraxAuth:single123'], undefined, 'the per-league key is gone after delete');
 
 console.log('Fantrax import: all checks passed.');

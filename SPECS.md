@@ -10,10 +10,165 @@ features not yet reflected here — the user will bring those notes over from
 another device and they need to be merged in. Until then, treat this doc as
 incomplete, not final.
 
+## Management areas and navigation (2026-11-07)
+
+Navigation has four top-level areas with contextual pages underneath: **In-season** (Waiver Lab, Trade Lab, Roto standings, H2H matchups, applicable Add Radar); **Draft** (Draft Room, Teams & Keepers, Draft Trades, Mocks, Strategy Lab); **Commissioner** (Leagues, Members & dues, Data); **Tools** (Overview and the existing NFL Player Ranker). Trade Lab and H2H calculations are marked planned. Draft Trades remains the keeper/draft roster/pick editing tool; it is distinct from in-season trade analysis. Tools Overview provides explicit access to the NFL ranker while its additional-sport/community evolution remains future work.
+
+Roto projected standings now occupies its own In-season page, outside Draft Room, with the existing saved roster/GP/coverage state and an expandable category-priority control. Fresh signed-in visits start in In-season (Roto for roto leagues, Waiver Lab otherwise); guests keep Draft Room only. The browser remembers the selected area and per-league pages, retains the current area across league changes and chooses an applicable fallback there. League/page links and back/forward navigation are supported. Existing admin-only pages and removal of private guest DOM are preserved. Navigation changes never rewrite fantasy or projection state. See `docs/NAVIGATION.md`.
+
 ## Sports
 
+### Roto projected standings (2026-10-31)
+
+Every existing NBA/NHL rotisserie page now has a full-season capacity forecast with category standings points, counted GP, rostered bench replacement GP and unfilled position capacity. Position-legal matching selects the primary lineup; bench players share one GP budget across eligible positions and fill only the configured fraction of uncovered capacity (daily default 75%, weekly 50%). No free agents are invented. Percentages/ratios pool their proper exposure, ties split roto points, and lower-is-better categories reverse direction. All actual scoring categories count equally regardless of personal punts or TO draft weights. Empty groups remain unknown. Clicking a category header (or "Roto points") re-sorts every row by it, best first, so finding where a team ranks in any one category is just a click, not a scan.
+
+Use draft/mock rosters or load a separate, timestamped current Yahoo roster snapshot through the existing connection. This never replaces draft purchases or keepers. Missing projections and incomplete rosters are labeled. Expand player games to inspect each team's allocated starts, adjust projected GP while retaining per-game rates, or compare a bounded legal block of starts between two rostered players and see category/roto-point changes. Source/snapshot, coverage and GP assumptions persist privately per league and in configs/mocks. The former uncapped roster totals remain a collapsed reference for roto leagues.
+
+This full-season aggregate model is what weekly-lineup leagues (Fantrax) use
+permanently — a weekly lock has no daily congestion to simulate — and what
+daily leagues (Yahoo) fall back to until every rostered player's own team
+schedule has resolved. Once schedules resolve, Lineup Budget's day-by-day
+calendar simulation replaces the aggregate Bench Coverage % estimate for
+daily leagues, with specific dated injury-return scenarios layered on top;
+see "Lineup Budget" below for the full planning tool this table now sits
+inside. Unrostered replacement archetypes are designed but deferred. The
+category-driven core also supports future sports once their
+projection/league adapters exist; no new MLB product is claimed. See
+`docs/ROTO_FORECAST.md` for the original math and `FEEDBACK.md`'s
+2026-12-11 through 2026-12-25 entries for the planning-tool's design
+history.
+
+A **Current/Projection toggle** on the Distance-from-competition chart
+(`rotoDistCurrentData()`/`syncRotoCurrentData()` in `roto-ui.js`) can show
+actual season-to-date standings instead of the projection, synced live from
+Yahoo (`GET /api/yahoo/roto-current`, cached and re-exposed read-only via
+`GET /api/roto-current`). Yahoo's roto "Total Points" is the same
+rank-points-per-category sum `RotoForecast.standings()` already computes —
+confirmed from a real screenshot of a live Yahoo standings page — so
+"Current" mode needed no new ranking logic, just real per-team category
+totals fed through the already-tested `standings()` function. It falls back
+to Projection and says so plainly whenever live data isn't available,
+never silently relabeling a projected number as actual.
+
+**Every team's own season-long slot capacity is visible right in the main
+standings table**, not just the one team selected in Lineup Budget's player
+panel — each row's Unfilled cell also shows that team's own total capacity
+("of 820.0 GP cap"), with header tooltips explaining what Counted
+GP/Bench GP/Unfilled mean. `Unfilled` can never go negative for any team,
+rivals included — the allocator's own capacity constraint guarantees this
+identically for every team, the same `RotoForecast.projectTeam()` call run
+once per team — but before this, a rival's row showed a bare number with
+no reference to what capacity it was a gap from, so there was no way to
+confirm the guarantee held for a rival's own roster without switching
+Lineup Budget's single-team selector over to them.
+
+### Lineup Budget (2026-12-25)
+
+The Roto standings page's "Player games and lineup scenarios" panel is a
+full planning tool, not just a GP override. For each rostered player it
+shows **Remaining** (a hard cap auto-computed from that player's own
+team's real remaining schedule, through the fantasy league's own end date
+— not the NBA/NHL season's; a league profile's own `seasonEndDate`,
+editable in the Leagues tab, matters because some fantasy leagues end
+their regular season before the real one does), **Planned starts** (an
+editable number of those games to actually start him, separate from
+Remaining and clamped down automatically as real games get played — the
+originally stored intent is reinterpreted at read time, never overwritten,
+so it isn't lost if the cap changes again), **Counted GP** (what the
+lineup can actually use, including bench-fill), and **Bench fill GP** (the
+portion of Counted GP that came from backfill rather than a primary
+starting spot — still fully counted, never a discount). A "Max" button
+sets Planned starts to the full Remaining count but only fires on click,
+so it never silently overwrites a value already typed.
+
+**Two engines, chosen automatically, no mode for the user to pick.** The
+season-aggregate model described above is the fallback. Once every
+rostered player's team schedule has actually resolved (daily leagues only
+— Yahoo NBA/NHL roto), `RotoForecast.projectTeamByCalendar()` replaces it:
+the same priority-driven allocator runs once per real remaining calendar
+day against that day's real slot capacity, so "who's benched today" is an
+emergent property of real daily contention rather than a probabilistic
+guess, and a day with more scheduled players than slots simply caps at the
+slot count — exactly like it would for real, with no separate knob needed
+for high-volume-day crowding. Weekly-lineup leagues (Fantrax) keep their
+own correct model regardless, since there's no daily contention for a
+calendar sim to resolve there.
+
+**Category-specific row color** (`public/category-fit.js`,
+`CategoryFit.fitScores()`) replaced the original season-aggregate
+honored-games color (green/amber/red by whether a player's plan was
+actually honored by roster crowding) with a color that answers "is this
+player worth starting," scored against whichever categories this team's
+own standings race can still actually move — `category_gaps`' (see
+"League report" below) closest-opportunity and most-at-risk categories, an
+explainer line above the table naming exactly which ones for whichever
+team is being viewed, not just "mine." A category outside that contested
+set is already decided (safely ahead or hopelessly behind) and plays no
+part in the color, however good or bad a player is in it — the direct
+implementation of "Player A might be a better overall player, but if I'm
+racing for rebounds and FG% and don't need his assists, I'll start Player
+B instead." Per-category rate is z-scored within the roster's own position
+group (hockey skaters and goalies are never compared against each other);
+a ratio category (FG%, FT%, SV%) uses volume-weighted deviation from the
+roster's own current rate rather than the raw percentage alone, so a
+high-volume plus-shooter is rewarded and a high-volume below-average
+shooter is correctly penalized. The old honored-ratio signal is preserved
+as a ⚠ flag on the Counted GP cell instead of the row color.
+
+**Real-available-player waiver testing.** The existing "Bench instead /
+Favor" swap tool can target a real, currently-unowned player (the top 25
+by market value), not just someone already rostered — correctly scoped to
+actual ownership (a real Yahoo snapshot's own rosters when one is loaded,
+the local mock draft board otherwise). It simulates the real decision
+(drop the benched player, add the available one for N games) by re-running
+the same allocator on the augmented roster rather than inventing new math.
+Hypothetical category-archetype presets (e.g. "a rebounds/blocks/FG%
+specialist") remain a deferred future layer.
+
+**Quantified injury estimate.** A player already carrying some status
+badge gets a `(≈N missed by <date>)` indicator: `GET
+/api/injuries?sport=nba|nhl` pulls ESPN's public injuries feed (cached 4
+hours) and counts how many of that player's own remaining real scheduled
+dates fall before ESPN's `details.returnDate`. This is ESPN's own
+editorial estimate, not a medical one (a season-ending injury gets a far
+placeholder, a day-to-day case a near-term one), and the tooltip says so
+plainly, surfacing ESPN's own short comment for context.
+
+**NHL gets the same schedule-driven games cap as NBA**
+(`/api/nhl/team-schedule`, full-season per-team dates from the NHL public
+stats API's `club-schedule-season`), kept in a separate cache from NBA's
+own schedule store — team codes collide across sports (BOS is both the
+Celtics and the Bruins), so a league switch must never let one sport's
+cached dates answer for the other's team of the same code.
+
+### Roto progression & weekly note (2026-12-26)
+
+In **In-season → Roto standings**, the collapsible **Roto progression & weekly note** panel turns the current `RotoForecast` model, `CategoryGaps`, and `CategoryFit` into a deterministic, copyable weekly brief via the pure module `public/roto-progression.js` (`RotoProgression`, no AI model, no ambient browser state):
+
+- **Normalized on Me** (`normalizeToTeam`): shows each category alongside the league average, a signed `vs Avg` column (flipped for lower-is-better categories like TO/GAA so positive always means better than average), gap to pass the next team ahead, and cushion over the team behind.
+- **Cap pacing & streaming phase** (`pacingSummary`): reports used/total slot capacity, unfilled ("filler") games open, tight slots (≥95% used), open slots (>2 unfilled), and a deterministic pace phase (`over-cap`, `patient`, `ramp` for Jan–Mar, `push` within 35 days of `seasonEndDate`, `weekly`, or `balanced`).
+- **Sure starts & injured list** (`playerBuckets`): groups rostered players by `CategoryFit` tier with remaining scheduled games and planned/counted GP, and lists injured players with optional return-date/missed-game estimates when available.
+- **Filler target per-game profile** (`fillerTargetLine`): derived strictly from the team's own roster baselines (no hardcoded stat numbers) — contested counting categories target the roster's 75th percentile (25th for lower-is-better), uncontested categories hold the roster average, and ratio categories target the roster's pooled rate so filler starts do not dilute percentages.
+- **Copy weekly note**: plain-text summary ready to paste or hand off to a future scheduled report. Live per-position Yahoo games-used counters and reconciliation against prior-season spreadsheet formulas remain open. See `docs/ROTO_PROGRESSION.md`.
+
+### Game of Zones keeper auction (2026-10-27)
+
+NBA category draft pages offer per-category priority dropdowns: 0, 0.25, 0.5, 0.75, 1, 1.5 and 2. Defaults are 1 except TO at 0.25; zero is a hard punt. Draft-specific overrides are saved in setup and config/mock snapshots, reset on league switches, and immediately update personal category values, ranks, tiers and bids. Opponent market weights retain default category priorities. These preferences never alter the league's scoring or projected raw category totals. All nine signed contributions follow the same z-score weighting; FT receives no additional special markdown.
+
+Category analysis is visible in auctions as well as snake drafts. Game of Zones shows the existing color-coded own-team averages/totals plus six-team projected totals, ranks and roster counts. Percentages pool makes/attempts; turnovers reverse the good/bad direction. Auction player rows expose all nine colored category columns instead of a special FT warning. Current-roster totals are labeled as incomplete while rosters are filling.
+
+An admin can load official Yahoo auction results from the connected league directly in the auction room. The read-only route resolves team/player names and actual Yahoo salaries without altering mock purchases. Unknown costs remain unknown. API and OAuth paths run through the Worker before SPA navigation fallback, so sign-in links and callbacks reach the existing handlers.
+
+Game of Zones loads all six final keeper lists: 61 players / $759, leaving a pre-auction baseline of $441 for 47 spots. On October 31 the user confirmed the actual Yahoo roster is final: six teams, $200, **18 draftable spots (3 G / 3 F / 1 C / 3 Util = 10 starters plus eight bench)** and two IL, with the 82-game cap. The proposed extra C and bench were never added before the auction and are superseded. All nine actual roto standings categories count equally; TO at quarter weight is a personal valuation preference. The existing imported league is upgraded in place, preserving its ID, Yahoo connection, draft date and any valid six-team nomination order; no duplicate profile is added. `game-of-zones-2026` is the fallback when no matching current league exists.
+
+Murphy is finalized at $15; Ball Don't Lie's pre-auction baseline is $99 / 10 spots. Barnes is released; Sunny releases Powell, Davis and Zion; Mamba's 13 keepers cost $143. Versioned declarations override old keeper guesses once, with the previous setup backed up; subsequent sales and saved mocks persist. The independent roster-settings revision corrects finalized cloud profiles once without resetting purchases, keeper declarations, custom projections or category priorities. Historical mocks remain as saved. The entire available NBA pool appears with personal target, projected winning bid, stretch, category value, tier-drop labels and colored categories. Category-derived prices conserve the actual remaining cash across remaining roster slots; the opponent market is a separate ADP/category blend. Cade ranks above Giannis with the full FT penalty retained. NBA auctions use basketball eligibility and composite-position roster needs. No complex recommender or automatic scarcity bid escalator was added. See `docs/GAME_OF_ZONES_2026.md`.
+
+Planned in-season roto management is specified in `docs/NBA_PLAN.md`: actual games used and remaining by Yahoo cap group, legal schedule-based replacement starts, injury return scenarios, pooled category projections and marginal standings gains. Game of Zones prioritizes REB/BLK/FG% waiver improvements while preserving existing strengths. Injury-triggered recalculation, cap-pacing alerts and future mobile notifications are requirements, not currently operating features.
+
+The October 28 Game of Zones model review uses 403 fresh ESPN observations, verified injury windows and conservative role scenarios on the existing projection prior. Tiny performance samples are strongly shrunk; sustained minutes/attempt opportunities can move faster. Competitiveness 4/5 prioritizes current production, permits small keeper options for ascending players, and limits pure future stashes to 1% of budget. Roto fills short absences while reducing replacement credit for huge missed-season chunks. Tiers use only category contributions, shown in a narrow tier-only column with horizontal separators. Market perception affects estimated winning bids separately. Valuation-only migration preserves keeper declarations and recorded sales. See `docs/NBA_ROTO_REVIEW_2026-10-28.md`.
+
 The app serves more than one sport from one deployment. A league profile names its
-sport (`sport:'nfl'|'nhl'`, defaulting to `'nfl'` so every pre-existing football
+sport (`sport:'nfl'|'nhl'|'nba'`, defaulting to `'nfl'` so every pre-existing football
 profile keeps working untouched), and a **sport pack** in `SPORTS` supplies
 everything that used to be hardcoded football: the position list and colours, the
 tendency positions, the flex default, position aliases, the roster depth-cap rule,
@@ -49,15 +204,13 @@ as a flag on our projection, not a bargain. Players FantasyPros doesn't rank sor
 behind those it does, ordered by our projection, so the deep pool the Add Radar needs
 doesn't interleave with real draft picks.
 
-**My Rank (hockey).** The engine first computes a stable, intrinsic **raw model
-rank** from the active league settings. Because the current NHL component projection
-is still primarily a one-season baseline, the operational `My Rank` in points
-leagues temporarily uses platform ADP as a draft-safety anchor: the raw model may
-move ADP by at most 5 picks inside the top 25, 10 picks from 26-100, and 15 picks
-thereafter. The tooltip preserves the raw model rank and flags when a larger
-disagreement was capped. The projection column is labeled `2025 Proj` so its
-provenance is visible. Category formats do not use this points-market anchor; their
-My Rank remains category-native.
+**My Rank (hockey)** is the order of the model's value from the active league
+settings, nothing more. The temporary ADP guardrail (moves capped at ±5/10/15 picks
+in points leagues, ±6/15/25 in categories) was **removed on 2026-10-02** at the
+user's direction: My Rank is the order of a player's total value, and the model does
+no math on it. The usual caveat stands: the component projection is still mostly a
+one-season baseline, so a big gap from ADP on an older player is a question for the
+projection, not automatically a bargain.
 
 For **points leagues**, projected component stats are rescored through the active
 league's scoring settings. The model then estimates replacement at each position
@@ -82,9 +235,8 @@ settings and starts with no draft slot; the user sets it with "My slot".
   volume-weighted (saves above average, goals prevented), so a backup's small-sample
   rate cannot beat a workhorse. Goalie z-scores carry a damped team-share weight
   (`NHL_CAT_MODEL.goalieScale`, 1.15). My Rank is value over replacement at the
-  best eligible position plus a small multi-position bonus, then the same draft-safe
-  ADP guardrail as points leagues with wider caps (±6 inside the top 25, ±15 to 100,
-  ±25 beyond); the tooltip keeps the raw model rank.
+  best eligible position plus a small multi-position bonus; My Rank is the order of
+  that value (no ADP guardrail since 2026-10-02).
 - **Punts.** In category leagues the streaming sliders are replaced by one checkbox
   per category. A punted category is removed from category value, My Rank, the
   recommendation fit and the colour scales. Punting every goalie category drops
@@ -144,12 +296,296 @@ reports those settings instead of forcing one size. `public-points-league-2` /
 **Yahoo Prize H2H-Pts 141304** is the second official points league, inherits the
 same tested reference settings, places the user in slot 4, and starts with a blank
 192-pick board plus placeholder opponents until live team names/results arrive.
-Custom/bangers formats are imported rather than guessed. **TRAX50 Classic Draft (76)** is an official
+Custom/bangers formats are imported rather than guessed.
+
+**Yahoo NBA import (2026-10-17).** The Leagues tab's Yahoo card lists **NBA**
+leagues too; its sport dropdown starts on the active sport. An NBA league is
+built from its own Yahoo settings, not checked against a reference profile,
+because Yahoo NBA leagues vary.
+- **From the settings:** roster slots (BN → bench rounds, IL/IL+ → IR slots).
+  Scoring type: head → H2H categories, headpoint/point → points, roto → roto.
+- **Scoring:** categories from enabled, non-display-only stats; points values from
+  the stat modifiers.
+- **Draft:** time in Pacific and seconds per pick. Also read: weekly adds, playoff
+  start, and the league's own Yahoo eligibility sweep.
+- **Owners:** real team names in Yahoo's draft order, with the user's team
+  marked, once Yahoo has set the order. Until then, "Me" goes in the chosen slot.
+- **Warnings:** anything unmodelled (an auction draft, an unprojected stat or
+  category) is listed in the compare status.
+- **Worker:** `/api/yahoo/leagues?game=nba` lists NBA leagues, and
+  `/api/yahoo/league-settings` now also returns `teamList` and league `meta`.
+- **One click per league:** after **List my leagues**, each league has **Add to
+  Draft Lab** (or **Open** once it is in). Compare-first and troubleshooting sit
+  under an "Advanced" fold.
+- **Eligibility:** Yahoo's per-league positions name only that league's slots.
+  With no C slot, a centre reads "Util". The importer keeps base positions only,
+  and matches names without accents.
+- **Imported as built-ins (2026-10-17):**
+  - `yahoo-showtime-league`: Showtime League, no C slot, 4 Util, real draft order.
+  - `yahoo-exhibit-10`: Exhibit 10, 12 teams, no draft order yet.
+  - `yahoo-prize-roto-252068`: Yahoo Prize Roto 252068, Yahoo's default 9-cat roto
+    with the 82-game cap, no draft order yet.
+  
+  Both keep only the Yahoo positions the pool lacks.
+
+**TRAX50 Classic Draft (76)** is an official
 completed Fantrax board as well: 192 picks from the Fantrax results CSV, the user
 as Tkachuk Norris in slot 8. When a league carries a complete official board and
 its saved setup never seeded it (for example, mock picks saved earlier), the board
 wins in the Draft Room and in exposure; exposure also strips position qualifiers
 such as `Elias Pettersson (C)` from names.
+
+### Basketball (NBA)
+
+The `nba` sport pack (positions PG/SG/SF/PF/C), a 547-player 2026-27 pool and five
+league templates are built. Category leagues run on the shared category engine.
+The remaining NBA work is sequenced in `docs/NBA_PLAN.md`.
+
+**Composite roster slots.** One mechanism covers two cases:
+- Basketball rosters G (PG/SG), F (SF/PF) and Util (any) *alongside* the base
+  positions (Yahoo).
+- Fantrax Best Ball's G/F/C, like hockey's Fantrax F, *replaces* them.
+
+A sport pack's `slotGroups` names the positions a composite slot accepts, and
+`playerFillsPos()` / `rosterEligiblePositions()` read it. Hockey's F is
+`slotGroups.F=['C','LW','RW','F']`, with unchanged behaviour.
+- **F and C are separate positions.** A basketball centre does not fill F; a PF/C
+  fills both.
+- **What the board shows:** a player's own rostered positions, plus a composite
+  only where it stands in for a position the league doesn't roster. In a Yahoo
+  league Doncic shows PG/SG. In Best Ball he shows G and Towns shows F/C.
+- **Counting rostered players:** basketball counts a player into the first slot he
+  can still start in, own positions before composites (`slotCounting:'capacity'`).
+  A second PG/SG lands at SG.
+- **Depth caps:**
+  - A composite that sits beside its members is simply full once filled.
+  - One that replaces them is a real position.
+  - A league's own draft limits (`positionLimits`, Best Ball's 12 G / 12 F / 5 C)
+    override the default cap of starters + 2.
+- **No flat positional bonus anywhere.**
+
+**My Rank (basketball)** is simply the order of the player's total value to the
+user in this league. There is no ADP guardrail and no flat positional bonus, so a
+player can sit any distance from ADP, especially late (the user, 2026-10-01).
+- **Points leagues:** value is the projected season stat line rescored through the
+  league's own point values.
+- **Category leagues:** value is the category value described below.
+
+The tooltip names the projection sources. The league value column ("Preseason
+Proj" in points, "Cat" in categories) **sorts best-first** like ADP, ECR and My.
+
+**Projections: a raw-stat blend before league scoring.** The user's choice
+(2026-10-01) is Hashtag first plus two reliably available sources, preferring fast
+updates, with Sleeper/ESPN together at most 25%.
+- **Weights:** **Hashtag Basketball 50%, CBS Sports 25%, ESPN 25%**, re-weighted
+  over whichever sources carry a player. CBS replaced FantasyPros on 2026-10-13
+  ("for now", the user); it is free and publishes attempts.
+- **CBS is rate-only:** it projects near-full seasons (Luka 79 GP), so only its
+  per-game line counts, played over the games Hashtag and ESPN project. Its own
+  games count only for a player neither of them carries.
+- **Double-/triple-doubles:** Sleeper's per-game rates times games.
+- **Fallback:** players none of the three project use Sleeper's per-game
+  projection times estimated games.
+- **Embedded snapshot and live refresh:**
+  - The embedded pool is the 2026-10-13 blend.
+  - **Hashtag's show-All view became Premium-only in October** (a logged-out
+    visitor gets the top 30). The snapshot therefore uses Hashtag's 2026-10-01
+    show-All lines, with today's free top 30 refreshed over them. Those 30 had
+    barely moved in 12 days (2 small changes).
+  - `GET /api/nba/preseason-projections` re-fetches the three sources (six-hour KV
+    cache; a failing source is reported and skipped, and a gated Hashtag is named
+    as Premium-only).
+  - The page re-blends only when that pull includes a full Hashtag source (150+
+    rows). Without one, a re-blend would silently drop half the weight, so the
+    snapshot, which carries Hashtag, stays in force.
+  - The tooltip says whether a line is live or the snapshot.
+  - **2026-10-24 early-season pass:**
+    - Injury news cuts projected games.
+    - Half of Sleeper's projected-minutes moves are adopted.
+    - Unsigned free agents keep 30% of their games, and retired players go to 0.
+    - Early box scores change nothing: per-minute rates stay put.
+    - Rows keep their order across refreshes, so saved picks keep their players.
+    - A league added in the Leagues tab with an unedited copy of the built-in NBA pool refreshes along with the built-in profiles.
+- **Joins:** the player list is FantasyPros' rankings and ADP pages (542 deep),
+  joined on FantasyPros' player id. Projection sources join on name with a
+  team/position check and a short spelling-equivalence list (Alex/Alexandre Sarr,
+  Nic/Nicolas Claxton, Ron/Ronald Holland).
+- **Sanity filter:** an implausible source line (a 17% FG projection) is dropped.
+
+**Market and eligibility per platform:**
+- **`adp`** is Yahoo ADP from FantasyPros' ADP table. Fantrax leagues draft against
+  `fantrax_adp` (Fantrax's public `getAdp`) and Sleeper leagues against
+  `sleeper_adp`, both 2026-10-13 snapshots. Players a platform doesn't rank keep
+  Yahoo ADP.
+- **Positions:** Yahoo from Hashtag's Yahoo position setting, Fantrax from a live
+  Fantrax NBA league's `playerInfo`, Sleeper from Sleeper's player dictionary.
+  Yahoo and Fantrax disagree for about 100 players. The board header says which
+  source it shows.
+
+**Category value (H2H Categories and Rotisserie).**
+- **Z-scores:** each category is a z-score against the draftable population (every
+  roster spot), sized first by market ADP and then by model value.
+- **FG% and FT% are valued by volume:** makes above the draftable pool's rate on the
+  player's own attempts. 10 FTA a game at 88% outweighs 4 at 92%, 10 at 65% sinks a
+  team, and 1.5 at 65% barely registers. The draft-list colours for those two
+  columns use the same impact, not the bare percentage.
+- **Turnovers** count against, at **25% of a normal category** by default, as on
+  Hashtag (the user, 2026-10-02). At full weight they overrate low-usage players.
+  The punt box takes any category to 0. Per-league `categoryWeights` exist for
+  in-season tuning; the draft UI stays checkbox-only.
+- **H2H floor:** in H2H categories each category's z is floored at **−2** before
+  weighting, which is Hashtag's default H2H ranking. One lost weekly category is one
+  category, so an anchor flaw costs a lot but can't bury an elite player.
+  - Calibrated against Hashtag's own default list on 2026-10-02: Giannis 5th there
+    and here (19th without the floor), Edwards 8 vs 6, Trae 20 vs 19.
+  - Rotisserie keeps the full penalty.
+  - Minus-1 (dropping each player's worst category) was not adopted for the board.
+- **Roto fills missed games** (the user, 2026-10-17). Each game a player is
+  projected to miss below the games cap is valued as a game of replacement-level
+  play at his position, because the bench covers it. The cap is the league's own,
+  else 82, the schedule.
+  - Replacement line: the per-game line of the six best players outside the
+    draftable pool eligible at that position. A multi-position player gets the mean
+    of his positions' lines.
+  - Valuing runs in two stages. Two passes on raw totals find the pool and
+    replacement level; two more passes value the filled lines. The board's category
+    columns still show the player's own projection.
+  - How much is filled: **daily lineups 100%** (Yahoo roto, 82-game cap). **Weekly
+    lineups 50%** (TRAX50: no cap, the lineup locks for the week): halfway between
+    H2H, which fills nothing, and daily roto (`NBA_ROTO_FILL`).
+  - Players who sit back-to-backs get **nothing filled under weekly lineups**. In
+    a 4- or 5-game week he is a 3-game player in an active slot. The list is the
+    user's: Embiid and LeBron (`NBA_B2B_RESTERS`).
+  - Effect: daily roto lifts Embiid, Kyrie and Kawhi well above their H2H ranks.
+    In TRAX50, Kawhi went 35→22 and Kyrie 80→53, while Embiid fell 101→119 and
+    LeBron 55→76. The same player on fewer games is still worth less.
+  - H2H categories and points leagues are unchanged.
+- **Category value** is the weighted sum of the non-punted (floored) z-scores.
+  Position plays no part; category scarcity matters more (the user).
+- **Shared with hockey's engine:**
+  - one colour-scaled column per category on Best Available (whole-season totals,
+    percentages to three places);
+  - the "My projected categories" team table, with FG%/FT% pooled as makes over
+    attempts;
+  - punt checkboxes. Basketball shows these in that card because it has no
+    live-pick card yet.
+- **Punting still moves players:** punting FT% lifts Giannis and drops Curry,
+  checked in boot-smoke.
+
+**Live recommendations (basketball).** The "Who to pick now" card gives six players
+split by path rather than one list (the user, 2026-10-02).
+- **BEST VALUE:** the top of My Rank. Three in the first third of the draft, two in
+  the middle, one late; the sortable columns show the rest.
+- **Two BALANCE picks (categories):**
+  - They weight categories where the team is weak (per-player average standing
+    against the league, shrunk by how much of the roster is set).
+  - They drop categories the team leads or has effectively conceded.
+  - Labelled `<CAT> TIER DROP` when the best one likely left at the next turn is at
+    least 0.75 z worse, otherwise `BALANCE · <CAT>`.
+- **One to two BUILD picks:**
+  - `PUNT <CAT> OPTION`: a player poor in one of the team's weak categories but
+    strong elsewhere, valued without that category. Turnovers are never offered,
+    being soft-punted already.
+  - `OUT OF POSITION <CAT>`: a player whose best category usually comes from a
+    position group the roster already crowds.
+  - Otherwise `BUILD`, which leans into the team's strengths.
+- **Round 1:** the balance path shows the most balanced players and the build path
+  the anchor whose one flaw can be punted.
+- **In reach:** balance and build suggestions are limited to players the market
+  won't leave for the next turn.
+- **Basis:** this is a simplified form of Rosenof's H-scoring idea: emphasis follows
+  where the team stands, so punts emerge without being declared.
+- **Points leagues** are position-blind until the roster leans:
+  - From round 4, a base position with no eligible player gets `NEED <POS>`
+    suggestions, boosted 3% per round. Single-position players at a position the
+    roster already holds three of are marked `CROWDED` and held back. Coverage
+    counts full eligibility.
+  - Best Ball aims for about twice the counting slots by the end (8 G / 8 F / 4 C,
+    within its draft limits) and flags a position running behind that pace.
+  - Best-value suggestions always stay in plain value order.
+
+**Templates** (the public prize formats the user means to mock):
+
+| Profile | Settings source |
+|---|---|
+| `yahoo-nba-public-points`: Yahoo H2H Points | Yahoo's documented defaults at Public Prize size (12 teams): PG, SG, G, SF, PF, F, C, C, Util, Util; 3 BN; 3 IL; PTS 1 / REB 1.2 / AST 1.5 / STL 3 / BLK 3 / TO −1; daily; 4 adds a week |
+| `yahoo-nba-public-cat`: Yahoo H2H Categories | Same roster; Yahoo's nine categories (FG%, FT%, 3PTM, PTS, REB, AST, ST, BLK, TO) |
+| `yahoo-nba-public-roto`: Yahoo Rotisserie | Same nine; 82 games per position; no playoffs |
+| `fantrax-nba-best-ball`: Fantrax Best Ball | Confirmed 2026-27 rules (TRAX10): 12 teams, 20-round snake, G/F/C with 12/12/5 draft limits, top 4 G + 4 F + 2 C count each Mon–Sun period, **eligible only at a player's initial Fantrax primary position**, no moves; PTS 1 / REB 1.25 / AST 1.5 / STL 2 / BLK 2 / TO −1 |
+| `trax10-best-ball-5`: **TRAX10 Best Ball (5)**, the user's real league | Fantrax ID `2g9d05jbmuaop7st`; real team names in Fantrax's random draft order; slow draft from Sat Oct 3 10:00 AM PDT, 2 h per pick; prizes $100 / $10. Primary G/F/C for 332 pool players comes from the league's own `playerInfo` (`FANTRAX_NBA_BEST_BALL_PRIMARY`) |
+| `trax50-nba-classic-12`: **TRAX50 Classic Draft (12)**, Fantrax weekly roto (added 2026-10-17, not yet joined) | Fantrax ID `igipngyxmuhscxf5`, read from the league's public `getLeagueInfo`: 12 teams, 16-round snake, 45 sec per pick, draft Sat Oct 17 5:00 PM PDT; **8-cat roto with no turnovers** (PTS, REB, AST, ST, BLK, 3PTM, FG%, FT%); no games-played cap; active 4 G / 4 F / 1 C / 1 Flx (our Util), 6 reserves, no IR; 25 weekly Monday periods, the whole lineup locking five minutes before the period's first game; no trades; unlimited claims, 2-day rotating-priority waivers, then free agents first come first served; $50 entry, $370 / $120 / $50. Fantrax multi-position eligibility, which equals the pool's `fantrax_pos` collapsed to G/F/C for every pooled player; Fantrax ADP market. Owners are generic because only 10 of 12 teams had joined, so "My slot" sets the seat; `officialDraft` stays off until the user has drafted it |
+| `fantrax-nba-classic-h2h-points`: **Fantrax TRAX50 Classic H2H Points** (generic, added 2026-10-17) | The public $50 format, read from league `ffvbb7mbmuhrtn7v`'s `getLeagueInfo`. Same roster, draft, waivers and eligibility as TRAX50 roto (4 G / 4 F / 1 C / 1 Flx, 6 reserves, no IR, 16 rounds). Scoring PTS 1 / REB 1.25 / AST 1.5 / ST 2 / BLK 2 / TO −1. Weekly lineups, each player locking at his team's first game. 21 matchups; 7 (Cup knockouts) and 17 (All-Star) are two weeks. Stats end Apr 4. Playoffs are periods 19–21: top 6, reseeded, seeds 1–2 get a bye, two-week final Mar 22–Apr 4. Points-for breaks standings ties. $370 / $120 / $50, 3rd to the higher-scoring semi-final loser. My Rank is season league points; the playoff-week schedule is not weighted |
+| `sleeper-nba-lock-in`: Sleeper Lock-In (working setup) | Sleeper's documented default scoring; Lock-In rules recorded; Sleeper leagues are commissioner-configured, so the user's working roster is used: 9 starters (PG, SG, G, SF, PF, F, C, 2 Util), 6 bench, 1 IR; 12 teams assumed |
+
+Fantrax public settings come from any public league ID through the same API, as
+the two TRAX50 Classic templates did for roto and H2H Points.
+
+**Season totals or per game on Best Available (2026-10-17).** A "Stats" selector
+in the Best Available row, shown for NBA and NHL and remembered per browser,
+switches the list between season totals and per game.
+- Counting-stat columns divide by projected games. FG%/FT% and goalie GAA/SV% read
+  the same either way.
+- Colours rank against the per-game draftable population. FG%/FT% colour by volume
+  impact per game.
+- Column sorts follow the view.
+- In points leagues the Proj column becomes league points per game ("Proj / G").
+- It changes display and sorting only: category value and My Rank stay
+  season-based.
+
+**A Util or Flx slot is left off the board's position cell.** Every player can fill
+it, so it says nothing about him: a Fantrax Classic guard shows `G`, not `G/UTIL`.
+Composite slots that only some positions fill (G, F, hockey's Fantrax F) still show.
+
+**TRAX50 lineup and waiver rules (full rules text, 2026-10-17).**
+- **Lineup lock:** the whole lineup locks five minutes before the period's first
+  game. It is not a per-player lock.
+- **Waivers:** claims process at 10:00am ET. A player claimed and dropped within one
+  period goes straight to free agency.
+- **Can't Drop List:** Fantrax keeps one of elite players.
+- **League fill:** only a full league of 12 drafts. The order is set when the 12th
+  team joins; an unfilled league is dissolved and refunded.
+
+**Category value names turnovers only where they count.** A league without TO
+(TRAX50's 8-cat roto) has no turnover term and its My Rank note doesn't mention one.
+
+Best Ball and Lock-In are points formats with distinct ranking objectives. Best Ball
+leans toward weekly ceiling and depth. Sleeper Lock-In ranks by a single-game ceiling
+proxy from the existing NBA raw-stat projection blend: projected per-game mean plus
+a variance-weighted upside premium and estimated 40+/50+ bonus value. This is an
+explicit heuristic until game-log distributions are integrated; it is used only when
+the active points league has `lineupMode:'lockin'`. Future Sleeper Lock-In profiles
+use this objective while retaining their own scoring and roster settings.
+
+The joined Sleeper **Fantasy Basketball League** (`sleeper-nba-1417317310334578688`)
+uses 12 teams, 9 starters (PG, SG, G, SF, PF, F, C, 2 Util), 5 bench, and 1 IR.
+Its Lock-In mode is Sleeper's default for new NBA leagues, while its scoring is
+custom relative to Sleeper's commonly shown points example: PTS 0.5, REB 1, AST 1,
+STL/BLK 2, TO -1, 3PM 0.5, DD +1, TD +2, 40+/50+ +2 each, technical/flagrant -2.
+Missed shots and shooting percentages are not scored. The API league metadata says
+3 draft rounds, but the linked draft endpoint reports 14; the draft endpoint is
+used. Draft order is not assigned yet. Strategy therefore favors players with
+high single-game upside across scoring, rebounds, assists and stocks; pure scorers
+and three-point volume lose relative value, and scoring efficiency carries no direct
+penalty.
+
+**"My slot" on a real board.** When a profile's owners are real team names in a
+fixed (Fantrax-random) order and none of them is marked as the user, choosing a slot
+marks that team as the user's. It does not move a placeholder into someone else's
+seat.
+
+**Leagues tab lineup inputs follow the sport.** The starters editor used to list
+football positions only, so saving a hockey or basketball profile from the form
+replaced its lineup with an empty one. It now lists the edited profile's own sport
+slots (plus any the profile already carries, such as Fantrax hockey's F), and
+changing the Sport dropdown swaps in that sport's slots.
+
+**Not yet for basketball:**
+- Best Ball and Lock-In draft strategy (variance, weekly ceiling, games per week);
+- Add Radar and the schedule grid (needs an NBA schedule feed);
+- a Fantrax import that resolves NBA player names (the importer still reads the
+  NHL player dictionary);
+- Yahoo's own projections;
+- team logos.
 
 ## App shape
 
@@ -282,9 +718,46 @@ Available header states which source the position column is actually showing, an
 warns outright when no platform eligibility is loaded for the active league. A
 third-party guess must never be mistaken for the league's own truth.
 
+### League report (2026-11-29)
+A new In-season nav entry, visible for NBA roto auction leagues and any
+category-roto league with Roto standings available (not NBA-only), surfaces
+the kind of analysis that used to mean manually asking across a chat
+session for Game of Zones — as pure, tested engine modules rather than
+one-off answers:
+
+- **`auction_review`** (`public/auction-review.js`): price vs. value by
+  team, bargains/overpays ranked by surplus, tested against the real Game
+  of Zones 2026 purchase totals. Auto-loads from the public,
+  scheduled-refresh auction-results cache (no admin click required) and
+  falls back to a provisional market-dollar curve when a player has no
+  sourced value.
+- **`category_gaps`** (`public/category-gaps.js`): for whichever team is
+  being viewed, the real gap-to-pass the team ahead and cushion before
+  losing a point to the team behind, per category, tie-aware, using
+  `RotoForecast.standings()`'s own point math rather than a hand-rolled
+  approximation. `closestOpportunities()`/`mostAtRisk()` surface the
+  categories actually worth chasing or defending right now — the same
+  selection Lineup Budget's category-fit row color reuses (see "Lineup
+  Budget" above).
+- **`trade_partners`** (`public/trade-partners.js`): two-sided
+  complementary-fit scoring between every other team and the viewed team's
+  own category strengths/weaknesses, ranked, with no fabricated edge on a
+  tie.
+- **`keeper_analysis`** (`public/keeper-analysis.js`): keeper-price-formula
+  validation against real keeper costs, with a surplus-reuse cross-check —
+  built and tested, but **not yet wired into any UI**.
+
+The page also shows a sortable copy of the Roto standings table itself.
+Still open: porting `rotoForecastInput()` (the roster→RotoForecast-input
+assembly, today callable only from `public/index.html`'s global page
+state) so it's server/tool-callable rather than browser-only — a
+prerequisite for exposing any of this through the MCP assistant bridge.
+See `FEEDBACK.md`'s 2026-11-29 entry for the fuller architecture plan
+(`docs/ASSISTANT_ARCHITECTURE.md`).
+
 ### Add Radar
-Only shown for sports with daily lineups (hockey today; basketball and baseball
-later) and hidden entirely in guest mode. A daily pickup shortlist built from **our
+Only shown for sports whose pack sets `addRadar` and has a schedule source (hockey
+today; basketball has daily lineups but no NBA schedule feed yet, so it stays hidden) and hidden entirely in guest mode. A daily pickup shortlist built from **our
 own logic rather than a republished waiver list**: every player is scored on how many
 games their team plays in a chosen window and how many of those fall on a **light
 night** (few teams playing league-wide, so a bench slot is actually free to start
@@ -309,11 +782,30 @@ empty window and jumps to the season opener rather than showing a blank table.
 
 ### FAAB Lab
 
-League-specific in-season management for guillotine waivers. The page stores the user's current FAAB, teams alive, risk/discipline setting, roster and available-player pool. A normalized league snapshot sits in front of providers so FAAB and future lineup/waiver/trade/roster modules consume one schema instead of provider-specific payloads. Yahoo is preferred for authoritative ownership and the complete waiver pool. A privately stored FantasyPros MyPlaybook league key provides fallback roster/lineup data plus weekly projections, injuries, opponents, ECR, and schedule context. The last good snapshot and manual CSV remain available when a provider is late or unavailable. Each recommendation keeps four separate concepts visible: independent fair value, the exact recommended bid for this roster, the projected winning market bid, and the stretch/absolute maximum.
+League-specific in-season management for guillotine waivers. The page stores the user's current FAAB, teams alive, risk/discipline setting, roster and available-player pool. A normalized league snapshot sits in front of providers so FAAB and future lineup/waiver/trade/roster modules consume one schema instead of provider-specific payloads. Yahoo is preferred for authoritative ownership and the complete waiver pool. A privately stored FantasyPros MyPlaybook league key provides fallback roster/lineup data plus weekly projections, injuries, opponents, ECR, and schedule context. The last good snapshot and manual CSV remain available when a provider is late or unavailable. Each recommendation keeps six separate concepts visible: independent fair value, the exact suggested bid for this roster, the competitive market, the projected winning bid, the outlier-winner band, and the stretch/absolute maximum.
 
-The deterministic engine accounts for optimal-lineup improvement, the current player displaced, immediate weekly projection, rest-of-season/endgame tier, role certainty, upcoming-schedule grade, candidate injury/bye availability, teammate-driven opportunity, position scarcity, league size, season phase, and remaining user budget. Market priors are versioned (`off-with-their-heads-2025-plus-2026-09-16`) and distinguish the 18-team league from the 12-team league. Projected winning bids currently use opening-budget shares rather than pretending competitor remaining balances are known; that limitation is stated in every report and is the next planned calibration input.
+The deterministic engine accounts for optimal-lineup improvement, the current player displaced, immediate weekly projection, rest-of-season/endgame tier, role certainty, upcoming-schedule grade, candidate injury/bye availability, teammate-driven opportunity, position scarcity, league size, season phase, and remaining user budget. Market priors are versioned (`off-with-their-heads-through-2026-09-30-v2`) and contain 22 preserved bid-stack observations split between the 18-team and 12-team leagues. The model exposes the next-highest competitive bid separately from the actual/outlier winner, prefers same-player history when a previously auctioned player returns, and uses Yahoo competitor FAAB balances when available. Per-player manager targets, maximums, passes, notes, and primary/backup drop ladders are authoritative over the roster-value recommendation without hiding the independent market estimate.
+
+Yahoo source sync pages through current waivers and free agents, reads the latest drop/commissioner transactions, identifies the eliminated roster as a same-team batch of at least three recent drops, and puts that batch ahead of the rest of the available pool. Tuesday automation will not create a new report from a stale saved pool. Scheduled outcomes are persisted as created/skipped/failed and can retry through 5:00am Pacific if Yahoo releases the eliminated roster after the 1:00am attempt. Full operating instructions and the preserved lessons are in `docs/FAAB_AUTOMATION.md`.
 
 Inputs live at `GET/PUT /api/inseason/state`; reports are created/listed/read through `/api/inseason/reports` and retain the latest 30 index entries per user/league. Source configuration and manual refresh use `/api/data-sources` and `/api/data-sources/sync`; the normalized read model is `GET /api/league-data`. Provider credentials/keys are stored in separate KV records and are not echoed back to the client. Cloudflare cron refreshes configured league sources every four hours, and also runs at both UTC hours that may correspond to Tuesday 1:00am Pacific. The FAAB path performs a timezone and idempotency check so exactly one report runs across PDT/PST. The UI generates an 18-week recurring `.ics` reminder. `/api/inseason/email` and scheduled delivery use Resend only when `RESEND_API_KEY` and `FAAB_REPORT_FROM` are configured.
+
+### Injury status in the pickup planners
+
+`player-status.js` decides what a status means for every sport. **Out:** `O`, `OUT`, `INJ`, `OFS`, `SUSP`, `NA`, `LTIR`, and `IR`, `IL`, `PUP` or `NFI` with any suffix. **Questionable:** `Q`, `D`, `DTD`, `GTD`. The football planner gives an out player no points this week and lowers bids for out and questionable pickups. The hockey and basketball planner gives an out player no usable games in the whole planning window and lists an out pickup as an injury watch. The exception is a basketball `O`, which Yahoo uses for one missed game and for long absences alike: those games still count and the reason says to check the return news. This is a stopgap until short absences are modelled (see FEEDBACK.md).
+
+### Stuck-IR check
+
+Every scheduled refresh records, for each Yahoo league it covers (football, hockey, basketball), any player who sits in an `IR`, `IR+`, `IL` or `IL+` slot but no longer qualifies for it. **It sends nothing** (emails removed 2026-12-25): leaving a player there is often the user's plan, and it only matters when a pickup is worth its drops. Plain code, no AI model, and it never changes a roster. Logic is in `ir-alerts.js`; `runIrCheck` in `worker.js` saves the result to `irCheck:<league>`, shown as `irCheck` in the admin-only `GET /api/data-sources`.
+
+- **Deciding.** Yahoo's own eligibility decides: `eligible_positions` contains the IR-type slot only while a player qualifies. Rows keep that in `ir_eligible_positions` (null = Yahoo sent no positions), and `pos` is unchanged. An IR+/IL+ slot also accepts an IR/IL-eligible player. If nobody on the roster or in the player pool is listed as IR-eligible, Yahoo is treated as not having sent it. Missing eligibility, or eligibility that contradicts the injury status, sets `uncertain` with the reason. A player on an injury list whose eligibility Yahoo did not send is saved as `unverified`.
+- **Injury status.** `status` is Yahoo's injury status, or the waiver flag (`W`/`FA`) for a healthy available player. `injury_status` is the same without that fallback. Yahoo's keeper flag (`is_keeper.status`) no longer overwrites either.
+- **Not checked.** If Yahoo fails, returns no roster, or the snapshot fell back to a saved or FantasyPros roster, the result is `not_checked` with a reason. Open entries stay open.
+- **Not covered:** the `NA` slot, and leagues whose profile has no Yahoo league ID.
+
+### Dated football copies
+
+After each scheduled refresh of a football league, `football-copies.js` saves the roster, available players and last 50 transactions to `footballCopy:<league>:<ISO time>`, only when one of them changed. `footballCopyLatest:<league>` holds the hashes it compares. A part Yahoo did not return live is saved as null and never counts as a change. Copies are not deleted automatically.
 
 ### Waiver ticket workflow
 
@@ -500,7 +992,16 @@ unchanged), superflex flag, starting lineup + flex eligibility, max
 keepers, keeper-cost type (round/dollar), draft/keeper dates, owners, draft
 order (`ownerSlot`), locked/known keepers, the roster data (`rostersRaw`,
 pipe-delimited `owner|player|drafted_round|keeper_round`), and the player
-pool CSV (`playersCsv`).
+pool CSV (`playersCsv`), plus a `seasonEndDate` (when this fantasy
+league's own regular season ends — not necessarily the real sport's — used
+by Lineup Budget to cap a player's remaining real schedule at the right
+boundary) and a `mock` flag marking a practice/mock league with no real
+stakes. A mock league is hidden from the header's league switcher by
+default; a "Mocks" toggle there (a per-browser preference, not synced)
+shows them in a separate `<optgroup>`, kept visually apart from real
+leagues rather than mixed into one flat list. The league currently active
+never disappears from the switcher, even if it's a mock one and the
+toggle is off.
 
 **League type** (`leagueType`, separate from `draftType`): `keeper` (default)
 — today's model, pick up to `maxKeepers` at a per-player cost round, opt-in
@@ -693,3 +1194,88 @@ posture for a hostile viewer.
 
 See `CLAUDE.md` for the Worker/KV architecture — not a feature spec concern,
 kept there to avoid duplication.
+
+# NHL/NBA schedule-aware Waiver Lab (2026-10-11)
+
+NHL and NBA reports use a schedule planner instead of the NFL guillotine pricing engine. Sunday defaults to the upcoming Monday–Sunday; weekdays default to the remaining local Pacific week. Users can choose either window or a custom range (up to 21 days).
+
+The report first fits the roster into the league’s positional starter slots for each day, using supplied lineup_priority, per-game points, then ROS rank as fallback. Multi-position players can be reassigned but never counted twice. NHL F/D/G and NBA PG/SG/SF/PF/C/G/F/UTIL slots are supported. Points rates use supplied fppg or the embedded raw-stat projection rescored through league scoring and divided by projected games. These remain the existing projection inputs, not fresh news-aware forecasts.
+
+Only explicitly dead, replaceable or conditional roster players appear as drop candidates, sorted by fewest usable starts. Protected/unclassified players are never automatic cuts. Conditional cuts require the incoming player’s supplied ROS rank to be better. The add/drop simulation recomputes the full roster and reports candidate usable dates, net starting games and net points when both rosters have complete points inputs. Open roster capacity needs no drop. Each candidate is an independent alternative, not a simultaneous claim plan; rerun after a successful add.
+
+Continuous waivers require a first scoring date after host processing/lineup locks (global acquisitionsActiveFrom or per-player available_from). Games before that date do not count for the incoming player; outgoing players retain those earlier games. The league’s submission deadline is separate. Known zero acquisitions remaining blocks claims; an unknown weekly add balance is flagged. NHL/NBA FAAB bids are entered manually, not copied from NFL calibration. Tickets preserve the planning range, effective date and usable dates.
+
+Weekly lineups select one roster for the whole period rather than cycling by day. Current locked lineups are not inferred, so weekly tickets require a next-week plan and acquisition by the period start. Lock-In/Best Ball are explicitly unsupported by this planner. Category/Roto reports are usable-game opportunity reports; matchup category needs, goalie minimums, rate-stat effects and season games caps still require review. NHL goalie team games are shown as schedule context only; explicit start_dates are required for usable goalie starts. IR/IL and out statuses exclude current playing opportunity, without inventing a recovery date.
+
+Schedules use the NHL regular-season API and an NBA CDN adapter that excludes non-regular-season IDs. The NBA adapter is fixture-tested; live access returned 403 in this development environment and must be verified in the Worker. A manual date,team CSV fallback requires every date, with blank-team rows for off days. Incomplete/failed feeds stop report creation rather than producing a zero-game ranking. Cached feeds expire after six hours.
+
+Optional per-league sportsScheduleEnabled runs a fresh Sunday 9am Pacific report; the former Tuesday schedule checkbox is not inherited. Sunday cron covers both DST offsets, with local-time gating and daily idempotency. Existing NFL Tuesday guillotine processing remains unchanged. On-demand remaining-week calculation is available from the same tab. Calendar exports use Sunday planning for NHL/NBA and Tuesday for NFL. This feature creates reports/draft tickets and does not submit host transactions.
+
+# Roster-first waiver refinement (2026-10-11)
+
+Schedule planner version 2 defaults to Sunday claims for the upcoming Monday–Sunday, including the current Monday when opened after midnight. Remaining-week/custom windows remain explicit options. Sunday effective dates default to that Monday; the host cutoff still requires review. Older saved reports are labeled for recalculation.
+
+Candidate usable-game counts are computed from positional lineup fit even when there is no permitted cut; `netGames` is null and the transaction remains unresolved until a drop/open roster slot exists. Unknown goalie starts are null, not false zeros. Yahoo sync retains its eligible_positions list instead of only display_position. Daily reports expose assignments and the full roster's date-by-date start/bench status; roster hold/drop dispositions are editable in the report.
+
+For Yahoo NHL 135526, manager-confirmed defaults protect Stone, Seider, Karlsson, Theodore, Forsberg, Matthews, Kucherov and Gibson. Gibson is a team-specific goalie-depth hold, not a universal player classification. Thomas Novak, Egor Chinakhov and Josh Doan default to schedule-dependent replacement candidates. Explicit per-league rosterPreferences can change those defaults. IR/IL occupants remain protected from streaming cuts and do not consume an active-lineup slot.
+
+Guaranteed starts, contingent bench games and their dates are separate. Contingent games carry provisional 0.1 option credit; this does not inflate guaranteed starts or points. One-slot streamer ranking adds a provisional 0.15 preference per usable Monday/Tuesday game. The weekly acquisition budget shows initial versus follow-up adds for the selected number of streaming slots, with an explicit assumption when the remaining balance is unknown. Keeping an already-rostered Monday streamer costs no add; next-leg alternatives can preserve its early game and replace it afterward for one add. These alternatives are mutually competing, not a complete executable weekly claim chain; host deadlines and recalc remain necessary.
+
+Targets are grouped into schedule-independent long-term adds, schedule streamers, longer-term watch targets, injured/IR watch, and excluded pickups. Manager targetPreferences override the provisional high-ownership/established-value core heuristic (95% ownership, pool ROS rank ≤60 and ADP ≤75). Ownership alone does not designate a core add. Long-term priority can remain relevant with zero immediate starts but still needs a legal roster path. Crosby has a season-scoped explicit manager preference; this is not a claim that rebound, current line assignment or shooting regression was modeled.
+
+Q/DTD players are assumed to play. Definite OUT/IR players are not immediate streaming adds. Reviewed, confirmed season-ending evidence excludes a player regardless of stale ownership/ranks or target preference. Shesterkin's 2026–27 exclusion has NHL.com evidence and a checked date; contexts expire by season and can receive newer per-league playerContext entries. Other targets explicitly show when recent injury news was not independently checked. This is reviewed context plus host statuses, not an automated complete NHL news feed. Temporary injuries remain in a separate longer-term/IR watch lane with return-news/capacity review.
+
+Later valuation work: league/team-specific ROS value, line/PP deployment, ice time, shot volume, shooting percentage versus a stabilized baseline, confirmed recovery dates, joint multi-slot streaming sequences and acquisition-budget optimization.
+
+# Decision reasoning reference (2026-10-11)
+
+`docs/WAIVER_DECISION_LOGIC.md` preserves the manager's reusable rationale and counterfactual acceptance cases. Named hold/drop examples are temporary supervised labels. Future valuation must distinguish intrinsic ROS value from team holding value, account for positional shortage and reliable goalie volume, and reevaluate conditional holds as injured teammates return. The existing confirmed-season-out exclusion is player-independent; tests include previously unknown 99%-owned core targets plus a temporary IR case. Dynamic value/role protection and comprehensive news ingestion are not yet implemented and must not be presented as learned behavior.
+
+
+
+## Yahoo NHL live waiver snapshot export (November 2026)
+
+In-season → Waiver Lab → League data sources shows **Yahoo NHL: verified live waiver snapshot** for a selected Yahoo hockey league. It reuses the existing private Yahoo OAuth grant; no parallel token store, claim write API, or new provider credentials. The owner clicks **Refresh live Yahoo + prepare export**, then **Copy JSON** or **Download JSON** to share current league information with the fantasy assistant.
+
+- `POST /api/yahoo/hockey-waiver-export?league=<draft-lab-id>` performs a Yahoo refresh and returns a versioned, read-only JSON document. A `GET` returns only the previous cached export with an explicit `cached=true` and `freshForCurrentRequest=false`; GET never refreshes silently.
+- The export includes the Yahoo league key, scoring type, exact stat categories and point modifiers, roster positions, waiver rule fields, user's identified team, current roster with selected Yahoo positions, available waiver and free-agent player lists with availability status, own/competitor FAAB balances if exposed, source timestamps, and pool coverage warnings.
+- NHL pools request up to 200 waiver-eligible and 200 free-agent players, ordered by Yahoo ownership, with a visible truncation warning at the cap. This is a candidate discovery pool, **not guaranteed complete**. Waiver eligibility/injury flags, roster/player positions, and source freshness must be kept distinct.
+- Do **not** issue a live export when Yahoo fails or either roster or pool is a historical fallback; return an error instead. A cached export is marked cached and must not be presented as a new read.
+- The route requires admin permissions and enabled authentication (Google accounts or `AUTH_TOKEN`). Tokens and Yahoo OAuth credentials are never included in the export; the export is not anonymously link-shared.
+- This is a private export handoff for ChatGPT. The current ChatGPT conversation does **not** automatically acquire app-session cookies, so using the result here still requires pasting/uploading the copied JSON or an explicit separately authorized connector. Never put private league payloads into the public GitHub repository.
+- It **does not** establish how many weekly adds remain, read pending claims/future-day lineups, execute add/drop transactions, or prove projected goalie starts. Those require separate verified data or manager review before final waiver submission.
+
+
+## ChatGPT direct Yahoo NHL roster and waiver access (2026-11-30)
+
+The existing private Draft Lab MCP server at `/mcp` now supports **scoped, read-only roster access** in addition to pending trades. It reuses the **same Yahoo OAuth credentials** already held by Draft Lab. Google sign-in and an explicit ChatGPT OAuth consent remain mandatory; the user must reauthorize to grant the new scope. No Yahoo API tokens are disclosed to ChatGPT.
+
+### MCP OAuth scopes and tools
+
+- `trades:read`: `list_yahoo_leagues`, `get_pending_trades`. Older trade-only tokens remain valid for trades but **cannot** call the hockey tool.
+- `rosters:read`: `list_yahoo_leagues`, `get_yahoo_hockey_snapshot`. Hockey-only tokens cannot read pending trades.
+- Tokens with both scopes see all three read-only tools. The official ChatGPT OAuth client remains the sole permitted client; authorization/refresh retain the scopes actually consented. No write methods are exposed.
+
+Call `get_yahoo_hockey_snapshot({league:"public-points-league-1",view:"roster"})` for a fresh Yahoo NHL roster and actual scoring/roster rules, or `view:"waivers"` for the roster plus available players. League slugs can be discovered with `list_yahoo_leagues`; the other Yahoo prize examples are `public-points-league-2` and `yahoo-prize-cat-3175`. The default `refresh:true` **always** requests a live Yahoo snapshot and fails on Yahoo errors; `refresh:false` returns an explicitly marked cached export, never a silently substituted current roster. Waiver player output supports `available_status` (`all`, `W`, `FA`), `offset`, and `limit` (max 200) for manageable assistant calls. Yahoo discovery itself caps each status at 200, with truncation flags and source timestamps.
+
+The tool is read-only: no add/drop transaction, trade execution or lineup writes. It does not assert which queued claims are already submitted, remaining weekly acquisitions or confirmed goalie starts. After any transaction, validate the updated roster and next 2–3 days of lineups directly in Yahoo.
+
+The private ChatGPT plugin previously named `aeo-draft-lab-trades` should be updated (not cloned) to request both scopes, expose a hockey-waiver skill and explain required reauthorization. Repository code deployment and plugin release are separate; verify both independently.
+
+## Injury status log (added 2026-12-25)
+
+A quiet record of when Yahoo changes a player's injury status. It measures how
+quickly Yahoo updates; it never sends an alert and has no screen in the app.
+
+- **When:** :05, :20, :35 and :50, from 5:05am to 11:50pm Pacific. Nothing overnight.
+- **Who:** every player on the connected Yahoo account's NBA and NHL teams, read in
+  one request. A player on several teams counts once.
+- **What it keeps:** each change of status or injury note, with the time it was
+  first seen and the time of the last check before it, so the change happened between
+  the two. Three weeks of changes, at most 2,000. A pickup, a drop or the first
+  read is not a change.
+- **Failures:** a failed read, or a sport that suddenly comes back empty, is counted
+  and leaves the last statuses alone. The next change then shows a wider window.
+- **Where:** `injury-log.js`, saved under the `injuryLog` key, read by the admin at
+  `GET /api/injury-log`. Its schedule in `wrangler.toml` must match
+  `INJURY_LOG_CRON`; it runs alone, without the four-hour league refresh.

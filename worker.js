@@ -1,3 +1,12 @@
+import { analyzeScheduleWaivers, planningWindow, localDate } from './waiver-planner.js';
+import { fetchGameSchedule, manualGameSchedule } from './waiver-schedules.js';
+import { buildYahooHockeyWaiverExport } from './yahoo-hockey-export.js';
+import { normalizeYahooPendingTrades } from './yahoo-pending-trades.js';
+import { IR_SLOTS, nextIrState } from './ir-alerts.js';
+import { INJURY_LOG_CRON, INJURY_LOG_KEY, INJURY_LOG_SPORTS, isInjuryLogTime, nextInjuryLog } from './injury-log.js';
+import { buildFootballCopy } from './football-copies.js';
+import { playerAvailability } from './player-status.js';
+import { handleDraftLabMcp, readMcpReturn, clearMcpReturnCookie } from './draft-lab-mcp.js';
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 
@@ -33,13 +42,112 @@ var inSeasonTicketsKey = /* @__PURE__ */ __name((lg) => `inseasonTickets:${lg}`,
 var inSeasonTicketKey = /* @__PURE__ */ __name((lg, id) => `inseasonTicket:${lg}:${id}`, "inSeasonTicketKey");
 var leagueSourceConfigKey = /* @__PURE__ */ __name((lg) => `leagueSource:${lg}`, "leagueSourceConfigKey");
 var leagueSnapshotKey = /* @__PURE__ */ __name((lg) => `leagueSnapshot:${lg}`, "leagueSnapshotKey");
-var FAAB_CALIBRATION_VERSION = "off-with-their-heads-2025-plus-2026-09-16";
+var irCheckKey = /* @__PURE__ */ __name((lg) => `irCheck:${lg}`, "irCheckKey");
+var footballCopyKey = /* @__PURE__ */ __name((lg, savedAt) => `footballCopy:${lg}:${savedAt}`, "footballCopyKey");
+var footballCopyLatestKey = /* @__PURE__ */ __name((lg) => `footballCopyLatest:${lg}`, "footballCopyLatestKey");
+var auctionResultsKey = /* @__PURE__ */ __name((lg) => `auctionResults:${lg}`, "auctionResultsKey");
+var rotoCurrentKey = /* @__PURE__ */ __name((lg) => `rotoCurrent:${lg}`, "rotoCurrentKey");
+// Fantrax's public fxea/general API started requiring an API key (not needed as
+// of 2026-09-27, confirmed required as of 2026-12-24). A single-league key is
+// scoped to one real Fantrax league - not a Draft Lab profile id, since the
+// import route needs to resolve a key before any Draft Lab profile exists yet
+// - stored under the real Fantrax league id it was issued for. A multiple-
+// league key (env.FANTRAX_API_KEY) works for any league, and for the two
+// calls (getPlayerIds/getAdp) that aren't scoped to a league at all.
+var fantraxAuthKey = /* @__PURE__ */ __name((fxId) => `fantraxAuth:${fxId}`, "fantraxAuthKey");
+var FANTRAX_UA = "AEO-Draft-Lab/1.0 (+https://aeo-draft-lab.hkeseyan.workers.dev)";
+async function fantraxApiKeyFor(kv, env, fxId) {
+  if (fxId) {
+    const perLeague = await kv.get(fantraxAuthKey(fxId), { type: "json" });
+    if (perLeague && perLeague.apiKey) return perLeague.apiKey;
+  }
+  if (env.FANTRAX_API_KEY) return env.FANTRAX_API_KEY;
+  // No global key yet - any already-issued single-league key also works for
+  // the two league-agnostic calls (getPlayerIds/getAdp) per Fantrax's own
+  // docs, and is at least worth trying for a league-specific call too.
+  const list = await kv.list({ prefix: "fantraxAuth:" });
+  for (const k of list.keys) {
+    const v = await kv.get(k.name, { type: "json" });
+    if (v && v.apiKey) return v.apiKey;
+  }
+  return null;
+}
+__name(fantraxApiKeyFor, "fantraxApiKeyFor");
+function fantraxUrl(base, params, apiKey) {
+  const usp = new URLSearchParams(params);
+  usp.set("apiKey", apiKey);
+  return `${base}?${usp.toString()}`;
+}
+__name(fantraxUrl, "fantraxUrl");
+var rankingsKey = /* @__PURE__ */ __name((sport) => `rankings:${sport}`, "rankingsKey");
+var faabCalibrationKey = /* @__PURE__ */ __name((lg) => `faabCalibration:${lg}`, "faabCalibrationKey");
+var FAAB_CALIBRATION_VERSION = "off-with-their-heads-through-2026-09-30-v2";
+// The preserved bid stacks are observations, not universal price rules. Keeping
+// the winner and the lower stack separate lets the model distinguish a broadly
+// competitive market from one manager's outlier bid.
+var FAAB_CALIBRATION_SEED = [
+  { date: "2026-09-16", week: 2, team_count: 18, player: "Caleb Douglas", pos: "WR", tier: "depth", winning_bid: 0, losing_bids: [0, 0], winning_manager: "Ilyn Payne", notes: "Won on waiver priority." },
+  { date: "2026-09-16", week: 2, team_count: 18, player: "Josh Jacobs", pos: "RB", tier: "starter", winning_bid: 11, losing_bids: [1], winning_manager: "Gamble Play Edward" },
+  { date: "2026-09-16", week: 2, team_count: 18, player: "Tucker Kraft", pos: "TE", tier: "starter", winning_bid: 21, losing_bids: [19, 12, 7], winning_manager: "Ilyn Payne" },
+  { date: "2026-09-16", week: 2, team_count: 18, player: "Emeka Egbuka", pos: "WR", tier: "starter", winning_bid: 57, losing_bids: [50, 17, 5], winning_manager: "Ilyn Payne" },
+  { date: "2026-09-16", week: 2, team_count: 18, player: "Jeremiyah Love", pos: "RB", tier: "starter", winning_bid: 200, losing_bids: [200, 75, 53, 50, 15], winning_manager: "Trick Play taron", notes: "Tie won on waiver priority; clear outlier above the next cluster." },
+  { date: "2026-09-16", week: 2, team_count: 18, player: "Malik Nabers", pos: "WR", tier: "core", winning_bid: 200, losing_bids: [200, 170, 150, 86, 39, 36, 25], winning_manager: "ArtTakesNote", notes: "Tie won on waiver priority." },
+  { date: "2026-09-16", week: 2, team_count: 18, player: "Puka Nacua", pos: "WR", tier: "elite", winning_bid: 400, losing_bids: [350, 306, 299, 278, 200, 150, 67, 51, 50], winning_manager: "Trick Play taron", notes: "Endgame WR; deep consensus market." },
+  { date: "2026-09-23", week: 3, team_count: 18, player: "Jameson Williams", pos: "WR", tier: "starter", winning_bid: 17, losing_bids: [], winning_manager: "Ilyn Payne", complete_stack: false },
+  { date: "2026-09-30", week: 4, team_count: 18, player: "Jaylen Wright", pos: "RB", tier: "depth", winning_bid: 3, losing_bids: [2], winning_manager: "Ilyn Payne" },
+  { date: "2026-09-30", week: 4, team_count: 18, player: "Braelon Allen", pos: "RB", tier: "starter", winning_bid: 125, losing_bids: [24, 3, 0], winning_manager: "Beast Mode roberto", notes: "Outlier winner; competitive market was near $24." },
+  { date: "2026-09-30", week: 4, team_count: 18, player: "Rashee Rice", pos: "WR", tier: "core", winning_bid: 126, losing_bids: [75, 64, 17], winning_manager: "Puka di Beppo" },
+  { date: "2026-09-30", week: 4, team_count: 18, player: "Matthew Golden", pos: "WR", tier: "starter", winning_bid: 150, losing_bids: [75, 58, 50, 43, 5, 3, 0], winning_manager: "Beast Mode roberto", notes: "Outlier winner above a $75 competitive market." },
+  { date: "2026-09-30", week: 4, team_count: 18, player: "Saquon Barkley", pos: "RB", tier: "elite", winning_bid: 203, losing_bids: [100, 76, 76, 27], winning_manager: "Ilyn Payne", notes: "User won; endgame RB2 profile, but the next bid was $100." },
+  { date: "2026-09-30", week: 4, team_count: 18, player: "Kyren Williams", pos: "RB", tier: "core", winning_bid: 300, losing_bids: [276, 266, 133, 118, 100, 76, 50, 27], winning_manager: "3rd Down 4 What!", notes: "Consensus competitive market, not a lone outlier." },
+  { date: "2026-09-16", week: 2, team_count: 12, player: "Dalton Kincaid", pos: "TE", tier: "starter", winning_bid: 5, losing_bids: [2], winning_manager: "Overtime Emin" },
+  { date: "2026-09-16", week: 2, team_count: 12, player: "Cam Skattebo", pos: "RB", tier: "starter", winning_bid: 47, losing_bids: [36, 26, 25, 17], winning_manager: "Daejon Loves U" },
+  { date: "2026-09-16", week: 2, team_count: 12, player: "Tee Higgins", pos: "WR", tier: "core", winning_bid: 51, losing_bids: [32, 10], winning_manager: "Goal Line David" },
+  { date: "2026-09-16", week: 2, team_count: 12, player: "Davante Adams", pos: "WR", tier: "core", winning_bid: 75, losing_bids: [16], winning_manager: "P's Buffalo Wings" },
+  { date: "2026-09-16", week: 2, team_count: 12, player: "Saquon Barkley", pos: "RB", tier: "elite", winning_bid: 199, losing_bids: [175, 127, 77, 67, 56, 20], winning_manager: "Bootleg David", notes: "Deep 12-team bid stack." },
+  { date: "2026-09-16", week: 2, team_count: 12, player: "Brock Bowers", pos: "TE", tier: "elite", winning_bid: 250, losing_bids: [56, 53, 15, 11], winning_manager: "Beast Mode Paul", notes: "Large outlier winner." },
+  { date: "2026-09-16", week: 2, team_count: 12, player: "Parker Washington", pos: "WR", tier: "starter", winning_bid: 300, losing_bids: [111, 57, 20, 17, 9], winning_manager: "P's Buffalo Wings", notes: "Large outlier winner." },
+  { date: "2026-09-16", week: 2, team_count: 12, player: "George Kittle", pos: "TE", tier: "elite", winning_bid: 13, losing_bids: [], winning_manager: "Daejon Loves U", complete_stack: false }
+];
 var WAIVER_TICKET_STATUSES = /* @__PURE__ */ new Set(["draft", "approved", "submitted", "verified", "not_won", "cancelled"]);
 var WAIVER_TICKET_ACTIONS = /* @__PURE__ */ new Set(["add", "drop", "hold", "wait"]);
 function slugify(s) {
   return String(s || "").toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/(^-+|-+$)/g, "").slice(0, 40) || "league";
 }
 __name(slugify, "slugify");
+function rankingSport(url) {
+  const sport = String(url.searchParams.get("sport") || "nfl").toLowerCase();
+  return /^[a-z0-9-]{1,20}$/.test(sport) ? sport : null;
+}
+__name(rankingSport, "rankingSport");
+function rankingPlayer(raw) {
+  const id = String(raw && raw.id || "").slice(0, 80);
+  const name = String(raw && raw.name || "").trim().slice(0, 100);
+  if (!id || !name) return null;
+  return {
+    id,
+    name,
+    pos: String(raw && raw.pos || "").toUpperCase().slice(0, 20),
+    team: String(raw && raw.team || "").toUpperCase().slice(0, 20)
+  };
+}
+__name(rankingPlayer, "rankingPlayer");
+function rankingContext(raw) {
+  const value = (key, fallback) => {
+    const v = String(raw && raw[key] || fallback).trim().toLowerCase();
+    return /^[a-z0-9_-]{1,40}$/.test(v) ? v : fallback;
+  };
+  // Context is deliberately recorded with every event even though the first board
+  // is one-dimensional. Future views can filter/re-weight the same raw events
+  // without guessing what a past choice meant.
+  return {
+    decision: value("decision", "overall"),
+    timeframe: value("timeframe", "season"),
+    teamWindow: value("teamWindow", "neutral"),
+    format: value("format", "generic")
+  };
+}
+__name(rankingContext, "rankingContext");
 var ACCOUNTS_ON = /* @__PURE__ */ __name((env) => !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET), "ACCOUNTS_ON");
 var SESSION_COOKIE = "aeo_session";
 var OAUTH_STATE_COOKIE = "aeo_oauth_state";
@@ -213,6 +321,94 @@ function ratio(v, fallback = 0) {
   return clamp(x > 1 ? x / 100 : x);
 }
 __name(ratio, "ratio");
+function numberList(value) {
+  if (Array.isArray(value)) return value.map((x) => n(x, NaN)).filter(Number.isFinite).map((x) => Math.max(0, x));
+  return String(value == null ? "" : value).split(/[|;/ ]+/).map((x) => n(x, NaN)).filter(Number.isFinite).map((x) => Math.max(0, x));
+}
+__name(numberList, "numberList");
+function median(values = []) {
+  const rows = values.filter(Number.isFinite).slice().sort((a, b) => a - b);
+  if (!rows.length) return null;
+  const middle = Math.floor(rows.length / 2);
+  return rows.length % 2 ? rows[middle] : (rows[middle - 1] + rows[middle]) / 2;
+}
+__name(median, "median");
+function normalizeCalibrationRow(raw = {}, source = "custom") {
+  const losingBids = numberList(raw.losing_bids ?? raw.losingBids ?? raw.lower_offers ?? raw.lowerOffers);
+  const winningBid = Math.max(0, n(raw.winning_bid ?? raw.winningBid, 0));
+  const player = String(raw.player || raw.name || "").trim();
+  return {
+    id: String(raw.id || `${raw.date || "unknown"}|${raw.team_count || raw.teamCount || "?"}|${player}`).slice(0, 180),
+    date: String(raw.date || "").slice(0, 10),
+    season: Math.max(0, n(raw.season, String(raw.date || "").slice(0, 4) || 2026)),
+    week: Math.max(0, n(raw.week, 0)) || null,
+    teamCount: Math.max(2, n(raw.team_count ?? raw.teamCount, 18)),
+    teamsAlive: Math.max(2, n(raw.teams_alive ?? raw.teamsAlive, raw.team_count ?? raw.teamCount ?? 18)),
+    startingBudget: Math.max(1, n(raw.starting_budget ?? raw.startingBudget, 1e3)),
+    player,
+    pos: String(raw.pos || raw.position || "").toUpperCase(),
+    tier: String(raw.tier || "").toLowerCase(),
+    winningBid,
+    losingBids,
+    competitiveBid: losingBids.length ? Math.max(...losingBids) : winningBid,
+    winningManager: String(raw.winning_manager ?? raw.winningManager ?? "").trim(),
+    notes: String(raw.notes || "").trim(),
+    completeStack: raw.complete_stack == null && raw.completeStack == null ? losingBids.length > 0 : ![false, "false", "0", 0].includes(raw.complete_stack ?? raw.completeStack),
+    source
+  };
+}
+__name(normalizeCalibrationRow, "normalizeCalibrationRow");
+function calibrationRows(input = {}) {
+  const custom = Array.isArray(input.bidHistory) ? input.bidHistory : parseCsvObjects(input.bidHistoryCsv || input.bid_history_csv || "");
+  const seen = new Set();
+  return [...FAAB_CALIBRATION_SEED.map((row) => normalizeCalibrationRow(row, "baseline")), ...custom.map((row) => normalizeCalibrationRow(row, "custom"))].filter((row) => {
+    if (!row.player) return false;
+    const key = `${row.date}|${row.teamCount}|${row.player.toLowerCase()}|${row.winningBid}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+__name(calibrationRows, "calibrationRows");
+function historicalMarketFor(player, tier, initialTeams, startingBudget, rows) {
+  // League size and teams alive are different signals. An 18-team guillotine
+  // league does not become the separate 12-team market merely because six
+  // teams have been eliminated. Mixing those histories produced repeated
+  // position-wide prices that ignored the actual player tier.
+  const sameLeague = rows.filter((row) => Math.abs(row.teamCount - initialTeams) <= 1);
+  const exact = sameLeague.filter((row) => row.player.toLowerCase() === player.name.toLowerCase());
+  const tierPos = sameLeague.filter((row) => row.pos === player.pos && row.tier === tier);
+  // A broad position-only median is too coarse for guillotine bidding: an RB1
+  // and a replacement-level RB are not useful comparables. Fall back to the
+  // player model when no same-player or same-tier sample exists.
+  const matches = exact.length ? exact : tierPos;
+  if (!matches.length) return { sampleSize: 0, match: "fallback", competitiveBid: null, winningBid: null, outlierRate: null };
+  const normalize = (row, value) => value / row.startingBudget * startingBudget;
+  const competitive = matches.map((row) => normalize(row, row.competitiveBid));
+  const winning = matches.map((row) => normalize(row, row.winningBid));
+  const outliers = matches.filter((row) => row.competitiveBid >= 0 && row.winningBid >= row.competitiveBid + Math.max(20, row.competitiveBid * 0.5)).length;
+  return {
+    sampleSize: matches.length,
+    match: exact.length ? "same player" : "same position and tier",
+    competitiveBid: Math.round(median(competitive)),
+    winningBid: Math.round(median(winning)),
+    outlierRate: Number((outliers / matches.length).toFixed(2))
+  };
+}
+__name(historicalMarketFor, "historicalMarketFor");
+function managerOverrides(input = {}) {
+  const rows = Array.isArray(input.playerOverrides) ? input.playerOverrides : parseCsvObjects(input.playerOverridesCsv || input.player_overrides_csv || "");
+  return new Map(rows.map((row) => [String(row.name || row.player || "").trim().toLowerCase(), row]).filter(([name]) => name).map(([name, row]) => [name, {
+      targetBid: row.suggested_bid === "" || row.suggested_bid == null ? null : Math.max(0, n(row.suggested_bid, 0)),
+      maxBid: row.max_bid === "" || row.max_bid == null ? null : Math.max(0, n(row.max_bid, 0)),
+      primaryDrop: String(row.drop_first || row.primary_drop || "").trim(),
+      secondaryDrop: String(row.drop_second || row.secondary_drop || "").trim(),
+      secondaryMultiplier: clamp(n(row.secondary_multiplier, 0.5), 0, 1),
+      decision: String(row.decision || "").trim().toLowerCase(),
+      notes: String(row.notes || "").trim()
+    }]));
+}
+__name(managerOverrides, "managerOverrides");
 function playerPoolMap(profile) {
   const map = new Map();
   parseCsvObjects(profile && profile.playersCsv || "").forEach((p) => {
@@ -230,6 +426,27 @@ function playerPoolMap(profile) {
   return map;
 }
 __name(playerPoolMap, "playerPoolMap");
+function inferredRosRankFromOwnership(pos, rosterPct) {
+  if (rosterPct == null || rosterPct < 20) return null;
+  const positionOffset = pos === "QB" || pos === "TE" ? 8 : 16;
+  const positionSlope = pos === "QB" || pos === "TE" ? 0.9 : 1.55;
+  return Math.max(1, Math.round(positionOffset + (99 - rosterPct) * positionSlope));
+}
+__name(inferredRosRankFromOwnership, "inferredRosRankFromOwnership");
+function inferredWeekProjection(pos, rank) {
+  if (!Number.isFinite(rank) || rank >= 999) return 0;
+  const curves = {
+    QB: [23, 0.35, 8],
+    RB: [18, 0.27, 2],
+    WR: [16, 0.21, 2],
+    TE: [14, 0.28, 2],
+    K: [9, 0.08, 4],
+    DST: [9, 0.08, 4]
+  };
+  const [ceiling, slope, floor] = curves[pos] || curves.WR;
+  return Number(Math.max(floor, ceiling - (rank - 1) * slope).toFixed(2));
+}
+__name(inferredWeekProjection, "inferredWeekProjection");
 function normalizeDropClass(value, pos = "") {
   const raw = String(value || "").trim().toLowerCase().replace(/[ -]+/g, "_");
   if (["dead", "drop", "drop_now", "outright"].includes(raw)) return "dead";
@@ -244,15 +461,24 @@ function normalizeFaabPlayer(raw, pool, currentWeek) {
   const named = String(raw.name || raw.player || "").trim();
   const base = pool.get(named.toLowerCase()) || {};
   const pos = String(raw.pos || raw.position || base.pos || "").toUpperCase();
-  const rank = n(raw.ros_rank || raw.rank || raw.ecr, base.rosRank || 999);
-  const seasonProjection = n(raw.season_projection || raw.proj, base.seasonProjection || 0);
-  const weekProjection = n(raw.week_proj || raw.week_projection, base.weekProjection || (seasonProjection ? seasonProjection / 17 : 0));
-  const status = String(raw.status || "").toUpperCase();
-  const byeWeek = n(raw.bye_week || raw.bye, 0);
-  const unavailable = status === "O" || status === "IR" || status === "SUSP" || status === "NA" || byeWeek === currentWeek;
-  const injuryRisk = raw.injury === "" || raw.injury == null ? status === "Q" || status === "D" ? 0.45 : unavailable ? 1 : 0.08 : ratio(raw.injury);
   const rosterPctRaw = raw.roster_pct ?? raw.roster_percent ?? raw.percent_owned ?? raw.ownership_pct;
   const rosterPct = rosterPctRaw === "" || rosterPctRaw == null ? null : clamp(n(rosterPctRaw, 0), 0, 100);
+  const explicitRank = raw.ros_rank ?? raw.rank ?? raw.ecr;
+  const hasExplicitRank = explicitRank !== "" && explicitRank != null;
+  const hasPoolRank = base.rosRank < 999;
+  const ownershipRank = inferredRosRankFromOwnership(pos, rosterPct);
+  const rank = hasExplicitRank ? n(explicitRank, 999) : hasPoolRank ? base.rosRank : ownershipRank || 999;
+  const seasonProjection = n(raw.season_projection || raw.proj, base.seasonProjection || 0);
+  const explicitWeek = raw.week_proj ?? raw.week_projection;
+  const hasExplicitWeek = explicitWeek !== "" && explicitWeek != null;
+  const pooledWeek = base.weekProjection || (seasonProjection ? seasonProjection / 17 : 0);
+  const weekProjection = hasExplicitWeek ? n(explicitWeek, 0) : pooledWeek || inferredWeekProjection(pos, rank);
+  const status = String(raw.status || "").toUpperCase();
+  const rosterSlot = String(raw.roster_slot || raw.selected_position || "").toUpperCase();
+  const byeWeek = n(raw.bye_week || raw.bye, 0);
+  const availability = playerAvailability(status);
+  const unavailable = availability === "out" || byeWeek === currentWeek;
+  const injuryRisk = raw.injury === "" || raw.injury == null ? availability === "questionable" ? 0.45 : unavailable ? 1 : 0.08 : ratio(raw.injury);
   const trendRaw = raw.roster_trend ?? raw.trend ?? raw.adds ?? raw.add_count ?? raw.percent_change ?? raw.roster_pct_delta;
   const rosterTrend = trendRaw === "" || trendRaw == null ? null : n(trendRaw, 0);
   const trendMetric = String(raw.trend_metric || (raw.adds !== "" && raw.adds != null ? "adds" : raw.add_count !== "" && raw.add_count != null ? "adds" : raw.percent_change !== "" && raw.percent_change != null ? "roster_pct_delta" : raw.roster_pct_delta !== "" && raw.roster_pct_delta != null ? "roster_pct_delta" : "")).trim().toLowerCase();
@@ -267,6 +493,8 @@ function normalizeFaabPlayer(raw, pool, currentWeek) {
     team: String(raw.team || base.team || "").toUpperCase(),
     rosRank: rank,
     weekProjection,
+    rosRankSource: hasExplicitRank ? "supplied" : hasPoolRank ? "player pool" : ownershipRank ? "ownership proxy" : "missing",
+    weekProjectionSource: hasExplicitWeek ? "supplied" : pooledWeek ? "player pool" : weekProjection ? "ownership proxy" : "missing",
     endgame: raw.endgame === "" || raw.endgame == null ? derivedEndgame : ratio(raw.endgame),
     role: raw.role === "" || raw.role == null ? 0.75 : ratio(raw.role),
     schedule: clamp(n(raw.schedule || raw.schedule_grade, 3), 1, 5),
@@ -280,6 +508,7 @@ function normalizeFaabPlayer(raw, pool, currentWeek) {
     metadataUpdatedAt,
     byeWeek,
     status,
+    rosterSlot,
     unavailable,
     dropClass: normalizeDropClass(raw.drop_class || raw.drop_disposition, pos),
     dropNotes: String(raw.drop_notes || "").trim(),
@@ -326,10 +555,24 @@ function marketShareFor(player, tier, teamsAlive) {
   return is12 ? lo : lo + (hi - lo) * t;
 }
 __name(marketShareFor, "marketShareFor");
+function marketQualityFactor(player, tier) {
+  if (tier === "elite") {
+    if (player.rosRank <= 3 || player.endgame >= 0.95) return 1.12;
+    if (player.rosRank <= 6 || player.endgame >= 0.85) return 1.06;
+  }
+  if (tier === "core" && (player.rosRank <= 10 || player.endgame >= 0.75)) return 1.04;
+  if (tier === "core" && player.rosRank > 12 && player.endgame < 0.65) return 0.7;
+  if (tier === "starter" && player.rosRank > 35) return 0.9;
+  return 1;
+}
+__name(marketQualityFactor, "marketQualityFactor");
 function tierFor(player, upgrade) {
   if ((player.pos === "RB" || player.pos === "WR") && (player.endgame >= 0.85 || player.rosRank <= 5)) return "elite";
-  if ((player.pos === "RB" || player.pos === "WR") && (player.endgame >= 0.65 || player.rosRank <= 12)) return "core";
-  if (player.rosRank <= 40 || upgrade >= 0.75) return "starter";
+  if ((player.pos === "RB" || player.pos === "WR") && (player.endgame >= 0.65 || player.rosRank <= 20)) return "core";
+  // Market tier is a property of the player, not this particular roster. A
+  // replacement-level player can improve an incomplete lineup without
+  // suddenly acquiring a starter-tier league-wide clearing price.
+  if (player.rosRank <= 50 || player.endgame >= 0.4 || player.role >= 0.8 && player.rosRank < 60) return "starter";
   return "depth";
 }
 __name(tierFor, "tierFor");
@@ -360,12 +603,22 @@ function suggestedWaiverDrop(roster, baseLineup, candidate) {
 }
 __name(suggestedWaiverDrop, "suggestedWaiverDrop");
 function analyzeFaab(input, profile = {}) {
+  if (profile.sport === 'nhl' || profile.sport === 'nba') return analyzeScheduleWaivers(input, profile, parseCsvObjects);
   const currentWeek = Math.max(1, n(input.week, 1));
   const startingBudget = Math.max(1, n(input.startingBudget || input.starting_budget, 1e3));
   const remainingBudget = clamp(n(input.remainingBudget || input.remaining_budget, startingBudget), 0, startingBudget);
   const teamsAlive = Math.max(2, n(input.teamsAlive || input.teams_alive, profile.teams || 18));
   const initialTeams = Math.max(teamsAlive, n(input.initialTeams || input.initial_teams, profile.teams || teamsAlive));
+  const openRosterSpots = Math.max(0, n(input.openRosterSpots ?? input.open_roster_spots, 0));
   const aggression = clamp(n(input.aggression, 0.8), 0.4, 1.1);
+  const historyRows = calibrationRows(input);
+  const overrides = managerOverrides(input);
+  const budgetRows = Array.isArray(input.competitorBudgets) ? input.competitorBudgets : input.budgets && Array.isArray(input.budgets.teams) ? input.budgets.teams : [];
+  const competitorBalances = budgetRows.filter((row) => !row.mine).map((row) => n(row.faabBalance ?? row.balance, NaN)).filter(Number.isFinite);
+  const competitorMedian = median(competitorBalances);
+  const competitorMax = competitorBalances.length ? Math.max(...competitorBalances) : null;
+  const expectedBudgetShare = clamp(1 - (currentWeek - 1) * 0.055, 0.35, 1);
+  const budgetPressure = competitorMedian == null ? 1 : clamp(competitorMedian / startingBudget / expectedBudgetShare, 0.65, 1.12);
   const pool = playerPoolMap(profile);
   const rosterRaw = Array.isArray(input.roster) ? input.roster : parseCsvObjects(input.rosterCsv || input.roster_csv || "");
   const availableRaw = Array.isArray(input.available) ? input.available : parseCsvObjects(input.availableCsv || input.available_csv || "");
@@ -377,21 +630,74 @@ function analyzeFaab(input, profile = {}) {
     const withPlayer = starterLineup([...roster, { ...p, adjustedWeek }], profile);
     const upgrade = Math.max(0, withPlayer.total - baseLineup.total);
     const displaced = baseLineup.starters.find((x) => !withPlayer.starters.some((y) => y.name === x.name));
-    const suggestedDrop = suggestedWaiverDrop(roster, baseLineup, p);
+    const modelDrop = suggestedWaiverDrop(roster, baseLineup, p);
+    const manager = overrides.get(p.name.toLowerCase()) || {};
+    const suggestedDropName = manager.primaryDrop || (modelDrop ? modelDrop.name : null);
+    const suggestedDropClass = manager.primaryDrop ? "manager priority" : modelDrop ? modelDrop.dropClass : null;
     const need = clamp(upgrade / 6 + (displaced ? 0.12 : 0));
     const immediate = clamp(adjustedWeek / 18);
     const tier = tierFor(p, upgrade);
     const scarcity = clamp((teamsAlive - 10) / 10) * ({ RB: 1, WR: 0.88, TE: 0.55, QB: 0.35 }[p.pos] || 0.5);
     const phaseFactor = 0.78 + 0.22 * teamsAlive / initialTeams;
-    const marketShare = marketShareFor(p, tier, teamsAlive) * phaseFactor * (0.82 + 0.18 * p.role) * (1 + (p.schedule - 3) * 0.025) * (1 - p.injuryRisk * 0.2);
-    const projectedWinningBid = Math.max(0, Math.round(startingBudget * marketShare));
-    const utilityMultiplier = 0.7 + 0.45 * need + 0.2 * p.endgame + 0.1 * immediate + 0.06 * scarcity + 0.05 * p.teammateOpportunity;
-    const rawFair = Math.min(maxShareFor(p, tier, teamsAlive), marketShare * utilityMultiplier) * remainingBudget * aggression;
+    const weeksToBye = p.byeWeek ? p.byeWeek - currentWeek : null;
+    const marketByeFactor = weeksToBye === 0 ? 0.45 : weeksToBye === 1 ? 0.96 : 1;
+    const managerByeFactor = weeksToBye === 0 ? 0.2 : weeksToBye === 1 ? 0.85 : weeksToBye === 2 ? 0.94 : 1;
+    // Initial league size describes the bidding culture and scarcity. Teams
+    // alive affects phase and available budgets, but must not import a
+    // different league's calibration table.
+    const marketShare = marketShareFor(p, tier, initialTeams) * marketQualityFactor(p, tier) * phaseFactor * (0.82 + 0.18 * p.role) * (1 + (p.schedule - 3) * 0.025) * (1 - p.injuryRisk * 0.2) * marketByeFactor;
+    const baseMarketBid = Math.max(0, Math.round(startingBudget * marketShare));
+    const historicalMarket = historicalMarketFor(p, tier, initialTeams, startingBudget, historyRows);
+    const historicalExpected = historicalMarket.sampleSize ? historicalMarket.competitiveBid + 0.35 * Math.max(0, historicalMarket.winningBid - historicalMarket.competitiveBid) : baseMarketBid;
+    const samePlayerHistory = historicalMarket.match === "same player";
+    const historyWeight = samePlayerHistory ? Math.min(0.85, 0.65 + historicalMarket.sampleSize * 0.05) : Math.min(0.4, 0.1 + historicalMarket.sampleSize * 0.08);
+    const competitiveBase = baseMarketBid * 0.95;
+    let competitiveMarketBid = samePlayerHistory ? Math.round(historicalMarket.competitiveBid * budgetPressure) : historicalMarket.sampleSize ? Math.round((competitiveBase * (1 - historyWeight) + historicalMarket.competitiveBid * historyWeight) * budgetPressure) : Math.round(competitiveBase * budgetPressure);
+    let projectedWinningBid = Math.max(0, Math.round((samePlayerHistory ? historicalExpected : historicalMarket.sampleSize ? baseMarketBid * (1 - historyWeight) + historicalExpected * historyWeight : baseMarketBid) * budgetPressure));
+    const outlierMultiplier = tier === "core" ? 1.7 : tier === "elite" ? 1.4 : 1.28;
+    let outlierWinningBid = samePlayerHistory ? Math.max(projectedWinningBid, Math.round(historicalMarket.winningBid * budgetPressure)) : Math.max(Math.round(projectedWinningBid * outlierMultiplier), historicalMarket.sampleSize ? Math.round(historicalMarket.winningBid * budgetPressure) : 0);
+    if (competitorMax != null) {
+      const beatMax = Math.max(0, Math.min(startingBudget, competitorMax + 1));
+      projectedWinningBid = Math.min(projectedWinningBid, beatMax);
+      competitiveMarketBid = Math.min(competitiveMarketBid, beatMax);
+      outlierWinningBid = Math.min(outlierWinningBid, beatMax);
+    }
+    let utilityMultiplier = 0.2 + 0.6 * need + 0.25 * p.endgame + 0.12 * immediate + 0.06 * scarcity + 0.05 * p.teammateOpportunity;
+    if (upgrade < 0.25) utilityMultiplier *= tier === "elite" ? 0.75 : tier === "core" ? 0.6 : tier === "starter" ? 0.35 : 0.2;
+    if (upgrade < 0.25 && adjustedWeek < 3) utilityMultiplier *= 0.35;
+    let rawFair = Math.min(maxShareFor(p, tier, initialTeams), marketShare * utilityMultiplier) * remainingBudget * aggression * managerByeFactor;
+    if (upgrade < 0.25 && p.endgame < 0.4 && adjustedWeek < 3) rawFair = Math.min(rawFair, input.zeroBidAllowed ? 0 : 1);
+    const samePositionCount = roster.filter((player) => player.pos === p.pos).length;
+    const blockedByRosterDepth = upgrade < 0.25 && (p.pos === "TE" && samePositionCount >= 2 && p.rosRank > 12 || p.pos === "QB" && samePositionCount >= 1 && p.rosRank > 10);
+    const lowPrioritySpeculation = upgrade < 0.25 && p.rosterPct != null && p.rosterPct < 40 && p.rosRank >= 35;
+    if (blockedByRosterDepth || lowPrioritySpeculation) rawFair = 0;
     const fairBid = Math.max(0, Math.round(rawFair));
     const chaseThreshold = tier === "elite" ? 1.15 : tier === "core" ? 1.2 : 1.6;
     const marketReachable = projectedWinningBid + 1 <= fairBid * chaseThreshold;
-    const recommendedBid = Math.min(remainingBudget, Math.max(0, Math.round(marketReachable ? Math.max(fairBid, projectedWinningBid + 1) : fairBid)));
-    const stretchBid = Math.min(remainingBudget, Math.max(recommendedBid, Math.round(marketReachable ? Math.max(fairBid * 1.2, projectedWinningBid + (tier === "starter" ? 3 : 1)) : fairBid * 1.15)));
+    let recommendedBid = Math.min(remainingBudget, Math.max(0, Math.round(marketReachable ? Math.max(fairBid, projectedWinningBid + 1) : fairBid)));
+    let stretchBid = Math.min(remainingBudget, Math.max(recommendedBid, Math.round(marketReachable ? Math.max(fairBid * 1.2, projectedWinningBid + (tier === "starter" ? 3 : 1)) : fairBid * 1.15)));
+    if (!marketReachable && tier === "core" && upgrade >= 0.25) {
+      stretchBid = Math.min(remainingBudget, Math.max(stretchBid, Math.round(fairBid * 1.35)));
+    }
+    if (!marketReachable && tier === "starter" && upgrade >= 0.25) {
+      stretchBid = Math.min(remainingBudget, Math.max(stretchBid, Math.round(projectedWinningBid * 0.45)));
+    }
+    if (!blockedByRosterDepth && !lowPrioritySpeculation && tier === "starter" && upgrade < 0.25 && adjustedWeek >= 5) {
+      stretchBid = Math.min(remainingBudget, Math.max(stretchBid, Math.round(projectedWinningBid * 0.2)));
+    }
+    if (manager.targetBid != null) {
+      recommendedBid = Math.min(remainingBudget, manager.targetBid);
+      stretchBid = Math.max(stretchBid, recommendedBid);
+    }
+    if (manager.maxBid != null) {
+      stretchBid = Math.min(manager.maxBid, remainingBudget);
+      recommendedBid = Math.min(recommendedBid, stretchBid);
+    }
+    const managerPass = ["pass", "exclude", "no_bid", "no bid"].includes(manager.decision);
+    if (managerPass) recommendedBid = stretchBid = 0;
+    const viableFreeClaim = p.pos === "RB" || p.pos === "WR" ? p.rosRank <= 60 : p.pos === "TE" || p.pos === "QB" ? p.rosRank <= 15 : false;
+    const claimAction = managerPass ? "pass" : recommendedBid > 0 ? "bid" : input.zeroBidAllowed && openRosterSpots > 0 && viableFreeClaim ? "zero_claim" : "pass";
+    const backupBid = manager.secondaryDrop ? Math.min(stretchBid, Math.round(recommendedBid * manager.secondaryMultiplier)) : null;
     const reasons = [];
     if (p.endgame >= 0.8) reasons.push("endgame-caliber profile");
     else if (p.endgame >= 0.55) reasons.push("possible long-term starter");
@@ -399,13 +705,22 @@ function analyzeFaab(input, profile = {}) {
     else if (upgrade > 0) reasons.push(`small ${upgrade.toFixed(1)}-point immediate upgrade`);
     else reasons.push("does not currently improve the optimal starting lineup");
     if (p.byeWeek === currentWeek) reasons.push("on bye this week");
+    else if (p.byeWeek === currentWeek + 1) reasons.push(`Week ${p.byeWeek} bye is a guaranteed next-week zero and lowers this roster's bid ceiling`);
+    else if (p.byeWeek === currentWeek + 2) reasons.push(`Week ${p.byeWeek} bye slightly lowers near-term roster value`);
     if (p.injuryRisk >= 0.45) reasons.push("material injury/availability risk");
     if (p.schedule >= 4) reasons.push("favorable upcoming schedule input");
     if (p.teammateOpportunity >= 0.4) reasons.push("teammate news raises opportunity");
     if (p.rosterPct != null) reasons.push(`${p.rosterPct.toFixed(1)}% rostered`);
     if (p.rosterTrend != null) reasons.push(p.trendMetric === "adds" ? `${Math.round(p.rosterTrend)} recent adds` : p.trendMetric === "roster_pct_delta" ? `${p.rosterTrend >= 0 ? "+" : ""}${p.rosterTrend.toFixed(1)} ownership-point trend` : `market trend ${p.rosterTrend}`);
-    if (suggestedDrop) reasons.push(`drop candidate: ${suggestedDrop.name} (${suggestedDrop.dropClass})`);
+    if (suggestedDropName) reasons.push(`drop candidate: ${suggestedDropName} (${suggestedDropClass})`);
     else reasons.push("drop path is unresolved; do not infer a cut from lineup displacement");
+    if (manager.secondaryDrop) reasons.push(`backup claim: $${backupBid} dropping ${manager.secondaryDrop}`);
+    if (historicalMarket.sampleSize) reasons.push(`${historicalMarket.match} history: $${historicalMarket.competitiveBid} competitive / $${historicalMarket.winningBid} winner (${historicalMarket.sampleSize} observation${historicalMarket.sampleSize === 1 ? "" : "s"})`);
+    if (manager.maxBid != null) reasons.push(`manager ceiling applied at $${manager.maxBid}`);
+    if (manager.targetBid != null) reasons.push(`manager target applied at $${manager.targetBid}`);
+    if (managerPass) reasons.push("manager marked this player as a pass");
+    else if (claimAction === "zero_claim") reasons.push(`worth a $0 speculative claim with ${openRosterSpots} open roster spot${openRosterSpots === 1 ? "" : "s"}`);
+    else if (claimAction === "pass" && recommendedBid === 0) reasons.push("leave unclaimed; not worth using a roster spot even at $0");
     if (!marketReachable) reasons.push("projected market exceeds this roster's disciplined price");
     return {
       ...p,
@@ -413,19 +728,27 @@ function analyzeFaab(input, profile = {}) {
       replacement: displaced ? displaced.name : null,
       replacementProjection: displaced ? Number(displaced.adjustedWeek.toFixed(1)) : null,
       lineupDisplaced: displaced ? displaced.name : null,
-      suggestedDrop: suggestedDrop ? suggestedDrop.name : null,
-      suggestedDropClass: suggestedDrop ? suggestedDrop.dropClass : null,
+      suggestedDrop: suggestedDropName,
+      suggestedDropClass,
+      backupDrop: manager.secondaryDrop || null,
+      backupBid,
       adjustedWeekProjection: Number(adjustedWeek.toFixed(1)),
       lineupUpgrade: Number(upgrade.toFixed(1)),
       projectedWinningBid,
+      competitiveMarketBid,
+      outlierWinningBid,
+      historicalMarket,
       fairBid,
       recommendedBid,
       stretchBid,
       marketReachable,
+      claimAction,
       reasons,
-      confidence: p.weekProjection && p.rosRank < 999 ? "medium" : "low"
+      managerNotes: manager.notes || "",
+      managerOverrideApplied: Boolean(manager.targetBid != null || manager.maxBid != null || manager.primaryDrop || manager.secondaryDrop || manager.decision || manager.notes),
+      confidence: p.weekProjection && p.rosRank < 999 && p.weekProjectionSource !== "ownership proxy" ? "medium" : "low"
     };
-  }).sort((a, b) => b.recommendedBid - a.recommendedBid || b.lineupUpgrade - a.lineupUpgrade);
+  }).sort((a, b) => b.recommendedBid - a.recommendedBid || ({ bid: 2, zero_claim: 1, pass: 0 }[b.claimAction] - { bid: 2, zero_claim: 1, pass: 0 }[a.claimAction]) || b.lineupUpgrade - a.lineupUpgrade || a.rosRank - b.rosRank);
 
   // Market-attention is a discovery/triage layer, not player value. Trend counts
   // are normalized only against candidates with the same source + metric so we
@@ -469,14 +792,18 @@ function analyzeFaab(input, profile = {}) {
     teamsAlive,
     startingBudget,
     remainingBudget,
+    openRosterSpots,
+    competitorBudgetSummary: competitorBalances.length ? { count: competitorBalances.length, median: competitorMedian, max: competitorMax, pressure: Number(budgetPressure.toFixed(2)) } : null,
+    managerNotes: String(input.managerNotes || input.manager_notes || "").trim(),
     claimOrderRule: "bid_descending",
     bidOrderLocked: true,
     calibrationVersion: FAAB_CALIBRATION_VERSION,
     assumptions: [
       "Market-discovery rank uses roster percentage plus source/metric-local trend percentile only to decide who deserves review; it is not a player-value score.",
       "For bid-based waivers, higher dollar bids execute before lower dollar bids; a lower bid cannot be manually promoted ahead of a higher bid.",
-      "Projected winning bids use the 2025 Off With Their Heads history plus the Sep. 16, 2026 18-team and 12-team bid stacks.",
-      "Competitor remaining budgets are not yet modeled; projected market prices use calibrated opening-budget shares with a modest season-phase adjustment.",
+      "The market view separates the next-highest competitive bid from the actual winner so a single aggressive manager does not silently redefine every future recommendation.",
+      `Projected winning bids use ${historyRows.length} preserved Off With Their Heads observations through Sep. 30, 2026, split by league size, position, tier, and same-player history when available.`,
+      competitorBalances.length ? `Yahoo supplied ${competitorBalances.length} competitor FAAB balances; the market adjustment uses their median and caps the win estimate at one dollar above the largest balance.` : "Competitor remaining budgets were unavailable, so market prices use calibrated opening-budget shares with a season-phase adjustment.",
       "Schedule, injury, bye, role, and teammate-opportunity inputs are applied when supplied; missing fields use conservative defaults."
     ],
     recommendations
@@ -487,8 +814,24 @@ function flattenYahooMeta(value, out = {}) {
   if (Array.isArray(value)) value.forEach((v) => flattenYahooMeta(v, out));
   else if (value && typeof value === "object") Object.entries(value).forEach(([k, v]) => {
     if (v == null || typeof v !== "object") out[k] = v;
+    // Its own `status` (true/false/null) must not replace the injury status.
+    else if (k === "is_keeper") {
+      const { status, ...rest } = v;
+      flattenYahooMeta(rest, out);
+    }
     else if (k === "name" && v.full) out.name = v.full;
     else if (k === "bye_weeks" && v.week) out.bye_week = v.week;
+    else if (k === "selected_position") {
+      const selected = flattenYahooMeta(v, {});
+      if (selected.position) out.roster_slot = selected.position;
+    }
+    else if (k === 'eligible_positions') {
+      const positions=[];
+      const collect=x=>{if(Array.isArray(x))x.forEach(collect);else if(x&&typeof x==='object')Object.entries(x).forEach(([key,val])=>key==='position'&&typeof val==='string'?positions.push(val):collect(val));};
+      collect(v);out.eligible_positions=[...new Set(positions)].filter(pos=>!['BN','IR','IR+','IL','IL+'].includes(pos));
+      // null when Yahoo sent no positions at all: unknown, not "not eligible".
+      out.ir_eligible_positions=positions.length?[...new Set(positions)].filter(pos=>IR_SLOTS.includes(pos)):null;
+    }
     else if (k === "percent_owned") {
       const pct = flattenYahooMeta(v, {});
       if (pct.value != null) out.percent_owned = pct.value;
@@ -509,6 +852,47 @@ function collectYahooEntities(value, entityName, found = []) {
   return found;
 }
 __name(collectYahooEntities, "collectYahooEntities");
+function collectYahooEntityNodes(value, entityName, found = []) {
+  if (Array.isArray(value)) value.forEach((v) => collectYahooEntityNodes(v, entityName, found));
+  else if (value && typeof value === "object") Object.entries(value).forEach(([k, v]) => {
+    if (k === entityName) found.push(v);
+    collectYahooEntityNodes(v, entityName, found);
+  });
+  return found;
+}
+__name(collectYahooEntityNodes, "collectYahooEntityNodes");
+function extractYahooTeamStats(raw) {
+  return collectYahooEntityNodes(raw, "team").map((node) => {
+    const meta = flattenYahooMeta(node);
+    // A real team node carries BOTH team_stats (raw season category totals, what
+    // we want) and team_points (Yahoo's own precomputed 1..n roto rank per
+    // category, plus a "total") side by side - confirmed against a real league's
+    // response 2026-12-24. Both nest a "stat" key the same way, so collecting
+    // "stat" from the whole node (rather than from team_stats specifically)
+    // silently doubled every team's stats with team_points' rank values mixed in.
+    // Within team_stats, each category is "stat": [...] (an array of {stat_id,
+    // value} entries), so each match must be flattened one level before filtering.
+    const stats = [];
+    collectYahooEntityNodes(node, "team_stats").forEach((tsNode) => {
+      collectYahooEntityNodes(tsNode, "stat").forEach((group) => {
+        (Array.isArray(group) ? group : [group]).forEach((s) => {
+          if (s && typeof s === "object" && s.stat_id != null) stats.push({ stat_id: String(s.stat_id), value: s.value });
+        });
+      });
+    });
+    return { team_key: meta.team_key || "", name: meta.name || "", mine: String(meta.is_owned_by_current_login || "") === "1", stats };
+  });
+}
+__name(extractYahooTeamStats, "extractYahooTeamStats");
+function yahooErrorDetails(error) {
+  const message = String(error && error.message || error || "Yahoo source failed.");
+  if (/Yahoo API 403/.test(message) && /not authorized to perform this action/i.test(message)) {
+    return { ok: false, code: "YAHOO_FANTASY_ACCESS_DENIED", error: "Yahoo rejected Fantasy Sports access for this application (HTTP 403).", action: "Confirm the AEO Draft Lab Client ID is approved for Yahoo Fantasy Sports, then disconnect and reconnect Yahoo." };
+  }
+  if (/Yahoo account is not connected/i.test(message)) return { ok: false, code: "YAHOO_NOT_CONNECTED", error: message, action: "Connect Yahoo from the Leagues tab." };
+  return { ok: false, code: "YAHOO_SYNC_FAILED", error: message };
+}
+__name(yahooErrorDetails, "yahooErrorDetails");
 async function yahooJson(token, endpoint) {
   const r = await fetch(`https://fantasysports.yahooapis.com/fantasy/v2/${endpoint}${endpoint.includes("?") ? "&" : "?"}format=json`, { headers: { Authorization: `Bearer ${token}` } });
   const text = await r.text();
@@ -518,7 +902,7 @@ async function yahooJson(token, endpoint) {
 __name(yahooJson, "yahooJson");
 async function resolveYahooLeagueKey(token, profile) {
   if (profile.yahooLeagueKey) return profile.yahooLeagueKey;
-  const game = profile.sport === "nhl" ? "nhl" : "nfl";
+  const game = ['nhl','nba','mlb'].includes(profile.sport) ? profile.sport : 'nfl';
   const raw = await yahooJson(token, `users;use_login=1/games;game_keys=${game}/leagues`);
   const leagues = collectYahooEntities(raw, "league");
   const id = String(profile.yahooLeagueId || "");
@@ -529,24 +913,65 @@ async function resolveYahooLeagueKey(token, profile) {
   return hit.league_key;
 }
 __name(resolveYahooLeagueKey, "resolveYahooLeagueKey");
-function yahooPlayerRows(raw) {
+function yahooPlayerRows(raw, availabilityStatus = "", sport = 'nfl') {
   const seen = new Set();
   return collectYahooEntities(raw, "player").filter((p) => p.player_key && !seen.has(p.player_key) && seen.add(p.player_key)).map((p) => ({
     name: p.name || "Unknown",
     player_key: p.player_key || "",
-    pos: String(p.display_position || p.position || "").replace(/\s*,\s*/g, "/"),
+    provider_player_id: p.player_key || "",
+    pos: ['nhl','nba'].includes(sport)&&p.eligible_positions?.length ? p.eligible_positions.join('/') : String(p.display_position || p.position || "").replace(/\s*,\s*/g, "/"),
     team: p.editorial_team_abbr || "",
-    status: p.status || "",
+    status: p.status || availabilityStatus,
+    availability_status: availabilityStatus || p.status || "",
     bye_week: p.bye_week || "",
     roster_pct: p.percent_owned == null ? "" : p.percent_owned,
     roster_trend: p.percent_owned_delta == null ? "" : p.percent_owned_delta,
     trend_metric: p.percent_owned_delta == null ? "" : "roster_pct_delta",
     trend_source: p.percent_owned == null ? "" : "yahoo",
     metadata_updated_at: p.percent_owned == null ? "" : new Date().toISOString(),
-    notes: p.injury_note || ""
+    roster_slot: p.roster_slot || "",
+    notes: p.injury_note || "",
+    // Unlike status, never falls back to the waiver flag (W/FA).
+    injury_status: p.status || "",
+    ir_eligible_positions: p.ir_eligible_positions || null
   }));
 }
 __name(yahooPlayerRows, "yahooPlayerRows");
+function yahooRecentDrops(raw, available, now = Date.now()) {
+  const availableByKey = new Map((available || []).map((p) => [p.provider_player_id || p.player_key, p]));
+  const cutoffSeconds = Math.floor(now / 1e3) - 36 * 60 * 60;
+  const drops = [];
+  for (const transactionNode of collectYahooEntityNodes(raw, "transaction")) {
+    const transaction = flattenYahooMeta(transactionNode);
+    const timestamp = n(transaction.timestamp, 0);
+    if (!timestamp || timestamp < cutoffSeconds) continue;
+    for (const playerNode of collectYahooEntityNodes(transactionNode, "player")) {
+      const player = flattenYahooMeta(playerNode);
+      const transactionData = collectYahooEntityNodes(playerNode, "transaction_data").map((v) => flattenYahooMeta(v))[0] || {};
+      const transactionType = String(transactionData.type || player.type || transaction.type || "").toLowerCase();
+      if (transactionType !== "drop" && transactionType !== "add/drop" && String(transaction.type || "").toLowerCase() !== "commish") continue;
+      const current = availableByKey.get(player.player_key);
+      if (!current) continue;
+      drops.push({ ...current, newly_dropped: true, dropped_at: timestamp * 1e3, source_team_key: transactionData.source_team_key || "" });
+    }
+  }
+  if (!drops.length) return [];
+  const groups = new Map();
+  for (const drop of drops) {
+    const groupKey = drop.source_team_key || "unknown";
+    const group = groups.get(groupKey) || [];
+    group.push(drop);
+    groups.set(groupKey, group);
+  }
+  const candidates = [...groups.values()].map((group) => {
+    const latest = Math.max(...group.map((p) => p.dropped_at));
+    return { latest, batch: group.filter((p) => latest - p.dropped_at <= 2 * 60 * 60 * 1e3) };
+  }).filter((group) => group.batch.length >= 3).sort((a, b) => b.latest - a.latest || b.batch.length - a.batch.length);
+  if (!candidates.length) return [];
+  const seen = new Set();
+  return candidates[0].batch.filter((p) => !seen.has(p.provider_player_id) && seen.add(p.provider_player_id));
+}
+__name(yahooRecentDrops, "yahooRecentDrops");
 async function yahooLeagueEligibility(token, leagueKey, limit = 500) {
   const rows = [], seen = new Set(), batch = 25;
   for (let start = 0; start < limit; start += batch) {
@@ -563,6 +988,22 @@ async function yahooLeagueEligibility(token, leagueKey, limit = 500) {
   return rows;
 }
 __name(yahooLeagueEligibility, "yahooLeagueEligibility");
+async function yahooAvailablePlayers(token, leagueKey, status, limit = 100, sport = 'nfl') {
+  const rows = [], seen = new Set(), batch = 25;
+  for (let start = 0; start < limit; start += batch) {
+    const raw = await yahooJson(token, `league/${leagueKey}/players;status=${status};sort=OR;start=${start};count=${batch}/percent_owned`);
+    const got = yahooPlayerRows(raw, status, sport).filter((p) => {
+      const key = p.provider_player_id || p.player_key;
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    rows.push(...got);
+    if (got.length < batch) break;
+  }
+  return rows;
+}
+__name(yahooAvailablePlayers, "yahooAvailablePlayers");
 function clientPlayerIdNameMap(profile) {
   const rows = csvMatrix(profile && profile.playersCsv || "");
   const out = new Map();
@@ -696,7 +1137,27 @@ function mergePlayerRows(primary, enrichment) {
   });
 }
 __name(mergePlayerRows, "mergePlayerRows");
-async function yahooFaabSnapshot(env, kv, originUrl, profile) {
+async function yahooPendingTradesLive(env, kv, originUrl, profile) {
+  if (profile.platform !== "yahoo" && !profile.yahooLeagueId && !profile.yahooLeagueKey) {
+    throw new Error("League profile is not connected to Yahoo.");
+  }
+  const token = await getYahooAccessToken(env, kv, originUrl);
+  if (!token) throw new Error("Yahoo account not connected. Reconnect Yahoo from the Leagues tab.");
+  const key = await resolveYahooLeagueKey(token, profile);
+  if (!/^\d+\.l\.\d+$/.test(key)) throw new Error("Invalid Yahoo league key.");
+  const teamRaw = await yahooJson(token, "league/" + key + "/teams");
+  const teams = collectYahooEntities(teamRaw, "team").filter(t => t.team_key && String(t.team_key).startsWith(key + ".t."));
+  const ownTeams = teams.filter(t => String(t.is_owned_by_current_login) === "1");
+  if (ownTeams.length !== 1) throw new Error("Could not identify exactly one Yahoo team owned by the connected account.");
+  const mine = ownTeams[0];
+  const raw = await yahooJson(token, "league/" + key + "/transactions;types=pending_trade;team_key=" + mine.team_key);
+  const offers = normalizeYahooPendingTrades(raw, mine.team_key, teams);
+  return { source: "Yahoo Fantasy Sports API", verifiedLiveYahoo: true, fetchedAt: new Date().toISOString(),
+    leagueKey: key, leagueName: profile.name || "", team: { key: mine.team_key, name: mine.name || "" },
+    count: offers.length, offers };
+}
+__name(yahooPendingTradesLive, "yahooPendingTradesLive");
+async function yahooFaabSnapshot(env, kv, originUrl, profile, options = {}) {
   const token = await getYahooAccessToken(env, kv, originUrl);
   if (!token) throw new Error("Yahoo account is not connected.");
   const key = await resolveYahooLeagueKey(token, profile);
@@ -704,23 +1165,144 @@ async function yahooFaabSnapshot(env, kv, originUrl, profile) {
   const teams = collectYahooEntities(teamsRaw, "team").filter((t) => t.team_key);
   const mine = teams.find((t) => String(t.is_owned_by_current_login) === "1") || teams.find((t) => String(t.name || "").toLowerCase() === String(profile.meOwner || "").toLowerCase());
   if (!mine || !mine.team_key) throw new Error("Yahoo league matched, but the current user's team could not be identified.");
-  const [rosterRaw, waiversRaw] = await Promise.all([
+  // The default 100-per-status pool hides viable deep-league streamers.
+  // Extend only NHL, retain a cap and disclose potential truncation.
+  const poolLimitPerStatus = profile.sport === "nhl" && options.poolLimitPerStatus === 200 ? 200 : 100;
+  const [rosterRaw, waivers, freeAgents] = await Promise.all([
     yahooJson(token, `team/${mine.team_key}/roster`),
-    yahooJson(token, `league/${key}/players;status=W;sort=OR;count=100/percent_owned`)
+    yahooAvailablePlayers(token, key, "W", poolLimitPerStatus, profile.sport),
+    yahooAvailablePlayers(token, key, "FA", poolLimitPerStatus, profile.sport)
   ]);
-  const roster = yahooPlayerRows(rosterRaw);
-  const available = yahooPlayerRows(waiversRaw);
-  if (!available.length) throw new Error("Yahoo returned no players currently on waivers; the eliminated roster may not be released yet.");
+  let transactionsRaw = null;
+  let transactionError = "";
+  try {
+    transactionsRaw = await yahooJson(token, `league/${key}/transactions;types=drop,commish;count=50`);
+  } catch (e) {
+    transactionError = e.message;
+  }
+  const roster = yahooPlayerRows(rosterRaw, '', profile.sport);
+  const seen = new Set();
+  const fullAvailable = [...waivers, ...freeAgents].filter((p) => !seen.has(p.provider_player_id) && seen.add(p.provider_player_id));
+  const newlyDropped = transactionsRaw ? yahooRecentDrops(transactionsRaw, fullAvailable) : [];
+  const recentIds = new Set(newlyDropped.map((p) => p.provider_player_id));
+  const available = [...newlyDropped, ...fullAvailable.filter((p) => !recentIds.has(p.provider_player_id))];
+  const teamBudgets = teams.map((team) => ({
+    teamKey: team.team_key,
+    name: team.name || "",
+    faabBalance: team.faab_balance === "" || team.faab_balance == null ? null : Math.max(0, n(team.faab_balance, 0)),
+    mine: team.team_key === mine.team_key
+  })).filter((team) => team.faabBalance != null);
   return {
     yahooLeagueKey: key,
     syncedAt: Date.now(),
+    myTeam: { key: mine.team_key, name: mine.name || "" },
     roster,
     available,
-    marketMetadata: available.some((p) => p.roster_pct !== "" || p.roster_trend !== "") ? "yahoo" : "none"
+    availabilityKind: newlyDropped.length ? "newly_dropped_plus_available" : waivers.length ? "waivers_plus_free_agents" : freeAgents.length ? "free_agents" : "none",
+    newlyDroppedCount: newlyDropped.length,
+    waiverCount: waivers.length,
+    freeAgentCount: freeAgents.length,
+    poolLimitPerStatus,
+    poolPotentiallyTruncated: waivers.length === poolLimitPerStatus || freeAgents.length === poolLimitPerStatus,
+    budgets: { mine: teamBudgets.find((team) => team.mine)?.faabBalance ?? null, teams: teamBudgets },
+    marketMetadata: available.some((p) => p.roster_pct !== "" || p.roster_trend !== "") ? "yahoo" : "none",
+    transactionError
   };
 }
 __name(yahooFaabSnapshot, "yahooFaabSnapshot");
-async function syncLeagueSnapshot(env, kv, originUrl, profile) {
+// Official draft/auction results -- a completed auction's prices never change,
+// so unlike yahooFaabSnapshot (which needs the connected user's own team),
+// this only needs the stored app-level Yahoo token, not a per-request session.
+// That's what lets it run from the scheduled refresh as well as the admin route.
+async function yahooDraftResultsSnapshot(env, kv, originUrl, profile, suppliedKey) {
+  const token = await getYahooAccessToken(env, kv, originUrl);
+  if (!token) throw new Error("Yahoo account not connected.");
+  const key = suppliedKey || await resolveYahooLeagueKey(token, profile);
+  if (!/^\d+\.l\.\d+$/.test(key)) throw new Error("invalid Yahoo league key");
+  const [draftRaw, teamsRaw] = await Promise.all([yahooJson(token, `league/${key}/draftresults`), yahooJson(token, `league/${key}/teams`)]);
+  const teams = collectYahooEntities(teamsRaw, "team").filter((t) => t.team_key).map((t) => ({ key: t.team_key, name: t.name || "", mine: String(t.is_owned_by_current_login || "") === "1" }));
+  const teamNames = new Map(teams.map((t) => [t.key, t.name]));
+  const picks = collectYahooEntities(draftRaw, "draft_result").filter((p) => p.player_key && p.team_key);
+  const playerKeys = [...new Set(picks.map((p) => p.player_key))];
+  const batches = [];
+  for (let i = 0; i < playerKeys.length; i += 25) batches.push(playerKeys.slice(i, i + 25));
+  const playerRaw = await Promise.all(batches.map((keys) => yahooJson(token, `players;player_keys=${keys.join(",")}`)));
+  const names = new Map(playerRaw.flatMap((raw) => collectYahooEntities(raw, "player")).filter((p) => p.player_key).map((p) => [p.player_key, p.name]));
+  const results = picks.map((p) => ({ pick: Number(p.pick) || null, round: Number(p.round) || null, teamKey: p.team_key, team: teamNames.get(p.team_key) || p.team_key, playerKey: p.player_key, name: names.get(p.player_key) || p.player_key, cost: p.cost != null && p.cost !== "" && Number.isFinite(Number(p.cost)) ? Number(p.cost) : null, keeper: String(p.is_keeper || "") === "1" })).sort((a, b) => (a.pick || 0) - (b.pick || 0));
+  return { key, source: "Yahoo official draft results", fetchedAt: new Date().toISOString(), teams, results, count: results.length };
+}
+__name(yahooDraftResultsSnapshot, "yahooDraftResultsSnapshot");
+function yahooStatCategoryRows(node) {
+  if (!node || typeof node !== "object") return [];
+  if (node.stat && typeof node.stat === "object") return [node.stat];
+  return Object.values(node).flatMap(yahooStatCategoryRows);
+}
+__name(yahooStatCategoryRows, "yahooStatCategoryRows");
+// Mirrors YAHOO_NBA_CATS in public/index.html (validated there against real
+// Yahoo NBA settings when NBA league import was built) plus the two combined
+// "makes/attempts" display stats Yahoo uses to back FG%/FT% - confirmed
+// against a real league's settings on 2026-12-24 (display_name "FGM/A" /
+// "FTM/A", is_only_display_stat=1, never part of the scored category list).
+var YAHOO_NBA_CAT_BY_NAME = { "FG%": "FG%", "FT%": "FT%", "3PTM": "3PM", PTS: "PTS", REB: "REB", AST: "AST", ST: "STL", BLK: "BLK", TO: "TO" };
+var YAHOO_NBA_RATIO_BY_NAME = { "FGM/A": "FG%", "FTM/A": "FT%" };
+function yahooNbaStatIdMap(statCategoriesRaw) {
+  const catById = {}, ratioById = {};
+  yahooStatCategoryRows(statCategoriesRaw).forEach((r) => {
+    const name = String(r.display_name || r.name || "").toUpperCase().trim();
+    if (YAHOO_NBA_CAT_BY_NAME[name]) catById[String(r.stat_id)] = YAHOO_NBA_CAT_BY_NAME[name];
+    else if (YAHOO_NBA_RATIO_BY_NAME[name]) ratioById[String(r.stat_id)] = YAHOO_NBA_RATIO_BY_NAME[name];
+  });
+  return { catById, ratioById };
+}
+__name(yahooNbaStatIdMap, "yahooNbaStatIdMap");
+// Live season-to-date roto standings for the "Current" mode of the Distance-
+// from-Competition chart. Mirrors yahooDraftResultsSnapshot: a completed call
+// needing only the stored app-level token, usable from both the admin route
+// and the scheduled refresh. Returns only {id, name, mine, values} per team -
+// never the raw Yahoo payload, which carries manager emails and other PII.
+async function yahooRotoCurrentSnapshot(env, kv, originUrl, profile, suppliedKey) {
+  const token = await getYahooAccessToken(env, kv, originUrl);
+  if (!token) throw new Error("Yahoo account not connected.");
+  const key = suppliedKey || await resolveYahooLeagueKey(token, profile);
+  if (!/^\d+\.l\.\d+$/.test(key)) throw new Error("invalid Yahoo league key");
+  const settingsRaw = await yahooJson(token, `league/${key}/settings`);
+  const leagueNode = settingsRaw.fantasy_content && settingsRaw.fantasy_content.league || [];
+  const settings = Array.isArray(leagueNode) ? leagueNode[1] && leagueNode[1].settings && leagueNode[1].settings[0] || {} : {};
+  const { catById, ratioById } = yahooNbaStatIdMap(settings.stat_categories);
+  let teamsRaw = null;
+  try { teamsRaw = await yahooJson(token, `league/${key}/teams/stats`); } catch (e) { teamsRaw = null; }
+  let teamRows = teamsRaw ? extractYahooTeamStats(teamsRaw) : [];
+  if (!teamRows.length || !teamRows.every((t) => t.stats.length)) {
+    const listRaw = await yahooJson(token, `league/${key}/teams`);
+    const teamKeys = collectYahooEntities(listRaw, "team").filter((t) => t && t.team_key).map((t) => ({ key: t.team_key, name: t.name || "" }));
+    teamRows = [];
+    for (const t of teamKeys) {
+      const statsRaw = await yahooJson(token, `team/${t.key}/stats`);
+      const [parsed] = extractYahooTeamStats(statsRaw);
+      teamRows.push({ team_key: t.key, name: t.name, mine: parsed ? parsed.mine : false, stats: parsed ? parsed.stats : [] });
+    }
+  }
+  const teams = teamRows.map((t) => {
+    const values = {}, ratioRaw = {};
+    t.stats.forEach((s) => {
+      const id = s.stat_id;
+      if (catById[id]) { const n = Number(s.value); if (Number.isFinite(n)) values[catById[id]] = n; }
+      else if (ratioById[id]) {
+        const [m, a] = String(s.value || "").split("/").map(Number);
+        if (Number.isFinite(m) && Number.isFinite(a)) ratioRaw[ratioById[id]] = { m, a };
+      }
+    });
+    // FG%/FT% are the team's season-long aggregate ratio (summed makes over
+    // summed attempts across every rostered player-game Yahoo counted), never
+    // an average of individual percentages - the same "valued by volume"
+    // philosophy NBA_CAT_DEFS already documents for Projection mode.
+    Object.entries(ratioRaw).forEach(([cat, { m, a }]) => { values[cat] = a > 0 ? m / a : null; });
+    return { id: t.team_key, name: t.name, mine: t.mine, values };
+  });
+  return { key, source: "Yahoo live season-to-date stats", fetchedAt: new Date().toISOString(), teams };
+}
+__name(yahooRotoCurrentSnapshot, "yahooRotoCurrentSnapshot");
+async function syncLeagueSnapshot(env, kv, originUrl, profile, options = {}) {
   const config = await kv.get(leagueSourceConfigKey(profile.id), { type: "json" }) || {};
   const previous = await kv.get(leagueSnapshotKey(profile.id), { type: "json" }) || {};
   const sourceStatus = {};
@@ -728,10 +1310,27 @@ async function syncLeagueSnapshot(env, kv, originUrl, profile) {
   let fantasyPros = null;
   if (config.yahooEnabled !== false) {
     try {
-      yahoo = await yahooFaabSnapshot(env, kv, originUrl, profile);
-      sourceStatus.yahoo = { ok: true, syncedAt: yahoo.syncedAt };
+      yahoo = await yahooFaabSnapshot(env, kv, originUrl, profile, options);
+      sourceStatus.yahoo = {
+        ok: true,
+        syncedAt: yahoo.syncedAt,
+        yahooLeagueKey: yahoo.yahooLeagueKey,
+        availabilityKind: yahoo.availabilityKind,
+        availableCount: yahoo.available.length,
+        newlyDroppedCount: yahoo.newlyDroppedCount,
+        waiverCount: yahoo.waiverCount,
+        freeAgentCount: yahoo.freeAgentCount,
+        poolLimitPerStatus: yahoo.poolLimitPerStatus,
+        poolPotentiallyTruncated: yahoo.poolPotentiallyTruncated,
+        budgetCount: yahoo.budgets && yahoo.budgets.teams.length || 0,
+        warning: [
+          !yahoo.roster.length ? "Yahoo returned an empty roster; Draft Lab used the configured roster fallback." : "",
+          yahoo.transactionError ? `Recent-drop transactions failed: ${yahoo.transactionError}` : "",
+          !(yahoo.budgets && yahoo.budgets.teams.length) ? "Yahoo did not expose FAAB balances for this league." : ""
+        ].filter(Boolean).join(" ") || void 0
+      };
     } catch (e) {
-      sourceStatus.yahoo = { ok: false, error: e.message };
+      sourceStatus.yahoo = yahooErrorDetails(e);
     }
   }
   if (config.fantasyProsEnabled !== false && config.fantasyProsLeagueKey) {
@@ -745,8 +1344,10 @@ async function syncLeagueSnapshot(env, kv, originUrl, profile) {
   let roster = yahoo && yahoo.roster && yahoo.roster.length ? yahoo.roster : fantasyPros && fantasyPros.roster && fantasyPros.roster.length ? fantasyPros.roster : previous.roster || [];
   if (fantasyPros && fantasyPros.roster && roster.length) roster = mergePlayerRows(roster, fantasyPros.roster);
   const available = yahoo && yahoo.available && yahoo.available.length ? yahoo.available : previous.available || [];
-  const rosterSource = yahoo && yahoo.roster && yahoo.roster.length ? "yahoo" : fantasyPros && fantasyPros.roster && fantasyPros.roster.length ? "fantasypros" : previous.coverage && previous.coverage.roster || "saved";
-  const availabilitySource = yahoo && yahoo.available && yahoo.available.length ? "yahoo" : previous.coverage && previous.coverage.available || (available.length ? "saved" : "none");
+  const rosterCurrent = !!(yahoo && yahoo.roster && yahoo.roster.length || fantasyPros && fantasyPros.roster && fantasyPros.roster.length);
+  const availableCurrent = !!(yahoo && yahoo.available && yahoo.available.length);
+  const rosterSource = yahoo && yahoo.roster && yahoo.roster.length ? "yahoo" : fantasyPros && fantasyPros.roster && fantasyPros.roster.length ? "fantasypros" : roster.length ? "saved" : "none";
+  const availabilitySource = availableCurrent ? "yahoo" : available.length ? "saved" : "none";
   if (!roster.length && !available.length) {
     const failures = Object.entries(sourceStatus).filter(([, s]) => !s.ok).map(([name, s]) => `${name}: ${s.error}`).join("; ");
     throw new Error(failures || "No configured data source returned league data.");
@@ -757,12 +1358,19 @@ async function syncLeagueSnapshot(env, kv, originUrl, profile) {
     syncedAt: Date.now(),
     roster,
     available,
+    myTeam: yahoo && yahoo.myTeam || previous.myTeam || null,
+    budgets: yahoo && yahoo.budgets || previous.budgets || null,
     lineup: fantasyPros && fantasyPros.lineup || previous.lineup || null,
     coverage: {
       roster: rosterSource,
       available: availabilitySource,
-      projections: fantasyPros ? "fantasypros" : previous.coverage && previous.coverage.projections || "embedded",
-      marketMetadata: yahoo && yahoo.marketMetadata && yahoo.marketMetadata !== "none" ? yahoo.marketMetadata : previous.coverage && previous.coverage.marketMetadata || "none"
+      projections: fantasyPros ? "fantasypros roster; waiver pool falls back to embedded data or Yahoo ownership" : previous.coverage && previous.coverage.projections || "embedded / Yahoo ownership fallback",
+      marketMetadata: yahoo && yahoo.marketMetadata && yahoo.marketMetadata !== "none" ? yahoo.marketMetadata : previous.coverage && previous.coverage.marketMetadata || "none",
+      budgets: yahoo && yahoo.budgets && yahoo.budgets.teams.length ? "yahoo" : previous.coverage && previous.coverage.budgets || "none"
+    },
+    freshness: {
+      roster: rosterCurrent ? { current: true, source: rosterSource, syncedAt: Date.now() } : { ...(previous.freshness && previous.freshness.roster || {}), current: false, source: roster.length ? "saved" : "none" },
+      available: availableCurrent ? { current: true, source: "yahoo", syncedAt: Date.now(), kind: yahoo.availabilityKind } : { ...(previous.freshness && previous.freshness.available || {}), current: false, source: available.length ? "saved" : "none" }
     },
     sourceStatus
   };
@@ -770,12 +1378,44 @@ async function syncLeagueSnapshot(env, kv, originUrl, profile) {
   return snapshot;
 }
 __name(syncLeagueSnapshot, "syncLeagueSnapshot");
+// The MCP and browser export paths share the same explicit live-data contract.
+// Read-only. No Yahoo API write endpoints are called.
+async function yahooHockeySnapshotForAssistant(env, kv, originUrl, leagueSlug, refresh = true) {
+  const profile = await kv.get(leagueProfileKey(leagueSlug), { type: "json" });
+  if (!profile) throw new Error("Draft Lab league profile not found.");
+  if (profile.platform !== "yahoo" || profile.sport !== "nhl")
+    throw new Error("Select a Yahoo NHL league from list_yahoo_leagues.");
+  const exportKey = `hockeyWaiverExport:${profile.id}`;
+  if (!refresh) {
+    const saved = await kv.get(exportKey, { type: "json" });
+    if (!saved) throw new Error("No cached Yahoo NHL export available. Request refresh=true.");
+    return { ...saved, cached: true, freshForCurrentRequest: false,
+      cacheAgeMs: Math.max(0, Date.now() - Date.parse(saved.syncedAt)) };
+  }
+  const snapshot = await syncLeagueSnapshot(env, kv, originUrl, profile, { poolLimitPerStatus: 200 });
+  if (!snapshot.sourceStatus?.yahoo?.ok || !snapshot.freshness?.roster?.current ||
+      !snapshot.freshness?.available?.current || snapshot.coverage?.roster !== "yahoo" ||
+      snapshot.coverage?.available !== "yahoo") {
+    const reason = snapshot.sourceStatus?.yahoo?.error || "Yahoo roster/waiver-pool response was not authoritative and fresh.";
+    throw new Error(reason + " Historical fallback must not be treated as a live read.");
+  }
+  const key = snapshot.sourceStatus.yahoo.yahooLeagueKey;
+  if (!/^\d+\.l\.\d+$/.test(key || "")) throw new Error("Invalid Yahoo NHL league key.");
+  const token = await getYahooAccessToken(env, kv, originUrl);
+  if (!token) throw new Error("Yahoo is not connected. Reconnect Yahoo inside AEO Draft Lab.");
+  const rawSettings = await yahooJson(token, `league/${key}/settings`);
+  const exported = buildYahooHockeyWaiverExport(profile, snapshot, rawSettings);
+  await kv.put(exportKey, JSON.stringify(exported));
+  return { ...exported, cached: false, freshForCurrentRequest: true };
+}
+__name(yahooHockeySnapshotForAssistant, "yahooHockeySnapshotForAssistant");
+
 async function saveInSeasonReport(kv, lg, report, me = null) {
   const reportKey = me ? scoped(inSeasonReportKey(lg, report.id), me) : inSeasonReportKey(lg, report.id);
   const reportsKey = me ? scoped(inSeasonReportsKey(lg), me) : inSeasonReportsKey(lg);
   await kv.put(reportKey, JSON.stringify(report));
   const idx = await kv.get(reportsKey, { type: "json" }) || [];
-  idx.unshift({ id: report.id, createdAt: report.createdAt, week: report.week, count: report.recommendations.length, top: report.recommendations.slice(0, 3).map((p) => `${p.name} $${p.recommendedBid}`).join(", ") });
+  idx.unshift({ id: report.id, createdAt: report.createdAt, week: report.week, window:report.window?`${report.window.start} – ${report.window.end}`:null, count: report.recommendations.length, top: report.recommendations.slice(0, 3).map((p) => report.planner==='schedule'?`${p.name}: ${p.usableGames} usable (${p.netGames} net)`:`${p.name} $${p.recommendedBid}`).join(", ") });
   await kv.put(reportsKey, JSON.stringify(idx.slice(0, 30)));
   return report;
 }
@@ -854,6 +1494,10 @@ function normalizeWaiverTicket(body = {}, previous = null) {
     rationale: ticketText(body.rationale == null ? previous && previous.rationale : body.rationale, 2e3),
     executionNote: ticketText(body.executionNote == null ? previous && previous.executionNote : body.executionNote, 1e3),
     reportId: ticketText(body.reportId == null ? previous && previous.reportId : body.reportId, 80),
+    planningStart: ticketText(body.planningStart ?? previous?.planningStart, 10),
+    planningEnd: ticketText(body.planningEnd ?? previous?.planningEnd, 10),
+    acquisitionsActiveFrom: ticketText(body.acquisitionsActiveFrom ?? previous?.acquisitionsActiveFrom, 10),
+    usableDates: Array.isArray(body.usableDates) ? body.usableDates.slice(0,21).map(d=>ticketText(d,10)) : previous?.usableDates || [],
     snapshotAt: Math.max(0, n(body.snapshotAt == null ? previous && previous.snapshotAt : body.snapshotAt, 0)) || null
   };
   if (!ticket.player && action !== "hold" && action !== "wait") throw new Error("A player is required for an add or drop ticket.");
@@ -875,20 +1519,27 @@ async function saveWaiverTicket(kv, lg, ticket, me) {
 __name(saveWaiverTicket, "saveWaiverTicket");
 function reportEmailHtml(report) {
   const h = /* @__PURE__ */ __name((v) => String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]), "h");
-  const rows = report.recommendations.slice(0, 20).map((p) => `<tr><td>${h(p.name)}</td><td>${h(p.pos)}</td><td>$${p.recommendedBid}</td><td>$${p.projectedWinningBid}</td><td>$${p.stretchBid}</td><td>${h(p.reasons.join("; "))}</td></tr>`).join("");
-  return `<h1>${h(report.leagueName)} — Week ${report.week} FAAB</h1><p>Budget remaining: $${report.remainingBudget}. Calibration: ${h(report.calibrationVersion)}</p><table border="1" cellpadding="6" cellspacing="0"><thead><tr><th>Player</th><th>Pos</th><th>Bid</th><th>Projected win</th><th>Stretch</th><th>Why</th></tr></thead><tbody>${rows}</tbody></table><p>${h(report.assumptions.join(" "))}</p>`;
+  if(report.planner==='schedule') return `<h1>${h(report.leagueName)} — ${h(report.window.start)} through ${h(report.window.end)}</h1><p>${h((report.warnings||[]).join(' '))}</p><table border="1" cellpadding="6"><tr><th>Player</th><th>Usable games</th><th>Net games</th><th>Drop</th><th>Reason</th></tr>${report.recommendations.slice(0,20).map(p=>`<tr><td>${h(p.name)}</td><td>${p.usableGames}</td><td>${p.netGames}</td><td>${h(p.suggestedDrop)}</td><td>${h(p.reasons.join('; '))}</td></tr>`).join('')}</table>`;
+  const rows = report.recommendations.slice(0, 20).map((p) => `<tr><td>${h(p.name)}</td><td>${h(p.pos)}</td><td>$${p.recommendedBid}</td><td>$${p.competitiveMarketBid}</td><td>$${p.projectedWinningBid}</td><td>$${p.outlierWinningBid}</td><td>$${p.stretchBid}</td><td>${h(p.reasons.join("; "))}</td></tr>`).join("");
+  return `<h1>${h(report.leagueName)} — Week ${report.week} FAAB</h1><p>Budget remaining: $${report.remainingBudget}. Calibration: ${h(report.calibrationVersion)}</p><table border="1" cellpadding="6" cellspacing="0"><thead><tr><th>Player</th><th>Pos</th><th>Suggested</th><th>Competitive market</th><th>Projected win</th><th>Outlier winner</th><th>Stretch</th><th>Why</th></tr></thead><tbody>${rows}</tbody></table><p>${h(report.assumptions.join(" "))}</p>`;
 }
 __name(reportEmailHtml, "reportEmailHtml");
-async function emailInSeasonReport(env, to, report) {
+// Resend answers 403 to any request without a User-Agent, and Workers' fetch
+// does not add one.
+async function sendEmail(env, to, { subject, html }) {
   if (!env.RESEND_API_KEY || !env.FAAB_REPORT_FROM) return { sent: false, reason: "Email is not configured (RESEND_API_KEY and FAAB_REPORT_FROM are required)." };
   if (!to) return { sent: false, reason: "No report email address is configured." };
   const r = await fetch("https://api.resend.com/emails", {
     method: "POST",
-    headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from: env.FAAB_REPORT_FROM, to: [to], subject: `${report.leagueName} Week ${report.week} FAAB recommendations`, html: reportEmailHtml(report) })
+    headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json", "User-Agent": "fantasy-alerts/1.0" },
+    body: JSON.stringify({ from: env.FAAB_REPORT_FROM, to: [to], subject, html })
   });
   if (!r.ok) throw new Error(`Email provider returned ${r.status}: ${(await r.text()).slice(0, 240)}`);
   return { sent: true };
+}
+__name(sendEmail, "sendEmail");
+async function emailInSeasonReport(env, to, report) {
+  return sendEmail(env, to, { subject: report.planner==='schedule'?`${report.leagueName} ${report.window.start} waiver opportunities`:`${report.leagueName} Week ${report.week} FAAB recommendations`, html: reportEmailHtml(report) });
 }
 __name(emailInSeasonReport, "emailInSeasonReport");
 function pacificParts(date = /* @__PURE__ */ new Date()) {
@@ -896,10 +1547,26 @@ function pacificParts(date = /* @__PURE__ */ new Date()) {
   return Object.fromEntries(parts.map((p) => [p.type, p.value]));
 }
 __name(pacificParts, "pacificParts");
-async function runScheduledFaab(env) {
+function sourceFailureSummary(sourceStatus = {}) {
+  return Object.entries(sourceStatus).filter(([, status]) => status && !status.ok).map(([name, status]) => `${name}: ${status.error}`).join("; ");
+}
+__name(sourceFailureSummary, "sourceFailureSummary");
+function faabAvailableRows(input = {}) {
+  const csvRows = parseCsvObjects(input.availableCsv || input.available_csv || "");
+  if (csvRows.length) return csvRows;
+  return Array.isArray(input.available) ? input.available.filter((p) => p && (p.name || p.player)) : [];
+}
+__name(faabAvailableRows, "faabAvailableRows");
+async function savedCalibrationRows(kv, lg) {
+  const saved = await kv.get(faabCalibrationKey(lg), { type: "json" }) || [];
+  return Array.isArray(saved) ? saved.map((row) => normalizeCalibrationRow(row, "custom")) : [];
+}
+__name(savedCalibrationRows, "savedCalibrationRows");
+async function runScheduledFaab(env, scheduledDate = /* @__PURE__ */ new Date()) {
   if (!env.MOCKS) return;
-  const local = pacificParts();
-  if (local.weekday !== "Tue" || n(local.hour, -1) !== 1) return;
+  const local = pacificParts(scheduledDate);
+  const localHour = n(local.hour, -1);
+  if (local.weekday !== "Tue" || localHour < 1 || localHour > 5) return;
   const kv = env.MOCKS;
   const list = await kv.list({ prefix: "league:" });
   const profiles = (await Promise.all(list.keys.map((k) => kv.get(k.name, { type: "json" })))).filter((p) => p && p.leagueType === "guillotine");
@@ -907,31 +1574,157 @@ async function runScheduledFaab(env) {
   for (const profile of profiles) {
     const state = await kv.get(inSeasonStateKey(profile.id), { type: "json" }) || {};
     if (state.scheduleEnabled === false) continue;
-    const dateKey = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit" }).format(/* @__PURE__ */ new Date());
-    if (state.lastScheduledDate === dateKey) continue;
+    const dateKey = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit" }).format(scheduledDate);
+    if (state.lastScheduledDate === dateKey && state.lastScheduledRun && state.lastScheduledRun.status === "created") continue;
     let input = { ...state };
+    let outcome = { date: dateKey, ranAt: Date.now(), status: "skipped", reason: "No current authoritative Yahoo available-player pool was returned." };
     try {
       const snapshot = await syncLeagueSnapshot(env, kv, originUrl, profile);
-      input = { ...input, roster: snapshot.roster && snapshot.roster.length ? snapshot.roster : input.roster, available: snapshot.available && snapshot.available.length ? snapshot.available : input.available, dataSyncedAt: snapshot.syncedAt, dataCoverage: snapshot.coverage, dataSourceStatus: snapshot.sourceStatus };
-    } catch (e) {
-      input.dataSyncError = e.message;
-    }
-    if ((input.available && input.available.length) || String(input.availableCsv || "").trim()) {
-      const report = await saveInSeasonReport(kv, profile.id, analyzeFaab(input, profile));
-      if (state.emailEnabled) {
-        try {
-          report.email = await emailInSeasonReport(env, state.emailTo, report);
-          await kv.put(inSeasonReportKey(profile.id, report.id), JSON.stringify(report));
-        } catch (e) {
-          report.email = { sent: false, reason: e.message };
+      input = {
+        ...input,
+        roster: snapshot.roster && snapshot.roster.length ? snapshot.roster : input.roster,
+        remainingBudget: snapshot.budgets && snapshot.budgets.mine != null ? snapshot.budgets.mine : input.remainingBudget,
+        competitorBudgets: snapshot.budgets && snapshot.budgets.teams || [],
+        bidHistory: await savedCalibrationRows(kv, profile.id),
+        dataSyncedAt: snapshot.syncedAt,
+        dataCoverage: snapshot.coverage,
+        dataFreshness: snapshot.freshness,
+        dataSourceStatus: snapshot.sourceStatus,
+        dataSyncError: sourceFailureSummary(snapshot.sourceStatus)
+      };
+      const currentPool = snapshot.freshness && snapshot.freshness.available && snapshot.freshness.available.current && snapshot.coverage && snapshot.coverage.available === "yahoo" ? snapshot.available : [];
+      if (currentPool.length) {
+        input.available = currentPool;
+        const report = await saveInSeasonReport(kv, profile.id, analyzeFaab(input, profile));
+        outcome = { date: dateKey, ranAt: Date.now(), status: "created", reportId: report.id, count: report.recommendations.length, source: "yahoo", poolKind: snapshot.freshness.available.kind || "available" };
+        if (state.emailEnabled) {
+          try {
+            report.email = await emailInSeasonReport(env, state.emailTo, report);
+          } catch (e) {
+            report.email = { sent: false, reason: e.message };
+            outcome.emailError = e.message;
+          }
           await kv.put(inSeasonReportKey(profile.id, report.id), JSON.stringify(report));
         }
       }
+    } catch (e) {
+      input.dataSyncError = e.message;
+      outcome = { date: dateKey, ranAt: Date.now(), status: "failed", reason: e.message };
     }
-    await kv.put(inSeasonStateKey(profile.id), JSON.stringify({ ...state, dataSyncedAt: input.dataSyncedAt || state.dataSyncedAt, dataCoverage: input.dataCoverage || state.dataCoverage, dataSourceStatus: input.dataSourceStatus || state.dataSourceStatus, dataSyncError: input.dataSyncError || "", lastScheduledDate: dateKey }));
+    console.log({ event: "scheduled_faab", leagueId: profile.id, ...outcome });
+    await kv.put(inSeasonStateKey(profile.id), JSON.stringify({
+      ...state,
+      remainingBudget: input.remainingBudget ?? state.remainingBudget,
+      competitorBudgets: input.competitorBudgets || state.competitorBudgets || [],
+      dataSyncedAt: input.dataSyncedAt || state.dataSyncedAt,
+      dataCoverage: input.dataCoverage || state.dataCoverage,
+      dataFreshness: input.dataFreshness || state.dataFreshness,
+      dataSourceStatus: input.dataSourceStatus || state.dataSourceStatus,
+      dataSyncError: input.dataSyncError || "",
+      lastScheduledAttemptDate: dateKey,
+      lastScheduledDate: outcome.status === "created" ? dateKey : state.lastScheduledDate,
+      lastScheduledRun: outcome
+    }));
   }
 }
 __name(runScheduledFaab, "runScheduledFaab");
+
+async function runScheduledSportsWaivers(env, date) {
+  if (!env.MOCKS) return;
+  const local = pacificParts(date);
+  if (local.weekday !== 'Sun' || Number(local.hour) !== 9) return;
+  const kv=env.MOCKS, list=await kv.list({prefix:'league:'});
+  for(const key of list.keys){
+    const profile=await kv.get(key.name,{type:'json'});
+    if(!profile||!['nhl','nba'].includes(profile.sport))continue;
+    const state=await kv.get(inSeasonStateKey(profile.id),{type:'json'})||{};
+    // Sunday planning is explicitly enabled per league; never inherit a legacy
+    // Tuesday checkbox as authorization for a different scheduled job.
+    if(!state.sportsScheduleEnabled)continue;
+    const dateKey=localDate(date);
+    if(state.lastSportsScheduledDate===dateKey)continue;
+    let outcome;
+    try{
+      const snapshot=await syncLeagueSnapshot(env,kv,new URL(env.PUBLIC_ORIGIN||'https://aeo-draft-lab.hkeseyan.workers.dev'),profile);
+      if(!snapshot.freshness?.available?.current||!snapshot.freshness?.roster?.current)throw new Error('Fresh roster and available-player pool required for Sunday planning.');
+      const tagged=parseCsvObjects(state.rosterCsv||'');
+      const roster=snapshot.roster.map(p=>{
+        const tag=tagged.find(t=>t.name===p.name&&t.pos===p.pos);
+        return tag?{...p,drop_class:tag.drop_class,drop_notes:tag.drop_notes,lineup_priority:tag.lineup_priority,start_dates:tag.start_dates}:p;
+      });
+      const input={...state,planningMode:'next_week',planStart:'',planEnd:'',gameScheduleCsv:'',rosterCsv:'',availableCsv:'',roster,available:snapshot.available};
+      // Old add limits/effective dates are not reliable next-week state.
+      input.acquisitionsRemaining=null; input.acquisitionsActiveFrom='';
+      const window=planningWindow(input,date);
+      input.gameSchedule=await fetchGameSchedule(kv,profile.sport,window);
+      const report=await saveInSeasonReport(kv,profile.id,analyzeScheduleWaivers(input,profile,parseCsvObjects,date));
+      outcome={status:'created',date:dateKey,reportId:report.id};
+    }catch(e){outcome={status:'failed',date:dateKey,reason:e.message};}
+    await kv.put(inSeasonStateKey(profile.id),JSON.stringify({...state,lastSportsScheduledRun:outcome,...(outcome.status==='created'?{lastSportsScheduledDate:dateKey}:{})}));
+  }
+}
+// snapshot is null when the refresh itself failed; failure then says why.
+async function runIrCheck(kv, profile, snapshot, failure) {
+  const state = nextIrState(await kv.get(irCheckKey(profile.id), { type: "json" }), profile, snapshot, Date.now(), failure);
+  await kv.put(irCheckKey(profile.id), JSON.stringify(state));
+  console.log({ event: "ir_check", leagueId: profile.id, result: state.result, open: Object.keys(state.open).length });
+  return state;
+}
+__name(runIrCheck, "runIrCheck");
+function yahooTransactionRows(raw) {
+  return collectYahooEntityNodes(raw, "transaction").map((node) => {
+    // Players hang off the same node, so read the transaction's own fields from
+    // a copy without them.
+    const own = flattenYahooMeta(JSON.parse(JSON.stringify(node, (k, v) => k === "players" ? void 0 : v)));
+    const players = collectYahooEntityNodes(node, "player").map((playerNode) => {
+      const p = flattenYahooMeta(playerNode);
+      const move = collectYahooEntityNodes(playerNode, "transaction_data").map((v) => flattenYahooMeta(v))[0] || {};
+      return { player_key: p.player_key || "", name: p.name || "", pos: p.display_position || "", team: p.editorial_team_abbr || "", type: move.type || "", source_type: move.source_type || "", source_team_key: move.source_team_key || "", destination_type: move.destination_type || "", destination_team_key: move.destination_team_key || "" };
+    });
+    return { transaction_key: own.transaction_key || "", type: own.type || "", status: own.status || "", timestamp: n(own.timestamp, 0), faab_bid: own.faab_bid ?? null, players };
+  }).filter((t) => t.transaction_key);
+}
+__name(yahooTransactionRows, "yahooTransactionRows");
+async function saveFootballCopy(env, kv, originUrl, profile, snapshot) {
+  if (!snapshot.sourceStatus.yahoo || !snapshot.sourceStatus.yahoo.ok) return;
+  let transactions = null;
+  try {
+    const raw = await yahooJson(await getYahooAccessToken(env, kv, originUrl), `league/${snapshot.sourceStatus.yahoo.yahooLeagueKey}/transactions;types=add,drop,trade,commish;count=50`);
+    transactions = yahooTransactionRows(raw);
+  } catch (e) {
+    console.error({ event: "football_copy_transactions_failed", leagueId: profile.id, error: e.message });
+  }
+  const latest = await kv.get(footballCopyLatestKey(profile.id), { type: "json" }) || {};
+  const next = await buildFootballCopy(profile, snapshot, transactions, latest.hashes);
+  if (!next) return;
+  const key = footballCopyKey(profile.id, next.copy.savedAt);
+  await kv.put(key, JSON.stringify(next.copy));
+  await kv.put(footballCopyLatestKey(profile.id), JSON.stringify({ key, hashes: next.hashes }));
+}
+__name(saveFootballCopy, "saveFootballCopy");
+// One Yahoo request covers every team the connected account has in these sports.
+async function runInjuryLog(env, date) {
+  if (!env.MOCKS || !isInjuryLogTime(date)) return;
+  const kv = env.MOCKS;
+  const reads = {};
+  let failure = "";
+  try {
+    const token = await getYahooAccessToken(env, kv, new URL(env.PUBLIC_ORIGIN || "https://aeo-draft-lab.hkeseyan.workers.dev"));
+    if (!token) throw new Error("Yahoo account is not connected.");
+    const raw = await yahooJson(token, `users;use_login=1/games;game_keys=${INJURY_LOG_SPORTS.join(",")}/teams/roster`);
+    for (const node of collectYahooEntityNodes(raw, "game")) {
+      const sport = (Array.isArray(node) ? node : [node]).map((v) => v && v.code).find(Boolean);
+      if (INJURY_LOG_SPORTS.includes(sport)) reads[sport] = (reads[sport] || []).concat(yahooPlayerRows(node, "", sport));
+    }
+    if (!Object.values(reads).some((rows) => rows.length)) throw new Error("Yahoo returned no NBA or NHL players.");
+  } catch (e) {
+    failure = e.message;
+    console.error({ event: "injury_log_failed", error: e.message });
+  }
+  const log = nextInjuryLog(await kv.get(INJURY_LOG_KEY, { type: "json" }), reads, date.getTime(), failure);
+  await kv.put(INJURY_LOG_KEY, JSON.stringify(log));
+}
+__name(runInjuryLog, "runInjuryLog");
 async function runScheduledLeagueRefresh(env) {
   if (!env.MOCKS) return;
   const kv = env.MOCKS;
@@ -940,19 +1733,278 @@ async function runScheduledLeagueRefresh(env) {
   const originUrl = new URL(env.PUBLIC_ORIGIN || "https://aeo-draft-lab.hkeseyan.workers.dev");
   for (const profile of profiles) {
     const config = await kv.get(leagueSourceConfigKey(profile.id), { type: "json" }) || {};
-    if (config.enabled === false) continue;
-    if (!config.fantasyProsLeagueKey && !profile.yahooLeagueId && !profile.yahooLeagueKey && profile.leagueType !== "guillotine") continue;
-    try {
-      await syncLeagueSnapshot(env, kv, originUrl, profile);
-    } catch {
+    if (config.enabled !== false && (config.fantasyProsLeagueKey || profile.yahooLeagueId || profile.yahooLeagueKey || profile.leagueType === "guillotine")) {
+      let snapshot = null, failure = "";
+      try {
+        snapshot = await syncLeagueSnapshot(env, kv, originUrl, profile);
+      } catch (e) {
+        failure = e.message;
+        console.error({ event: "scheduled_league_refresh_failed", leagueId: profile.id, error: e.message });
+      }
+      try {
+        await runIrCheck(kv, profile, snapshot, failure);
+      } catch (e) {
+        console.error({ event: "ir_check_failed", leagueId: profile.id, error: e.message });
+      }
+      if (snapshot && (profile.sport || "nfl") === "nfl") {
+        try {
+          await saveFootballCopy(env, kv, originUrl, profile, snapshot);
+        } catch (e) {
+          console.error({ event: "football_copy_failed", leagueId: profile.id, error: e.message });
+        }
+      }
+    }
+    // A real auction's prices are a one-time historical fact once the draft is
+    // complete, not an in-season data source -- cached independently of the
+    // FAAB/waiver source config above so it never needs a manual admin sync.
+    if (profile.platform === "yahoo" && profile.draftType === "auction" && (profile.yahooLeagueKey || profile.yahooLeagueId)) {
+      try {
+        const payload = await yahooDraftResultsSnapshot(env, kv, originUrl, profile);
+        await kv.put(auctionResultsKey(profile.id), JSON.stringify(payload));
+      } catch (e) {
+        console.error({ event: "scheduled_auction_results_failed", leagueId: profile.id, error: e.message });
+      }
+    }
+    // Season-to-date roto standings for the Distance-from-Competition chart's
+    // "Current" mode - same cached-read / scheduled-write split as auction results.
+    if (profile.platform === "yahoo" && profile.scoringMode === "roto" && (profile.yahooLeagueKey || profile.yahooLeagueId)) {
+      try {
+        const payload = await yahooRotoCurrentSnapshot(env, kv, originUrl, profile);
+        await kv.put(rotoCurrentKey(profile.id), JSON.stringify(payload));
+      } catch (e) {
+        console.error({ event: "scheduled_roto_current_failed", leagueId: profile.id, error: e.message });
+      }
     }
   }
 }
 __name(runScheduledLeagueRefresh, "runScheduledLeagueRefresh");
+// ---------- NBA PRESEASON PROJECTION SOURCES ----------
+// Each returns raw SEASON-TOTAL stat lines: {name, team, pos, gp, min, pts, reb,
+// ast, stl, blk, to, tpm, fgm?, fga?, ftm?, fta?}. League scoring and the blend
+// weights belong to the browser, exactly as for the NHL preseason feed.
+var NBA_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
+// Our embedded pool's team code -> ESPN's team slug, verified live 2026-12-11
+// against ESPN's own team list, Fantrax's public getPlayerIds feed, and a real
+// production Yahoo roster sync (leagueSnapshot:game-of-zones-dynasty); NBA.com's
+// own site blocked every request tried (Akamai 403), so it isn't a source here.
+// No source collides two different teams onto the same code -- only spelling/
+// length varies, and only for these seven -- so an identity map covers the rest.
+var NBA_TEAM_ESPN_SLUG = {
+  GSW: "gs", NOR: "no", NOP: "no", NO: "no", NYK: "ny", NY: "ny",
+  PHO: "phx", PHX: "phx", SAS: "sa", SA: "sa", UTH: "utah", UTA: "utah", WAS: "wsh", WSH: "wsh"
+};
+function nbaEspnSlug(team) {
+  const code = String(team || "").toUpperCase();
+  return NBA_TEAM_ESPN_SLUG[code] || code.toLowerCase();
+}
+__name(nbaEspnSlug, "nbaEspnSlug");
+async function nbaTeamSchedule(team) {
+  const slug = nbaEspnSlug(team);
+  const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/basketball/nba/teams/${slug}/schedule`, { headers: { "User-Agent": NBA_UA } });
+  if (!r.ok) throw new Error(`ESPN schedule for ${team} returned ${r.status}`);
+  const data = await r.json();
+  const games = (data.events || []).map((e) => String(e.date || "").slice(0, 10)).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+  if (!games.length) throw new Error(`ESPN returned no games for ${team} (slug ${slug})`);
+  return games;
+}
+__name(nbaTeamSchedule, "nbaTeamSchedule");
+// Full-season equivalent of nbaTeamSchedule, for NHL Lineup Budget. Distinct
+// from /api/nhl/schedule below, which is deliberately a short (<=21-day)
+// window for Add Radar/streaming decisions - club-schedule-season returns a
+// team's entire season in one call, same shape of need as NBA's per-team
+// ESPN pull. "now" redirects (307) to the current season automatically, so
+// this never needs a hardcoded season string.
+async function nhlTeamSeasonSchedule(team) {
+  const r = await fetch(`https://api-web.nhle.com/v1/club-schedule-season/${team}/now`);
+  if (!r.ok) throw new Error(`NHL schedule for ${team} returned ${r.status}`);
+  const data = await r.json();
+  const games = (data.games || []).filter((g) => g.gameType === 2).map((g) => String(g.gameDate || "").slice(0, 10)).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+  if (!games.length) throw new Error(`NHL returned no regular-season games for ${team}`);
+  return games;
+}
+__name(nhlTeamSeasonSchedule, "nhlTeamSeasonSchedule");
+// ESPN's public injuries feed, verified 2026-12-25: no auth, one call covers
+// every team in the sport (not per-team like the schedule endpoints above),
+// and details.returnDate is a real dated estimate -- 100% populated across
+// both NBA (115/115) and NHL (114/114) live entries sampled, not a sparse
+// field. It is ESPN's own editorial estimate, not a medical one: a season-
+// ending injury (details.fantasyStatus.abbreviation === "OFS") gets a far
+// placeholder (next season's start) rather than a literal return date, and
+// a day-to-day case can get a near-term placeholder too -- callers should
+// treat it as a rough planning signal, not a guarantee.
+async function espnInjuries(sport) {
+  const apiPath = sport === "nba" ? "basketball/nba" : "hockey/nhl";
+  const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${apiPath}/injuries`, { headers: { "User-Agent": NBA_UA } });
+  if (!r.ok) throw new Error(`ESPN injuries for ${sport} returned ${r.status}`);
+  const data = await r.json();
+  const players = (data.injuries || []).flatMap((team) => (team.injuries || []).map((p) => ({
+    name: p.athlete?.displayName || "",
+    team: team.displayName || "",
+    status: p.status || "",
+    fantasyStatus: p.details?.fantasyStatus?.abbreviation || "",
+    returnDate: p.details?.returnDate || "",
+    comment: p.shortComment || ""
+  })).filter((p) => p.name && p.returnDate));
+  return players;
+}
+__name(espnInjuries, "espnInjuries");
+function nbaText(html) {
+  return String(html || "").replace(/<[^>]*>/g, " ").replace(/&amp;/g, "&").replace(/&#39;|&#039;/g, "'").replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ").trim();
+}
+__name(nbaText, "nbaText");
+function nbaNum(v) {
+  const x = Number(String(v || "").replace(/,/g, ""));
+  return Number.isFinite(x) ? x : NaN;
+}
+__name(nbaNum, "nbaNum");
+// Hashtag Basketball shows 30 players by default; the page's own "show All" postback
+// returns everyone, with positions taken from Yahoo. Per-game rates become season
+// totals with Hashtag's projected games.
+async function nbaHashtagProjections() {
+  const url = "https://hashtagbasketball.com/fantasy-basketball-projections";
+  const first = await fetch(url, { headers: { "User-Agent": NBA_UA } });
+  if (!first.ok) throw new Error("Hashtag returned " + first.status);
+  const page = await first.text();
+  const form = new URLSearchParams();
+  for (const name of ["__EVENTTARGET", "__EVENTARGUMENT", "__LASTFOCUS", "__VIEWSTATE", "__VIEWSTATEGENERATOR", "__EVENTVALIDATION"]) {
+    const m = page.match(new RegExp(`name="${name}"[^>]*value="([^"]*)"`));
+    form.set(name, m ? m[1] : "");
+  }
+  for (const m of page.matchAll(/<select[^>]*name="([^"]+)"[^>]*>([\s\S]*?)<\/select>/g)) {
+    const sel = m[2].match(/<option[^>]*selected="selected"[^>]*value="([^"]*)"/) || m[2].match(/<option[^>]*value="([^"]*)"/);
+    if (sel) form.set(m[1], sel[1]);
+  }
+  for (const m of page.matchAll(/<input[^>]*type="checkbox"[^>]*>/g)) {
+    const name = (m[0].match(/name="([^"]+)"/) || [])[1];
+    if (name && m[0].includes('checked="checked"')) form.set(name, "on");
+  }
+  form.set("ctl00$ContentPlaceHolder1$DDSHOW", "900");
+  form.set("ctl00$ContentPlaceHolder1$DDPOSFROM", "1");
+  form.set("__EVENTTARGET", "ctl00$ContentPlaceHolder1$DDSHOW");
+  const r = await fetch(url, { method: "POST", headers: { "User-Agent": NBA_UA, "Content-Type": "application/x-www-form-urlencoded", Referer: url }, body: form.toString() });
+  if (!r.ok) throw new Error("Hashtag postback returned " + r.status);
+  const rows = parseNbaHashtag(await r.text());
+  // Since 2026-10 a logged-out visitor is offered only the top 30; the show-All
+  // postback then fails and only a Premium session would return everyone.
+  if (!rows.length) throw new Error("Hashtag show-All returned no rows (Premium-only view)");
+  return rows;
+}
+__name(nbaHashtagProjections, "nbaHashtagProjections");
+function parseNbaHashtag(html) {
+  const parts = String(html).split(/ContentPlaceHolder1_GridView1_HyperLink1_\d+"/).slice(1);
+  const pct = (cell) => {
+    const m = nbaText(cell).match(/([\d.]+)\s*\(([\d.]+)\/([\d.]+)\)/);
+    return m ? [Number(m[2]), Number(m[3])] : [NaN, NaN];
+  };
+  return parts.map((chunk) => {
+    const nameMatch = chunk.match(/>([^<]+)<\/a>/);
+    const rest = chunk.split("</td>").slice(1).join("</td>");
+    const cells = (rest.match(/<td[^>]*>[\s\S]*?<\/td>/g) || []).map((c) => c.replace(/^<td[^>]*>|<\/td>$/g, ""));
+    if (!nameMatch || cells.length < 15) return null;
+    const gp = nbaNum(nbaText(cells[3]));
+    if (!Number.isFinite(gp) || gp <= 0) return null;
+    const [fgm, fga] = pct(cells[5]), [ftm, fta] = pct(cells[6]);
+    const per = (i) => nbaNum(nbaText(cells[i])) * gp;
+    return {
+      name: nbaText(nameMatch[1]), team: nbaText(cells[2]), pos: nbaText(cells[1]).replace(/,/g, "/"), gp,
+      min: nbaNum(nbaText(cells[4])) * gp, tpm: per(7), pts: per(8), reb: per(9), ast: per(10), stl: per(11), blk: per(12), to: per(13),
+      fgm: fgm * gp, fga: fga * gp, ftm: ftm * gp, fta: fta * gp
+    };
+  }).filter((row) => row && row.name && Number.isFinite(row.pts));
+}
+__name(parseNbaHashtag, "parseNbaHashtag");
+// CBS Sports' 2026-27 projections: one page per position (a multi-eligible player
+// is listed on several), season totals with attempts. CBS projects near-full
+// seasons, so the route flags it rate-only and the browser keeps only its per-game
+// line, scaled to the other sources' games.
+var NBA_CBS_TOTALS = { pts: "pts", reb: "reb", ast: "ast", stl: "stl", blk: "blk", to: "to", "3pm": "tpm", fgm: "fgm", fga: "fga", ftm: "ftm", fta: "fta", min: "min" };
+async function nbaCbsProjections() {
+  const pages = await Promise.all(["PG", "SG", "SF", "PF", "C"].map(async (pos) => {
+    const r = await fetch(`https://www.cbssports.com/fantasy/basketball/stats/${pos}/2027/season/projections/`, { headers: { "User-Agent": NBA_UA } });
+    if (!r.ok) throw new Error(`CBS ${pos} returned ${r.status}`);
+    return parseNbaCbs(await r.text());
+  }));
+  const byId = new Map();
+  pages.flat().forEach((row) => byId.set(row.cbsId, row));
+  return [...byId.values()];
+}
+__name(nbaCbsProjections, "nbaCbsProjections");
+function parseNbaCbs(html) {
+  const s = String(html || ""), start = s.indexOf("<table");
+  if (start < 0) return [];
+  const table = s.slice(start, s.indexOf("</table>", start));
+  const heads = (table.match(/<th[^>]*>[\s\S]*?<\/th>/g) || []).map((h) => nbaText(h).split(" ")[0].toLowerCase());
+  if (heads[0] !== "player" || !heads.includes("fga")) return [];
+  return table.split(/<tr[^>]*>/).slice(1).map((row) => {
+    const cells = row.match(/<td[^>]*>[\s\S]*?<\/td>/g) || [];
+    if (cells.length !== heads.length) return null;
+    const m = cells[0].match(/CellPlayerName--long[\s\S]*?href="\/nba\/players\/(\d+)\/[^"]*"[^>]*>([^<]+)<\/a>[\s\S]*?CellPlayerName-position">([^<]*)<[\s\S]*?CellPlayerName-team">([^<]*)</);
+    if (!m) return null;
+    const v = {};
+    heads.forEach((h, i) => {
+      if (i) v[h] = nbaNum(nbaText(cells[i]));
+    });
+    if (!(v.gp > 0)) return null;
+    const out = { cbsId: m[1], name: nbaText(m[2]), pos: nbaText(m[3]), team: nbaText(m[4]), gp: v.gp };
+    Object.entries(NBA_CBS_TOTALS).forEach(([col, key]) => {
+      out[key] = Number.isFinite(v[col]) ? v[col] : 0;
+    });
+    if (out.fga > 50 && !(out.fgm / out.fga >= 0.3 && out.fgm / out.fga <= 0.8)) return null;
+    return out;
+  }).filter(Boolean);
+}
+__name(parseNbaCbs, "parseNbaCbs");
+// ESPN's (unofficial) fantasy API: 2026-27 projected season totals, stat source 1.
+var NBA_ESPN_STAT = { pts: "0", blk: "1", stl: "2", ast: "3", reb: "6", to: "11", fgm: "13", fga: "14", ftm: "15", fta: "16", tpm: "17", min: "40", gp: "42" };
+async function nbaEspnProjections(season = 2027) {
+  const filter = { players: { limit: 1000, filterStatsForSourceIds: { value: [1] }, filterStatsForExternalIds: { value: [season] }, sortPercOwned: { sortPriority: 1, sortAsc: false } } };
+  const r = await fetch(`https://lm-api-reads.fantasy.espn.com/apis/v3/games/fba/seasons/${season}/segments/0/leaguedefaults/1?view=kona_player_info`, {
+    headers: { "User-Agent": NBA_UA, Accept: "application/json", "X-Fantasy-Filter": JSON.stringify(filter) }
+  });
+  if (!r.ok) throw new Error("ESPN returned " + r.status);
+  return parseNbaEspn(await r.json(), season);
+}
+__name(nbaEspnProjections, "nbaEspnProjections");
+function parseNbaEspn(raw, season = 2027) {
+  return (raw && raw.players || []).map((x) => {
+    const p = x.player || {};
+    const line = (p.stats || []).find((s) => s.seasonId === season && s.statSourceId === 1 && s.statSplitTypeId === 0);
+    const st = line && line.stats || {};
+    if (!p.fullName || !(Number(st["42"]) > 0)) return null;
+    const row = { name: p.fullName, team: "", pos: "" };
+    Object.entries(NBA_ESPN_STAT).forEach(([k, id]) => {
+      row[k] = Number(st[id]) || 0;
+    });
+    // Reject an implausible line (one 17% FG projection was seen) rather than blend it.
+    if (row.fga > 50 && !(row.fgm / row.fga >= 0.3 && row.fgm / row.fga <= 0.8)) return null;
+    return row;
+  }).filter(Boolean);
+}
+__name(parseNbaEspn, "parseNbaEspn");
 var worker_default = {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname;
+    if (path === "/mcp" || path.startsWith("/oauth/") || path.startsWith("/.well-known/oauth-")) {
+      return handleDraftLabMcp(request, env, url, {
+        getUser: req => env.MOCKS ? currentUser(req, env, env.MOCKS) : null,
+        listLeagues: async () => {
+          // Only configured Yahoo profiles; do not reveal other cloud records.
+          const page = await env.MOCKS.list({ prefix: "league:", limit: 500 });
+          const profiles = await Promise.all(page.keys.map(x => env.MOCKS.get(x.name, { type: "json" })));
+          return { leagues: profiles.filter(p => p && (p.platform === "yahoo" || p.yahooLeagueKey || p.yahooLeagueId))
+            .map(p => ({ league: p.id, name: p.name, sport: p.sport || "nfl" })),
+            potentiallyTruncated: page.list_complete === false };
+        },
+        getTrades: async slug => {
+          const profile = await env.MOCKS.get(leagueProfileKey(slug), { type: "json" });
+          if (!profile) throw new Error("Draft Lab league profile not found.");
+          return yahooPendingTradesLive(env, env.MOCKS, url, profile);
+        },
+        getHockeySnapshot: (slug, _subject, refresh) =>
+          yahooHockeySnapshotForAssistant(env, env.MOCKS, url, slug, refresh)
+      });
+    }
     if (path === "/auth/google/start") {
       if (!ACCOUNTS_ON(env)) return new Response("Accounts aren't configured (missing GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET secrets).", { status: 500 });
       const state = crypto.randomUUID();
@@ -1001,9 +2053,11 @@ var worker_default = {
           name: payload.name || payload.email || "User",
           picture: payload.picture || ""
         });
-        const headers = new Headers({ Location: "/" });
+        const next = readMcpReturn(request);
+        const headers = new Headers({ Location: next });
         headers.append("Set-Cookie", setCookie(SESSION_COOKIE, await signSession(env, me.id), SESSION_DAYS * 86400));
         headers.append("Set-Cookie", setCookie(OAUTH_STATE_COOKIE, "", 0));
+        headers.append("Set-Cookie", clearMcpReturnCookie());
         return new Response(null, { status: 302, headers });
       } catch (e) {
         return new Response("Google sign-in failed: " + e.message, { status: 500 });
@@ -1222,6 +2276,54 @@ var worker_default = {
         }
         return J({ error: "method" }, 405);
       }
+      if (path === "/api/rankings") {
+        const sport = rankingSport(url);
+        if (!sport) return J({ error: "bad sport" }, 400);
+        const key = scoped(rankingsKey(sport), me);
+        if (request.method === "GET") {
+          const state = await kv.get(key, { type: "json" }) || { version: 1, sport, events: [] };
+          return J({ version: 1, sport, events: Array.isArray(state.events) ? state.events : [] });
+        }
+        if (request.method === "POST") {
+          let body;
+          try {
+            body = await request.json();
+          } catch {
+            return J({ error: "bad json" }, 400);
+          }
+          const winner = rankingPlayer(body.winner);
+          const loser = rankingPlayer(body.loser);
+          if (!winner || !loser || winner.id === loser.id) return J({ error: "winner and loser must be different players" }, 400);
+          const state = await kv.get(key, { type: "json" }) || { version: 1, sport, events: [] };
+          const events = Array.isArray(state.events) ? state.events : [];
+          const event = {
+            id: Date.now().toString(36) + "-" + crypto.randomUUID().slice(0, 8),
+            createdAt: Date.now(),
+            sport,
+            winner,
+            loser,
+            context: rankingContext(body.context)
+          };
+          // A compact event ledger is both auditable and cheap to recompute. It is
+          // intentionally capped before community aggregation moves to a database.
+          events.push(event);
+          await kv.put(key, JSON.stringify({ version: 1, sport, events: events.slice(-2000) }));
+          return J({ ok: true, event });
+        }
+        return J({ error: "method" }, 405);
+      }
+      if (path.startsWith("/api/rankings/")) {
+        const sport = rankingSport(url);
+        if (!sport) return J({ error: "bad sport" }, 400);
+        if (request.method !== "DELETE") return J({ error: "method" }, 405);
+        const id = decodeURIComponent(path.split("/").pop()).slice(0, 80);
+        const key = scoped(rankingsKey(sport), me);
+        const state = await kv.get(key, { type: "json" }) || { version: 1, sport, events: [] };
+        const events = Array.isArray(state.events) ? state.events : [];
+        if (!events.some((event) => event.id === id)) return J({ error: "not found" }, 404);
+        await kv.put(key, JSON.stringify({ version: 1, sport, events: events.filter((event) => event.id !== id) }));
+        return J({ ok: true });
+      }
       if (path === "/api/leagues") {
         if (request.method !== "GET") {
           const denied = requireAdmin();
@@ -1319,10 +2421,12 @@ var worker_default = {
         const cached = await kv.get(cacheKey, { type: "json" });
         if (cached) return J(cached);
         try {
-          const r = await fetch("https://www.fantrax.com/fxea/general/getAdp?sport=NHL&start=1&limit=2000&order=ADP&showAllPositions=true", {
+          const apiKey = await fantraxApiKeyFor(kv, env, null);
+          if (!apiKey) return J({ error: "No Fantrax API key configured yet. Set one via PUT /api/fantrax-auth/<fantrax league id>, or configure the FANTRAX_API_KEY secret once a multi-league key is approved." }, 400);
+          const r = await fetch(fantraxUrl("https://www.fantrax.com/fxea/general/getAdp", { sport: "NHL", start: 1, limit: 2000, order: "ADP", showAllPositions: true }, apiKey), {
             headers: {
               "accept": "application/json, text/plain, */*",
-              "user-agent": "Mozilla/5.0 (compatible; AEO-Draft-Lab/1.0)",
+              "user-agent": FANTRAX_UA,
               "referer": "https://www.fantrax.com/"
             }
           });
@@ -1397,6 +2501,25 @@ var worker_default = {
           return J({ error: "Preseason projection fetch failed: " + e.message }, 502);
         }
       }
+      if (path === "/api/nba/preseason-projections") {
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        // Raw season-total stat lines from each source; the browser applies the
+        // user's blend weights and the league's scoring. A failed source is reported
+        // and skipped, never allowed to sink the others.
+        const cacheKey = "nba:preseason-projections:v2";
+        const cached = await kv.get(cacheKey, { type: "json" });
+        if (cached) return J(cached);
+        const results = await Promise.allSettled([nbaHashtagProjections(), nbaCbsProjections(), nbaEspnProjections()]);
+        const ids = ["hashtag", "cbs", "espn"];
+        const sources = [], errors = {};
+        results.forEach((r, i) => {
+          if (r.status === "fulfilled" && r.value.length) sources.push({ id: ids[i], rows: r.value, rateOnly: ids[i] === "cbs" });
+          else errors[ids[i]] = r.status === "rejected" ? String(r.reason && r.reason.message || r.reason) : "no rows";
+        });
+        const out = { generatedAt: new Date().toISOString(), sources, errors };
+        if (sources.length) await kv.put(cacheKey, JSON.stringify(out), { expirationTtl: 6 * 60 * 60 });
+        return J(out, sources.length ? 200 : 502);
+      }
       if (path === "/api/nhl/schedule") {
         if (request.method !== "GET") return J({ error: "method" }, 405);
         const start = url.searchParams.get("start") || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
@@ -1441,6 +2564,75 @@ var worker_default = {
         } catch (e) {
           return J({ error: "NHL schedule fetch failed: " + e.message }, 502);
         }
+      }
+      if (path === "/api/nba/schedule") {
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        // Each team's own cache entry is reused across every request that touches
+        // that team, not keyed to the full requested set -- a full NBA schedule
+        // changes rarely enough that a day-long cache is plenty, and per-team
+        // caching means two different rosters sharing a team only fetch it once.
+        const teams = [...new Set((url.searchParams.get("teams") || "").toUpperCase().split(",").map((t) => t.trim()).filter(Boolean))].slice(0, 30);
+        if (!teams.length) return J({ error: "Pass ?teams=TEAM1,TEAM2,..." }, 400);
+        const errors = {};
+        const results = await Promise.all(teams.map(async (team) => {
+          const cacheKey = `nba:sched:${team}`;
+          const cached = await kv.get(cacheKey, { type: "json" });
+          if (cached) return [team, cached];
+          try {
+            const games = await nbaTeamSchedule(team);
+            await kv.put(cacheKey, JSON.stringify(games), { expirationTtl: 24 * 60 * 60 });
+            return [team, games];
+          } catch (e) {
+            errors[team] = e.message;
+            return [team, null];
+          }
+        }));
+        const out = { fetchedAt: new Date().toISOString(), teams: Object.fromEntries(results.filter(([, games]) => games)) };
+        if (Object.keys(errors).length) out.errors = errors;
+        return J(out, Object.keys(out.teams).length ? 200 : 502);
+      }
+      if (path === "/api/injuries") {
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        const sport = url.searchParams.get("sport");
+        if (!["nba", "nhl"].includes(sport)) return J({ error: "Pass ?sport=nba or ?sport=nhl" }, 400);
+        // One call covers the whole sport (unlike the per-team schedule
+        // routes above), so a single short-lived cache entry per sport is
+        // enough -- injury news changes often enough in-season that a long
+        // TTL like the season schedules' would go stale fast.
+        const cacheKey = `espn:injuries:${sport}`;
+        const cached = await kv.get(cacheKey, { type: "json" });
+        if (cached) return J(cached);
+        try {
+          const players = await espnInjuries(sport);
+          const out = { fetchedAt: new Date().toISOString(), players };
+          await kv.put(cacheKey, JSON.stringify(out), { expirationTtl: 4 * 60 * 60 });
+          return J(out);
+        } catch (e) { return J({ error: "ESPN injuries request failed: " + e.message }, 502); }
+      }
+      if (path === "/api/nhl/team-schedule") {
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        // Full-season per-team games, for NHL Lineup Budget - mirrors
+        // /api/nba/schedule exactly. Distinct from /api/nhl/schedule, which is
+        // a short rolling window for Add Radar/streaming, not a season cap.
+        const teams = [...new Set((url.searchParams.get("teams") || "").toUpperCase().split(",").map((t) => t.trim()).filter(Boolean))].slice(0, 32);
+        if (!teams.length) return J({ error: "Pass ?teams=TEAM1,TEAM2,..." }, 400);
+        const errors = {};
+        const results = await Promise.all(teams.map(async (team) => {
+          const cacheKey = `nhl:fullsched:${team}`;
+          const cached = await kv.get(cacheKey, { type: "json" });
+          if (cached) return [team, cached];
+          try {
+            const games = await nhlTeamSeasonSchedule(team);
+            await kv.put(cacheKey, JSON.stringify(games), { expirationTtl: 24 * 60 * 60 });
+            return [team, games];
+          } catch (e) {
+            errors[team] = e.message;
+            return [team, null];
+          }
+        }));
+        const out = { fetchedAt: new Date().toISOString(), teams: Object.fromEntries(results.filter(([, games]) => games)) };
+        if (Object.keys(errors).length) out.errors = errors;
+        return J(out, Object.keys(out.teams).length ? 200 : 502);
       }
       if (path.startsWith("/api/import/sleeper/")) {
         const denied = requireAdmin();
@@ -1520,6 +2712,25 @@ var worker_default = {
         }
         return J({ denominator: leagues.length, counts, leagues });
       }
+      if (path.startsWith("/api/fantrax-auth/")) {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        const fxId = decodeURIComponent(path.split("/").pop());
+        if (!fxId) return J({ error: "Missing Fantrax league ID" }, 400);
+        if (request.method === "PUT") {
+          let b;
+          try { b = await request.json(); } catch { return J({ error: "bad json" }, 400); }
+          const apiKey = String(b.apiKey || "").trim();
+          if (!apiKey) return J({ error: "apiKey is required" }, 400);
+          await kv.put(fantraxAuthKey(fxId), JSON.stringify({ apiKey, savedAt: new Date().toISOString() }));
+          return J({ fxId, saved: true });
+        }
+        if (request.method === "DELETE") {
+          await kv.delete(fantraxAuthKey(fxId));
+          return J({ fxId, deleted: true });
+        }
+        return J({ error: "method" }, 405);
+      }
       if (path.startsWith("/api/import/fantrax/")) {
         const denied = requireAdmin();
         if (denied) return denied;
@@ -1527,11 +2738,14 @@ var worker_default = {
         const fxId = decodeURIComponent(path.split("/").pop());
         if (!fxId) return J({ error: "Missing Fantrax league ID" }, 400);
         try {
+          const apiKey = await fantraxApiKeyFor(kv, env, fxId);
+          if (!apiKey) return J({ error: "No Fantrax API key configured yet. Set one via PUT /api/fantrax-auth/" + encodeURIComponent(fxId) + ", or configure the FANTRAX_API_KEY secret once a multi-league key is approved." }, 400);
           const base = "https://www.fantrax.com/fxea/general";
+          const fxHeaders = { "user-agent": FANTRAX_UA };
           const [info, rosterResp, playerIdsResp] = await Promise.all([
-            fetch(`${base}/getLeagueInfo?leagueId=${encodeURIComponent(fxId)}`).then((r) => r.json()),
-            fetch(`${base}/getTeamRosters?leagueId=${encodeURIComponent(fxId)}`).then((r) => r.json()),
-            fetch(`${base}/getPlayerIds?sport=NHL`).then((r) => r.ok ? r.json() : ({})).catch(() => ({}))
+            fetch(fantraxUrl(`${base}/getLeagueInfo`, { leagueId: fxId }, apiKey), { headers: fxHeaders }).then((r) => r.json()),
+            fetch(fantraxUrl(`${base}/getTeamRosters`, { leagueId: fxId }, apiKey), { headers: fxHeaders }).then((r) => r.json()),
+            fetch(fantraxUrl(`${base}/getPlayerIds`, { sport: "NHL" }, apiKey), { headers: fxHeaders }).then((r) => r.ok ? r.json() : ({})).catch(() => ({}))
           ]);
           const errOf = /* @__PURE__ */ __name((x) => x && x.error && (x.error.message || x.error.code), "errOf");
           if (errOf(info)) return J({ error: "Fantrax: " + errOf(info) }, 404);
@@ -1754,6 +2968,12 @@ var worker_default = {
           return J({ error: e.message }, 502);
         }
       }
+      if (path === "/api/injury-log") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        return J(await kv.get(INJURY_LOG_KEY, { type: "json" }) || {});
+      }
       if (path === "/api/data-sources") {
         const denied = requireAdmin();
         if (denied) return denied;
@@ -1768,7 +2988,10 @@ var worker_default = {
             fantasyProsConfigured: !!config.fantasyProsLeagueKey,
             syncedAt: snapshot && snapshot.syncedAt || null,
             coverage: snapshot && snapshot.coverage || null,
-            sourceStatus: snapshot && snapshot.sourceStatus || null
+            freshness: snapshot && snapshot.freshness || null,
+            budgets: snapshot && snapshot.budgets || null,
+            sourceStatus: snapshot && snapshot.sourceStatus || null,
+            irCheck: await kv.get(irCheckKey(lg), { type: "json" })
           });
         }
         if (request.method === "PUT") {
@@ -1801,6 +3024,25 @@ var worker_default = {
         const snapshot = await kv.get(leagueSnapshotKey(lg), { type: "json" });
         return snapshot ? J(snapshot) : J({ error: "no league snapshot yet" }, 404);
       }
+      if (path === "/api/inseason/calibration") {
+        const custom = await savedCalibrationRows(kv, lg);
+        if (request.method === "GET") return J({ version: FAAB_CALIBRATION_VERSION, baseline: FAAB_CALIBRATION_SEED.map((row) => normalizeCalibrationRow(row, "baseline")), custom, baselineCount: FAAB_CALIBRATION_SEED.length, customCount: custom.length });
+        if (request.method === "PUT") {
+          const denied = requireAdmin();
+          if (denied) return denied;
+          let b;
+          try {
+            b = await request.json();
+          } catch {
+            return J({ error: "bad json" }, 400);
+          }
+          const rows = Array.isArray(b.rows) ? b.rows : parseCsvObjects(b.historyCsv || "");
+          const normalized = rows.map((row) => normalizeCalibrationRow(row, "custom")).filter((row) => row.player);
+          await kv.put(faabCalibrationKey(lg), JSON.stringify(normalized.slice(0, 500)));
+          return J({ ok: true, version: FAAB_CALIBRATION_VERSION, baselineCount: FAAB_CALIBRATION_SEED.length, customCount: normalized.length });
+        }
+        return J({ error: "method" }, 405);
+      }
       if (path === "/api/inseason/state") {
         const key = scoped(inSeasonStateKey(lg), me);
         if (request.method === "GET") {
@@ -1815,6 +3057,7 @@ var worker_default = {
             return J({ error: "bad json" }, 400);
           }
           const state = {
+            ...await kv.get(key, { type: 'json' }) || {},
             ...b,
             week: Math.max(1, n(b.week, 1)),
             startingBudget: Math.max(1, n(b.startingBudget, 1e3)),
@@ -1844,20 +3087,50 @@ var worker_default = {
           const stateKey = scoped(inSeasonStateKey(lg), me);
           const saved = await kv.get(stateKey, { type: "json" }) || {};
           let input = { ...saved, ...b };
+          input.bidHistory = await savedCalibrationRows(kv, lg);
           if (b.syncSources || b.syncYahoo) {
             const denied = requireAdmin();
             if (denied) return denied;
             try {
               const snapshot = await syncLeagueSnapshot(env, kv, url, profile);
-              input = { ...input, roster: snapshot.roster && snapshot.roster.length ? snapshot.roster : input.roster, available: snapshot.available && snapshot.available.length ? snapshot.available : input.available, dataSyncedAt: snapshot.syncedAt, dataCoverage: snapshot.coverage, dataSourceStatus: snapshot.sourceStatus, dataSyncError: "" };
+              input = {
+                ...input,
+                roster: snapshot.roster && snapshot.roster.length ? snapshot.roster : input.roster,
+                available: snapshot.available && snapshot.available.length ? snapshot.available : input.available,
+                remainingBudget: snapshot.budgets && snapshot.budgets.mine != null ? snapshot.budgets.mine : input.remainingBudget,
+                competitorBudgets: snapshot.budgets && snapshot.budgets.teams || input.competitorBudgets || [],
+                dataSyncedAt: snapshot.syncedAt,
+                dataCoverage: snapshot.coverage,
+                dataFreshness: snapshot.freshness,
+                dataSourceStatus: snapshot.sourceStatus,
+                dataSyncError: sourceFailureSummary(snapshot.sourceStatus)
+              };
             } catch (e) {
               return J({ error: e.message, fallback: "Use the most recent saved snapshot or paste the roster and waiver pool CSV, then run without source sync." }, 502);
             }
           }
-          const report = await saveInSeasonReport(kv, lg, analyzeFaab(input, profile), me);
-          const nextState = { ...saved, ...b, dataSyncedAt: input.dataSyncedAt || saved.dataSyncedAt, dataCoverage: input.dataCoverage || saved.dataCoverage, dataSourceStatus: input.dataSourceStatus || saved.dataSourceStatus, dataSyncError: input.dataSyncError || "", updatedAt: Date.now() };
+          if (!faabAvailableRows(input).length) return J({ error: "No current available-player pool was provided, so no report was stored.", sourceStatus: input.dataSourceStatus || null, fallback: "Refresh Yahoo after the eliminated roster is released, or paste the current available-player CSV and run the pasted pool." }, 422);
+          let analysis;
+          try {
+            if (profile.sport === 'nhl' || profile.sport === 'nba') {
+              if (b.syncSources || b.syncYahoo) {
+                const tagged=parseCsvObjects(input.rosterCsv||'');
+                input.roster=(input.roster||[]).map(p=>{
+                  const tag=tagged.find(t=>t.name===p.name&&t.pos===p.pos);
+                  return tag?{...p,drop_class:tag.drop_class,drop_notes:tag.drop_notes,fppg:tag.fppg,lineup_priority:tag.lineup_priority,start_dates:tag.start_dates}:p;
+                });
+                input.rosterCsv='';input.availableCsv='';
+              }
+              const window = planningWindow(input);
+              input.gameSchedule = input.gameScheduleCsv?.trim() ? manualGameSchedule(csvMatrix(input.gameScheduleCsv), window) : await fetchGameSchedule(kv, profile.sport, window);
+            }
+            analysis=analyzeFaab(input,profile);
+          } catch(e) { return J({error:e.message,fallback:'Check planning dates, roster slots and schedule coverage; paste schedule CSV if the live feed is unavailable.'},422); }
+          const report = await saveInSeasonReport(kv, lg, analysis, me);
+          const nextState = { ...saved, ...b, remainingBudget: input.remainingBudget, competitorBudgets: input.competitorBudgets || saved.competitorBudgets || [], dataSyncedAt: input.dataSyncedAt || saved.dataSyncedAt, dataCoverage: input.dataCoverage || saved.dataCoverage, dataFreshness: input.dataFreshness || saved.dataFreshness, dataSourceStatus: input.dataSourceStatus || saved.dataSourceStatus, dataSyncError: input.dataSyncError || "", updatedAt: Date.now() };
           delete nextState.syncYahoo;
           delete nextState.syncSources;
+          if ((profile.sport==='nhl'||profile.sport==='nba') && (b.syncSources||b.syncYahoo)) {nextState.rosterCsv='';nextState.availableCsv='';}
           if (input.roster) nextState.roster = input.roster;
           if (input.available) nextState.available = input.available;
           await kv.put(stateKey, JSON.stringify(nextState));
@@ -1932,6 +3205,61 @@ var worker_default = {
           return J({ error: e.message }, 502);
         }
       }
+      if (path === "/api/yahoo/hockey-waiver-export") {
+        // Never expose this roster/pool export to anonymous users or non-admins.
+        // On deployments with no Google login and no AUTH_TOKEN, currentUser()
+        // treats everyone as owner; do not publish private roster exports there.
+        if (!ACCOUNTS_ON(env) && !env.AUTH_TOKEN) return J({ error: "Configure Google sign-in or AUTH_TOKEN before exporting private league data." }, 403);
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "GET" && request.method !== "POST") return J({ error: "method" }, 405);
+        const profile = await kv.get(leagueProfileKey(lg), { type: "json" });
+        if (!profile) return J({ error: "Draft Lab league profile not found." }, 404);
+        if (profile.platform !== "yahoo" || profile.sport !== "nhl") return J({ error: "Choose a connected Yahoo NHL league." }, 400);
+        const exportKey = `hockeyWaiverExport:${profile.id}`;
+        if (request.method === "GET") {
+          const saved = await kv.get(exportKey, { type: "json" });
+          if (!saved) return J({ error: "No Yahoo hockey export yet. POST to refresh." }, 404);
+          return J({ ...saved, cached: true, cacheAgeMs: Math.max(0, Date.now() - Date.parse(saved.syncedAt)), freshForCurrentRequest: false });
+        }
+        try {
+          // The generic sync may legitimately fall back to saved data. For waiver
+          // analysis that is NOT a live read: refuse the export if Yahoo failed.
+          const snapshot = await syncLeagueSnapshot(env, kv, url, profile, { poolLimitPerStatus: 200 });
+          if (!snapshot.sourceStatus?.yahoo?.ok ||
+              !snapshot.freshness?.roster?.current || !snapshot.freshness?.available?.current ||
+              snapshot.coverage?.roster !== "yahoo" || snapshot.coverage?.available !== "yahoo") {
+            return J({ error: "Current Yahoo roster and available players are required.", sourceStatus: snapshot.sourceStatus, fallbackOnly: true }, 503);
+          }
+          const key = snapshot.sourceStatus.yahoo.yahooLeagueKey;
+          if (!/^\d+\.l\.\d+$/.test(key || "")) return J({ error: "Invalid Yahoo NHL league key." }, 502);
+          const token = await getYahooAccessToken(env, kv, url);
+          if (!token) return J({ error: "Yahoo account not connected." }, 401);
+          const rawSettings = await yahooJson(token, `league/${key}/settings`);
+          const exported = buildYahooHockeyWaiverExport(profile, snapshot, rawSettings);
+          await kv.put(exportKey, JSON.stringify(exported));
+          return J({ ...exported, cached: false, freshForCurrentRequest: true }, 201);
+        } catch (e) {
+          return J({ error: "Yahoo hockey refresh failed: " + e.message, verifiedLiveYahoo: false }, 502);
+        }
+      }
+      if (path === "/api/yahoo/pending-trades") {
+        // Browser access uses the existing session; MCP uses its own OAuth scope.
+        if (!ACCOUNTS_ON(env) && !env.AUTH_TOKEN) return J({ error: "Configure app sign-in before reading private trades." }, 403);
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        const profile = await kv.get(leagueProfileKey(lg), { type: "json" });
+        if (!profile) return J({ error: "Draft Lab league profile not found." }, 404);
+        try {
+          const result = await yahooPendingTradesLive(env, kv, url, profile);
+          return new Response(JSON.stringify(result), {
+            status: 200, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...CORS }
+          });
+        } catch (e) {
+          return J({ error: "Yahoo pending trades request failed: " + e.message, verifiedLiveYahoo: false }, 502);
+        }
+      }
       if (path === "/api/yahoo/status") {
         const denied = requireAdmin();
         if (denied) return denied;
@@ -1963,7 +3291,8 @@ var worker_default = {
         try {
           const token = await getYahooAccessToken(env, kv, url);
           if (!token) return J({ error: "Yahoo account not connected. Visit /auth/yahoo/start first." }, 401);
-          const game = url.searchParams.get("game") === "nhl" ? "nhl" : "nfl";
+          const requested = url.searchParams.get("game");
+          const game = ["nhl", "nba"].includes(requested) ? requested : "nfl";
           const r = await fetch(
             `https://fantasysports.yahooapis.com/fantasy/v2/users;use_login=1/games;game_keys=${game}/leagues?format=json`,
             { headers: { Authorization: `Bearer ${token}` } }
@@ -2004,6 +3333,69 @@ var worker_default = {
           return J({ error: "Yahoo leagues request failed: " + e.message }, 502);
         }
       }
+      if (path === "/api/yahoo/roto-rosters") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        try {
+          const profile = await kv.get(leagueProfileKey(lg), { type: "json" });
+          if (!profile) return J({ error: "Draft Lab league profile not found." }, 404);
+          if (profile.scoringMode !== "roto") return J({ error: "Choose a rotisserie league." }, 400);
+          if (profile.platform !== "yahoo") return J({ error: "This league is not connected through Yahoo." }, 400);
+          const token = await getYahooAccessToken(env, kv, url);
+          if (!token) return J({ error: "Yahoo account not connected." }, 401);
+          const key = await resolveYahooLeagueKey(token, profile);
+          if (!/^\d+\.l\.\d+$/.test(key)) return J({ error: "invalid Yahoo league key" }, 400);
+          const raw = await yahooJson(token, `league/${key}/teams`);
+          const meta = collectYahooEntities(raw, "team").filter(t => new RegExp('^'+key.replaceAll('.', '\\.')+'\\.t\\.\\d+$').test(t.team_key||''));
+          if (!meta.length || meta.length > 30) throw Error("Yahoo did not return a complete supported team list.");
+          const teams = await Promise.all(meta.map(async t => ({
+            id:t.team_key, name:t.name||t.team_key, mine:String(t.is_owned_by_current_login||'')==='1',
+            players:yahooPlayerRows(await yahooJson(token, `team/${t.team_key}/roster`), '', profile.sport)
+          })));
+          return J({key,source:'Yahoo current rosters',fetchedAt:new Date().toISOString(),teams});
+        } catch (e) { return J({ error: "Yahoo roster request failed: " + e.message }, 502); }
+      }
+      if (path === "/api/yahoo/draft-results") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        const suppliedKey = url.searchParams.get("key");
+        if (suppliedKey && !/^\d+\.l\.\d+$/.test(suppliedKey)) return J({ error: "invalid Yahoo league key" }, 400);
+        try {
+          const profile = suppliedKey ? null : await kv.get(leagueProfileKey(lg), { type: "json" });
+          if (!suppliedKey && !profile) return J({ error: "Draft Lab league profile not found." }, 404);
+          const payload = await yahooDraftResultsSnapshot(env, kv, url, profile, suppliedKey);
+          // Only cache under this league's own id -- an explicit ?key= override
+          // (used to probe an arbitrary Yahoo league) isn't necessarily this one.
+          if (!suppliedKey) await kv.put(auctionResultsKey(lg), JSON.stringify(payload));
+          return J(payload);
+        } catch (e) { return J({ error: "Yahoo draft results request failed: " + e.message }, 502); }
+      }
+      if (path === "/api/auction-results") {
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        const cached = await kv.get(auctionResultsKey(lg), { type: "json" });
+        return cached ? J(cached) : J({ error: "No official auction results cached yet for this league." }, 404);
+      }
+      if (path === "/api/yahoo/roto-current") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        const suppliedKey = url.searchParams.get("key");
+        if (suppliedKey && !/^\d+\.l\.\d+$/.test(suppliedKey)) return J({ error: "invalid Yahoo league key" }, 400);
+        try {
+          const profile = suppliedKey ? null : await kv.get(leagueProfileKey(lg), { type: "json" });
+          if (!suppliedKey && !profile) return J({ error: "Draft Lab league profile not found." }, 404);
+          const payload = await yahooRotoCurrentSnapshot(env, kv, url, profile, suppliedKey);
+          if (!suppliedKey) await kv.put(rotoCurrentKey(lg), JSON.stringify(payload));
+          return J(payload);
+        } catch (e) { return J({ error: "Yahoo live standings request failed: " + e.message }, 502); }
+      }
+      if (path === "/api/roto-current") {
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        const cached = await kv.get(rotoCurrentKey(lg), { type: "json" });
+        return cached ? J(cached) : J({ error: "No live Yahoo roto standings cached yet for this league." }, 404);
+      }
       if (path === "/api/yahoo/league-settings") {
         const denied = requireAdmin();
         if (denied) return denied;
@@ -2028,7 +3420,16 @@ var worker_default = {
             // sweep is temporarily unavailable. The reference eligibility remains
             // the explicit fallback until a later refresh succeeds.
           }
-          return J({ key, name: meta.name || "", teams: Number(meta.num_teams)||null,
+          // Team names, draft positions once Yahoo sets them, and which team is the
+          // connected user's. Optional, like the eligibility sweep.
+          let teams = [];
+          try {
+            teams = collectYahooEntities(await yahooJson(token, `league/${key}/teams`), "team")
+              .filter((t) => t && t.team_key)
+              .map((t) => ({ key: t.team_key, name: t.name || "", draftPosition: Number(t.draft_position) || null, mine: String(t.is_owned_by_current_login || "") === "1" }));
+          } catch (teamErr) {}
+          return J({ key, name: meta.name || "", teams: Number(meta.num_teams)||null, teamList: teams,
+            meta: { game_code: meta.game_code || "", season: meta.season || "", url: meta.url || "", draft_status: meta.draft_status || "", start_date: meta.start_date || "", end_date: meta.end_date || "", start_week: meta.start_week || "", end_week: meta.end_week || "" },
             draftType: settings.draft_type || null, scoringType: settings.scoring_type || null,
             rosterPositions: settings.roster_positions || null,
             statCategories: settings.stat_categories || null,
@@ -2039,6 +3440,48 @@ var worker_default = {
           return J({ error: "Yahoo settings request failed: " + e.message }, 502);
         }
       }
+      if (path === "/api/yahoo/roto-team-stats") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        const key = url.searchParams.get("key") || "";
+        if (!/^\d+\.l\.\d+$/.test(key)) return J({ error: "invalid Yahoo league key" }, 400);
+        try {
+          const token = await getYahooAccessToken(env, kv, url);
+          if (!token) return J({ error: "Yahoo account not connected." }, 401);
+          // The batch form (all teams' category totals in one call) isn't documented
+          // by Yahoo, only inferred from a third-party wrapper, so it's tried first and
+          // verified by shape — any team missing its per-category stats falls back to
+          // one call per team, which is both documented and already used elsewhere here.
+          let batchRaw = null, batchErr = null;
+          try { batchRaw = await yahooJson(token, `league/${key}/teams/stats`); }
+          catch (e) { batchErr = String(e.message || e); }
+          let teams = batchRaw ? extractYahooTeamStats(batchRaw) : [];
+          let mode = "batch";
+          if (!teams.length || !teams.every((t) => t.stats.length)) {
+            mode = "per-team";
+            const teamsRaw = await yahooJson(token, `league/${key}/teams`);
+            const teamKeys = collectYahooEntities(teamsRaw, "team").filter((t) => t && t.team_key)
+              .map((t) => ({ key: t.team_key, name: t.name || "" }));
+            const rawByTeam = {};
+            teams = [];
+            for (const t of teamKeys) {
+              try {
+                const statsRaw = await yahooJson(token, `team/${t.key}/stats`);
+                rawByTeam[t.key] = statsRaw;
+                const [parsed] = extractYahooTeamStats(statsRaw);
+                teams.push({ team_key: t.key, name: t.name, mine: parsed ? parsed.mine : false, stats: parsed ? parsed.stats : [] });
+              } catch (teamErr) {
+                teams.push({ team_key: t.key, name: t.name, mine: false, stats: [], error: String(teamErr.message || teamErr) });
+              }
+            }
+            return J({ key, mode, teams, batchError: batchErr, rawByTeam });
+          }
+          return J({ key, mode, teams, raw: batchRaw });
+        } catch (e) {
+          return J({ error: "Yahoo team stats request failed: " + e.message }, 502);
+        }
+      }
       return J({ error: "not found" }, 404);
     }
     if (env.ASSETS) return env.ASSETS.fetch(request);
@@ -2046,8 +3489,12 @@ var worker_default = {
   },
   async scheduled(event, env, ctx) {
     ctx.waitUntil((async () => {
+      const scheduledDate = new Date(event.scheduledTime || Date.now());
+      // Its own schedule: the heavier league refresh must not run every 15 minutes.
+      if (event.cron === INJURY_LOG_CRON) return runInjuryLog(env, scheduledDate);
       await runScheduledLeagueRefresh(env);
-      await runScheduledFaab(env);
+      await runScheduledFaab(env, scheduledDate);
+      await runScheduledSportsWaivers(env, scheduledDate);
     })());
   }
 };
@@ -2059,3 +3506,4 @@ export {
   worker_default as default
 };
 //# sourceMappingURL=worker.js.map
+

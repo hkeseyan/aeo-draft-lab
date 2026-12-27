@@ -1,18 +1,21 @@
 name = "aeo-draft-lab"
 main = "worker.js"
-compatibility_date = "2025-01-01"
+compatibility_date = "2026-10-03"
 
 # Refresh configured league sources every four hours. Also run at both UTC
 # hours that can correspond to Tuesday 1:00am Pacific. The Worker checks local
 # time and an idempotency key, so exactly one FAAB report is produced through
 # both daylight- and standard-time weeks.
 [triggers]
-crons = ["17 */4 * * *", "0 8,9 * * 2"]
+# The last one is the quiet injury-status log (injury-log.js), which runs alone.
+crons = ["17 */4 * * *", "0 8,9 * * 2", "0 16,17 * * SUN", "5,20,35,50 * * * *"]
 
 [assets]
 directory = "./public"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
+# OAuth callbacks and API navigations must reach the Worker, not the SPA fallback.
+run_worker_first = ["/api/*", "/auth/*", "/oauth/*", "/.well-known/*", "/mcp"]
 
 # KV namespace for cross-device mock draft history (bound as env.MOCKS in worker.js).
 [[kv_namespaces]]
@@ -23,3 +26,8 @@ id = "1d439dfe62f1412da95101491c170cef"
 # Set with `npx wrangler secret put AUTH_TOKEN` (do not put real secrets in this file).
 # [vars]
 # AUTH_TOKEN = ""
+
+
+# Canonical issuer and protected resource URL for ChatGPT MCP OAuth.
+[vars]
+MCP_PUBLIC_ORIGIN = "https://aeo-draft-lab.hkeseyan.workers.dev"

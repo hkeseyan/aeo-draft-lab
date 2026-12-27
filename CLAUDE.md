@@ -22,6 +22,13 @@ it later. To keep that from getting lost on handoff:
   to `FEEDBACK.md` as a new 🆕 entry before doing anything else, even if you're also
   acting on it immediately in the same turn.
 
+- **Daily OS, at milestones** (the user, 2026-12-25): when something ships or a PR
+  opens, a decision or plan changes, work is stuck or needs the user, or the session
+  ends, update the matching Daily OS card if that connection is available. Include
+  new ideas and requests mentioned along the way. Not every turn. `FEEDBACK.md`
+  still holds Draft Lab feedback; the card gets the result and the next step. This
+  repo is public, so personal details go on the card, never here.
+
 ## What it is
 A single-page web app (`public/index.html`) for pre-draft prep: ranked player board,
 per-team rosters + keeper modeling, draft-pick & player trades, a need-aware
@@ -45,7 +52,9 @@ in-app (see "Multi-league support" below) — no code change needed to add a lea
   running `wrangler deploy` locally (see the Cloudflare dashboard for that project's
   build status). Ship changes via a PR against `main`, not a force-push — this repo
   uses PRs (see closed PR history) and other sessions/devices may be working from
-  the same `main`.
+  the same `main`. **Merge your own PR as soon as its CI is green; don't ask the
+  user to say "merge it"** (the user, 2026-10-17). Merging deploys, so CI and the
+  local tests still have to pass first.
 - `functions/` is a leftover Cloudflare Pages Functions implementation, superseded
   by `worker.js`. Left in place for reference only; unused by the current deploy.
   Don't touch it.
@@ -124,6 +133,8 @@ Use the following definitions globally in league-aware keeper/rankings work unle
 
 Fantastic's 2026 keeper declaration is final and embedded as versioned app data (`fantastic-2026-final-2026-08-31`): 106 keepers / $1,454, leaving 118 spots / $1,346. Use stable manager keys for roster joins, `teamNames` for Yahoo display names, and `ownerSlot` for final nomination order. Hovo is nomination 11 with 8 keepers costing $111 and $89 remaining. See `docs/FANTASTIC_2026.md`; do not replace final keepers with a pre-deadline saved setup/mock.
 
+**Fantastic 2027 auction-model follow-up (documented, NOT yet implemented; review by 2027-07-15):** `docs/FANTASTIC_2026.md` contains the full 2026 post-draft tendencies, manager budget-use table, price-phase analysis, Achane $49 case study, data-quality notes and a 2027 checklist. `docs/fantastic-2026-auction-results.tsv` stores the 118 live auction purchases; the other 106 rostered players were keepers, already preserved in `FANTASTIC_FINAL_TEAMS`. For 2027: (1) normalize aliases and stable player/team IDs; (2) model live market shifts by position, ADP/ECR tier, scarcity and phase while accounting for managers' remaining budgets and observed utilization; (3) measure youth/rookie/keeper-option premiums; (4) re-test the prior balanced-build assumption against elevated middle-tier WR bidding. Preserve four distinct concepts: intrinsic player value, external Yahoo / projected **Market $**, user **My $ / Target $**, and dynamically budget-constrained **roster-fit max**. This is research/feature backlog, NOT a claim that live calibration exists. Do not use 2026 prices as automatic 2027 targets without refreshing keeper declarations and current projections.
+
 **AEOK Auction League:** Yahoo 868349; 12 teams; 18 draftable roster spots + 2 IR; full-PPR Superflex; Live Salary Cap Draft **2026-09-08 9:00pm PDT**, keeper deadline **2026-09-08 12:00am PDT**, $200, 30s nomination / 20s bid. Same keeper economics as Fantastic except an undrafted QB uses a $5 prior price → **$6** first keeper; non-QBs use $1 → $2. The authoritative 2026 cost source is `AEOK Auction League Tracker 2026`; consume manager-tab calculated costs rather than the hidden raw `Rosters` tab because the manager tabs apply the special QB rule.
 
 Current auction workflow: model projected rival keepers before deadlines, manually adjust each team's scenario, then replace projections with actual declared keepers after deadlines and run repeated auction mocks before each draft. Do not finalize the user's keepers from the provisional market-dollar model alone; mocks + the league-aware ranking/projection work are inputs to the final decision.
@@ -144,7 +155,24 @@ sources to establish and a simple-first build order are all in `docs/NBA_PLAN.md
 The single biggest blocker named there: **`isCategoryLeague()` is hardcoded to
 `SPORT.id==='nhl'`**, and 9-cat NBA is category-native. Note also that
 `leagueType:'bestball'` already exists but behaves as redraft, so Fantrax Best Ball
-needs semantics rather than a new type.
+needs semantics rather than a new type. **Build step 1 is done (2026-10-01):** the
+`nba` sport pack, composite G/F/Util roster slots (`slotGroups`, shared with
+hockey's Fantrax F), a 335-player 2026-27 pool (547 since 2026-10-13) and the `yahoo-nba-public-points`
+reference league with an NBA points My Rank — see `SPECS.md` → "Basketball (NBA)"
+and the status section at the top of `docs/NBA_PLAN.md` for what is next. The user's direction on projection sources (Hashtag over
+FantasyPros; Yahoo/Fantrax as the opponent view), the schedule grid, positions
+(**don't repeat the hockey F/C treatment**) and category valuation is in
+`docs/NBA_PLAN.md` → "User direction (2026-10-01)". Later the same day: basketball My Rank became
+pure value order (no ADP guardrail, no positional bonus), projections became a
+Hashtag 50 / FantasyPros 25 / ESPN 25 raw-stat blend (CBS Sports took FantasyPros' 25% on 2026-10-13; Hashtag's show-All is Premium-only since, so its lines are the 2026-10-01 pull) with a live
+`/api/nba/preseason-projections` refresh, each platform got its own eligibility and
+ADP, the category engine was ungated for basketball (volume-weighted FG%/FT%), and
+templates exist for Yahoo H2H Points/Cat/Roto, Fantrax Best Ball and Sleeper
+Lock-In. `npm test` now runs ten suites (adds `tests/nba-projections.test.mjs`). On 2026-10-02: turnovers weigh 25%, H2H category
+value floors each category at −2 (Hashtag's H2H), a basketball live recommender
+offers BEST VALUE / BALANCE / BUILD paths, hockey's guardrail is gone too, and the
+user's real Fantrax league **TRAX10 Best Ball (5)** (`trax10-best-ball-5`) is in with
+Fantrax primary-position eligibility. Next per the user: Best Ball draft strategy.
 
 **Multi-sport history: NHL shipped, NBA next, then MLB.**
 Plan and reasoning live in `docs/MULTISPORT_PLAN.md`; built behaviour is in
@@ -201,11 +229,9 @@ right market anchor for a Fantrax league (we only have Yahoo ADP today).
 
 **My Rank (hockey)** is the roster-construction layer — see `SPECS.md` → "My Rank
 (hockey)". It first computes a raw league-specific rank from projected value and
-replacement, then applies temporary draft-safety guardrails in points leagues:
-platform ADP plus or minus 5 picks in the top 25, 10 through pick 100, and 15 later.
-The tooltip retains the raw one-season model rank and identifies capped disagreement;
-the projection column says `2025 Proj`. Category ranks remain category-native and
-unanchored. The underlying model applies proportional positional adjustments: centre-only marked down
+replacement; **My Rank is that order, with no ADP guardrail** (removed 2026-10-02 at
+the user's direction, for hockey and basketball alike: My Rank is the order of total
+value and the model does no math on it). The underlying model applies proportional positional adjustments: centre-only marked down
 (streamable, only two start), dual/triple forward eligibility marked up, the elite
 tier exempt from both, a premium bump for volume-starter goalies and a markdown past
 the league's startable goalie count, a small bump for elite D. Weights are named
@@ -233,12 +259,12 @@ own profile (`yahoo-prize-cat-3175`). Category leagues show one colour-scaled
 projected column per category on Best Available, a "My projected categories" team
 table under the board (white = league median), punt checkboxes instead of the
 streaming sliders, and a category My Rank (draftable-pool z-scores, volume-weighted
-goalie rates, positional VORP, draft-safe ADP caps 6/15/25). Tunables live in
+goalie rates, positional VORP; no ADP caps since 2026-10-02). Tunables live in
 `NHL_CAT_MODEL` and `NHL_CAT_BUCKETS`; details in `SPECS.md`. Roto reuses all of it
 with BLK; NBA should reuse the same shape.
 
 Testing, before any push: `node tests/boot-smoke.mjs` (boots the whole page in
-jsdom, 45 assertions across both sports; needs `npm install --no-save jsdom`),
+jsdom, 195 assertions across all three sports; needs `npm install` for jsdom),
 `node tests/fantrax-import.test.mjs` (drives the real worker route with stubbed
 Fantrax responses), plus the existing `faab-engine`, `source-sync` and
 `validate-fantastic-data` tests.

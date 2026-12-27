@@ -23,6 +23,7 @@ html = html.replace(/<script src="\/auction-values\.js"><\/script>/,
   '<script>' + fs.readFileSync('public/auction-values.js', 'utf8') + '</script>');
 const errors = [];
 const store = {};
+const rankingEvents = [];
 let liveSetupOverride = null;
 
 const dom = new JSDOM(html, {
@@ -37,11 +38,23 @@ const dom = new JSDOM(html, {
       const j = (b) => ({ ok: true, status: 200, json: async () => b, text: async () => JSON.stringify(b) });
       if (u.startsWith('/api/me')) return j({ accountsEnabled: false, signedIn: false, admin: true, user: null });
       if (u === '/api/leagues') return j([]);                 // empty cloud -> seed from defaults
-      if (u.startsWith('/api/leagues/')) return j({ ok: true });
+      // The worker answers a profile PUT with the saved profile; echo it so callers
+      // that store the response (setNhlDraftSlot) keep a real profile.
+      if (u.startsWith('/api/leagues/')) return j(opts && opts.method === 'PUT' && opts.body ? JSON.parse(opts.body) : { ok: true });
       if (u.startsWith('/api/setup/history')) return j([]);
       if (u.startsWith('/api/setup')) return j(liveSetupOverride || {});
       if (u.startsWith('/api/commish')) return j({});
       if (u.startsWith('/api/mocks')) return j([]);
+      if (u.startsWith('/api/rankings')) {
+        if (opts?.method === 'POST') {
+          const body = JSON.parse(opts.body || '{}');
+          const event = { id: 'rank-' + (rankingEvents.length + 1), createdAt: Date.now(), sport: 'nfl', ...body };
+          rankingEvents.push(event);
+          return j({ ok: true, event });
+        }
+        if (opts?.method === 'DELETE') { rankingEvents.pop(); return j({ ok: true }); }
+        return j({ version: 1, sport: 'nfl', events: rankingEvents });
+      }
       if (u.startsWith('/api/nhl/schedule')) return j(SCHED);
       if (u.startsWith('/api/nhl/fantrax-adp')) return j([
         { name:'MacKinnon, Nathan', adp:1.55, pos:'C', id:'02f9l' },
@@ -175,30 +188,34 @@ ok &= check('goalie depth cap is tighter than skaters', 'SPORT.depthCap("G",2)+"
 ok &= check('no K/DST lateness rule in hockey', 'SPORT.lateRoundPositions.length', 0);
 ok &= check('scoring values carried onto LEAGUE', 'LEAGUE.scoring.sog', 0.9);
 ok &= check('weekly acquisition cap carried', 'LEAGUE.maxAcquisitionsPerWeek', 4);
-ok &= check('sport bar shows both sports', () => w.document.getElementById('sportBar').children.length, 2);
-ok &= check('league dropdown scoped to the sport', () => [...w.document.getElementById('leagueSelect').options].map(o => o.value).join(','),
-  'yahoo-nhl-public,fantrax-nhl-weekly-points,trax50-classic-draft-76,yahoo-nhl-public-categories,yahoo-nhl-public-roto,public-points-league-1,public-points-league-2,yahoo-prize-cat-3175');
+ok &= check('sport bar shows all three sports', () => w.document.getElementById('sportBar').children.length, 3);
+// yahoo-nhl-public-roto is mock:true (a practice-draft placeholder, never a
+// real league) and the active league here is yahoo-nhl-public, so it's hidden
+// by default -- confirmed separately below, right after switching into it.
+ok &= check('league dropdown scoped to the sport, mock leagues hidden by default', () => [...w.document.getElementById('leagueSelect').options].map(o => o.value).join(','),
+  'yahoo-nhl-public,fantrax-nhl-weekly-points,trax50-classic-draft-76,yahoo-nhl-public-categories,public-points-league-1,public-points-league-2,yahoo-prize-cat-3175');
+ok &= check('mocks toggle appears for a sport that has one', () => w.document.getElementById('showMockLeaguesWrap').style.display, 'flex');
+ev('document.getElementById("showMockLeagues").checked=true; document.getElementById("showMockLeagues").onchange();');
+ok &= check('turning the toggle on brings the mock league back, grouped separately', () =>
+  [...w.document.getElementById('leagueSelect').querySelector('optgroup').children].map(o => o.value).join(','), 'yahoo-nhl-public-roto');
+ev('document.getElementById("showMockLeagues").checked=false; document.getElementById("showMockLeagues").onchange();');
+ok &= check('toggling back off hides it again', () => [...w.document.getElementById('leagueSelect').options].some(o => o.value === 'yahoo-nhl-public-roto'), false);
 ok &= check('position filter is hockey', () => [...w.document.getElementById('posFilter').options].map(o => o.value).join(','), 'ALL,C,LW,RW,D,G');
 ok &= check('tendency columns are hockey', () => [...w.document.getElementById('tendHead').children].map(x => x.textContent).join(','), 'Use,Owner,C,LW,RW,D,G');
 
-// --- My Rank: raw model value plus temporary draft-safe points guardrails ---
+// --- My Rank: the order of model value, with no ADP guardrail (user, 2026-10-02) ---
 ok &= check('points My Rank uses league scoring and replacement value',
   'PLAYERS.filter(p=>p.leagueProj>0 && /replacement/.test(p.myRankWhy||"")).length', v => v > 300);
-ok &= check('points My Rank stays inside market movement caps',
-  'PLAYERS.every(p=>Math.abs(p.myRank-marketAdp(p))<=(marketAdp(p)<=25?5:marketAdp(p)<=100?10:15)+0.01)', true);
-ok &= check('raw model rank is independent while draft-safe rank responds to ADP', () => ev(`(function(){
-  const original=PLAYERS.map(p=>p.adp), rawBefore=PLAYERS.map(p=>p.rawModelRank).join(','), before=PLAYERS.map(p=>p.myRank).join(',');
+ok &= check('hockey My Rank is exactly the raw model order', 'PLAYERS.every(p=>p.myRank===p.rawModelRank)', true);
+ok &= check('hockey My Rank no longer moves when ADP moves', () => ev(`(function(){
+  const original=PLAYERS.map(p=>p.adp), before=PLAYERS.map(p=>p.myRank).join(',');
   PLAYERS.forEach((p,i)=>p.adp=1000-i); computeMyRanks();
-  const rawAfter=PLAYERS.map(p=>p.rawModelRank).join(','), after=PLAYERS.map(p=>p.myRank).join(',');
+  const after=PLAYERS.map(p=>p.myRank).join(',');
   PLAYERS.forEach((p,i)=>p.adp=original[i]); computeMyRanks();
-  return rawBefore===rawAfter && before!==after;
+  return before===after;
 })()`), true);
-ok &= check('named star disagreements cannot fall multiple rounds', () => ev(`(function(){
-  const names=['Quinn Hughes','Cale Makar','Evan Bouchard','Zach Werenski','Auston Matthews','Nick Suzuki'];
-  return names.every(name=>{const p=findPlayer(name),m=marketAdp(p),cap=m<=25?5:m<=100?10:15;return p&&Math.abs(p.myRank-m)<=cap;});
-})()`), true);
-ok &= check('large projection disagreements are visible and explained',
-  'PLAYERS.filter(p=>p.projectionDisagreement&&/raw one-season model rank/.test(p.myRankWhy||"")).length', v => v > 0);
+ok &= check('no player is marked as a capped disagreement any more',
+  'PLAYERS.some(p=>p.projectionDisagreement||/draft-safe/.test(p.myRankWhy||""))', false);
 ok &= check('Yahoo reference eligibility gives Jason Robertson both wings',
   'JSON.stringify(eligiblePositions(PLAYERS.find(p=>p.name==="Jason Robertson")))', '["LW","RW"]');
 ok &= check('every ranked player carries an explanation', 'PLAYERS.filter(p=>p.myRankWhy!=null).length', 398);
@@ -322,7 +339,7 @@ ok &= check('rivals respect the goalie depth cap', () => {
 }, v => v <= 3);
 
 // --- Add Radar ---
-ok &= check('radar tab visible for hockey', () => w.document.querySelector('nav button[data-view="radar"]').style.display, '');
+ok &= check('radar page available for hockey', () => w.document.querySelector('nav button[data-view="radar"]').dataset.available, 'true');
 await ev('radarLoad()');
 await new Promise(r => setTimeout(r, 300));
 ok &= check('radar produced a shortlist', () => w.document.querySelectorAll('#radarTable tbody tr').length, v => v > 5);
@@ -462,6 +479,8 @@ ok &= check('team category rank is measured against the league',
 ok &= check('no errors in the category league', () => errors.slice(0, 3).join(' | '), v => v === '');
 ev('switchLeague("yahoo-nhl-public-roto")');
 await new Promise(r => setTimeout(r, 250));
+ok &= check('a mock league you actually switched into never disappears from the dropdown, toggle or not',
+  () => [...w.document.getElementById('leagueSelect').options].some(o => o.value === 'yahoo-nhl-public-roto'), true);
 ok &= check('Public Prize roto reference is 12 teams with blocks and 82-game cap',
   'LEAGUE.teams===12 && LEAGUE.scoringMode==="roto" && LEAGUE.categoryStats.skater.includes("BLK") && !LEAGUE.categoryStats.skater.includes("HIT") && LEAGUE.maxGamesPlayed===82', true);
 ok &= check('roto profile computes category replacement value',
@@ -485,8 +504,7 @@ ok &= check('Fantrax My Rank uses Fantrax scoring and F replacement',
   'PLAYERS.filter(p=>p.pos!=="D"&&p.pos!=="G"&&p.myReplacementPos==="F"&&/league proj/.test(p.myRankWhy||"")).length', v => v > 200);
 ok &= check('Fantrax live ADP overrides Yahoo market timing',
   'marketAdp(findPlayer("Nathan MacKinnon"))+":"+MARKET_ADP_STATUS', '1.55:fantrax');
-ok &= check('Fantrax safe rank recalculates from live Fantrax ADP',
-  'Math.abs(findPlayer("Nathan MacKinnon").myRank-marketAdp(findPlayer("Nathan MacKinnon")))<=5', true);
+ok &= check('Fantrax My Rank stays the model order under Fantrax ADP', 'PLAYERS.every(p=>p.myRank===p.rawModelRank)', true);
 ok &= check('weekly profile loads game-count context and hides daily Add Radar',
   'Object.keys(DRAFT_SCHEDULE.teams).length>0 && !radarVisible()', true);
 ok &= check('Fantrax weekly game count changes live recommendation value', () => ev(`(function(){
@@ -515,11 +533,500 @@ ok &= check('stale mock picks saved before the board existed do not replace it',
   'picks.length+":"+PLAYERS.find(p=>p.id===pickTakenAt(1).playerId).name', '192:Nathan MacKinnon');
 liveSetupOverride = null;
 ok &= check('TRAX50 forward Pettersson resolves to the forward', 'PLAYERS.find(p=>p.id===pickTakenAt(179).playerId).pos', v => v !== 'D');
+// ---------- NBA (build step 1: sport pack + Yahoo points reference) ----------
+ok &= check('NBA reference league seeded and offered in the sport bar', () =>
+  ev('Object.keys(LEAGUES).includes("yahoo-nba-public-points")') &&
+  !!w.document.querySelector('#sportBar [data-sport="nba"], [data-sport="nba"]'), true);
+ev('switchSport("nba")');
+await new Promise(r => setTimeout(r, 300));
+ok &= check('switched to the NBA reference league', 'CURRENT_LEAGUE_ID+":"+SPORT.id+":"+LEAGUE.teams+":"+LEAGUE.rounds', 'yahoo-nba-public-points:nba:12:13');
+ok &= check('NBA pool loaded', 'PLAYERS.length', 547);
+ok &= check('Yahoo default NBA roster slots', slots, 'PG,SG,G,SF,PF,F,C,C,UTIL,UTIL');
+ok &= check('a PG/SG fills PG, SG, G and Util but not F', () => ev(`(function(){
+  const p=PLAYERS.find(x=>eligiblePositions(x).join('/')==='PG/SG');
+  return ['PG','SG','G','UTIL','F','C'].map(s=>playerFillsPos(p,s)?1:0).join('');
+})()`), '111100');
+// Hockey's F means any forward and treats C as one; basketball's F is SF/PF only.
+ok &= check('a basketball centre does not fill F', 'playerFillsPos(findPlayer("Nikola Jokic"),"F")+":"+playerFillsPos(findPlayer("Jayson Tatum"),"F")', 'false:true');
+ok &= check('board shows own positions, not the G/F/Util slots they can fill', () => {
+  const cell = ev('posCell(findPlayer("Luka Doncic"))');
+  return /class="pos PG">PG\/SG</.test(cell) ? true : cell;
+}, true);
+ok &= check('NBA pool has no duplicate player and only real positions', () => ev(`(function(){
+  const names=PLAYERS.map(p=>p.name), ids=PLAYERS.map(p=>p.sleeperId).filter(Boolean);
+  if(new Set(names).size!==names.length) return 'duplicate name';
+  if(new Set(ids).size!==ids.length) return 'duplicate sleeper id';
+  const bad=PLAYERS.filter(p=>!eligiblePositions(p).every(x=>['PG','SG','SF','PF','C'].includes(x)));
+  return bad.length?'bad position: '+bad.map(p=>p.name+' '+p.pos).join(', '):true;
+})()`), true);
+ok &= check('points are rescored from components through the league values', () => ev(`(function(){
+  const p=findPlayer('Nikola Jokic'), s=p.st;
+  const want=s.pts+1.2*s.reb+1.5*s.ast+3*s.stl+3*s.blk-s.to;
+  return Math.abs(p.leagueProj-want)<0.01 && p.leagueProj>3000;
+})()`), true);
+ok &= check('a different scoring system re-ranks without new data', () => ev(`(function(){
+  const before=findPlayer('Nikola Jokic').leagueProj, saved=LEAGUE.scoring;
+  LEAGUE.scoring={pts:1,tpm:1,fga:-1,fgm:2,fta:-1,ftm:1,reb:1,ast:2,stl:4,blk:4,to:-2};
+  computeMyRanks(); const after=findPlayer('Nikola Jokic').leagueProj;
+  LEAGUE.scoring=saved; computeMyRanks();
+  return after!==before && Math.abs(findPlayer('Nikola Jokic').leagueProj-before)<0.01;
+})()`), true);
+ok &= check('NBA My Rank is simply the order of league value, with no ADP guardrail', () => ev(`(function(){
+  const bad=PLAYERS.filter(p=>!Number.isFinite(p.myRank)||!Number.isFinite(p.myValue));
+  if(bad.length) return 'non-finite: '+bad.slice(0,3).map(p=>p.name);
+  const byRank=PLAYERS.slice().sort((a,b)=>a.myRank-b.myRank);
+  for(let i=1;i<byRank.length;i++) if(byRank[i].leagueProj>byRank[i-1].leagueProj+1e-9) return 'out of order at '+byRank[i].name;
+  if(new Set(PLAYERS.map(p=>p.myRank)).size!==PLAYERS.length) return 'ranks not unique';
+  return PLAYERS.some(p=>Math.abs(p.myRank-marketAdp(p))>15) || 'still capped near ADP';
+})()`), true);
+ok &= check('centres get no flat positional bonus', () => ev(`(function(){
+  return PLAYERS.every(p=>Math.abs(p.myValue-p.leagueProj)<1e-9);
+})()`), true);
+ok &= check('live projection blend weights Hashtag 50 / CBS 25 / ESPN 25, CBS as per-game rates over the others\' games', () => ev(`(function(){
+  const p=findPlayer('Nikola Jokic'), saved={st:{...p.st},gp:p.gp,minutes:p.minutes,src:p.projectionSources,live:p.projectionLive};
+  const row=(gp,pts,extra)=>Object.assign({name:'Nikola Jokić',gp,min:35*gp,pts,reb:900,ast:700,stl:100,blk:50,to:250,tpm:120},extra||{});
+  const n=blendNbaProjectionSources([
+    {id:'hashtag',rows:[row(70,2000,{fgm:800,fga:1400,ftm:400,fta:500})]},
+    {id:'cbs',rateOnly:true,rows:[row(80,2400,{fgm:900,fga:1500,ftm:440,fta:520})]},
+    {id:'espn',rows:[row(60,1600,{fgm:700,fga:1300,ftm:380,fta:460})]},
+  ],'2026-10-13T00:00:00Z');
+  // games = (0.5*70 + 0.25*60) / 0.75; CBS's 30 ppg and 18.75 FGA/g play those games.
+  const games=(0.5*70+0.25*60)/0.75;
+  const out=[n>=1, Math.abs(p.gp-games)<1e-6, Math.abs(p.st.pts-(0.5*2000+0.25*30*games+0.25*1600))<1e-6,
+    Math.abs(p.st.fga-(0.5*1400+0.25*18.75*games+0.25*1300))<1e-6, p.projectionSources.join('+')];
+  Object.assign(p,{st:saved.st,gp:saved.gp,minutes:saved.minutes,projectionSources:saved.src,projectionLive:saved.live});
+  computeMyRanks();
+  return out.join('|');
+})()`), 'true|true|true|true|hashtag+cbs+espn');
+{
+  // Hashtag anchors the blend: a live pull without a full Hashtag source leaves the
+  // embedded snapshot (which carries Hashtag) in force rather than re-weighting.
+  const before = ev('findPlayer("Nikola Jokic").st.pts');
+  const prevFetch = w.fetch;
+  const jokic = { name: 'Nikola Jokic', gp: 50, min: 1500, pts: 500, reb: 300, ast: 200, stl: 40, blk: 20, to: 90, tpm: 30, fgm: 200, fga: 400, ftm: 70, fta: 90 };
+  w.fetch = async url => String(url).includes('/api/nba/preseason-projections')
+    ? { ok: true, json: async () => ({ generatedAt: '2026-10-13T00:00:00Z', errors: { hashtag: 'Premium-only' },
+        sources: [{ id: 'cbs', rateOnly: true, rows: [jokic] }, { id: 'espn', rows: [jokic] }] }) }
+    : prevFetch(url);
+  await ev('loadNbaPreseasonProjections()');
+  w.fetch = prevFetch;
+  ok &= check('live NBA re-blend is skipped without a full Hashtag pull', () => ev('findPlayer("Nikola Jokic").st.pts') === before && !ev('findPlayer("Nikola Jokic").projectionLive'), true);
+  ok &= check('the board names the 2026-10-13 snapshot and CBS', 'nbaProjectionNote(findPlayer("Nikola Jokic"))', v => /CBS Sports/.test(v) && /2026-10-13 snapshot/.test(v));
+}
+{
+  // A league added in the Leagues tab carries a copy of the built-in NBA pool; an
+  // unedited copy is refreshed like the built-in profiles, an edited one is left alone.
+  const oldCopy = ev('PLAYERS_CSV_NBA').replace(/^(\s*name,[^\n]*\n[^,\n]*,[^,\n]*,[^,\n]*,)[^,\n]*/, '$1999.0');
+  const custom = { id: 'sixty-fantasy-basketball', name: '$60 Fantasy Basketball', sport: 'nba', playersCsv: oldCopy };
+  const edited = { id: 'my-own-csv', name: 'Own CSV', sport: 'nba', playersCsv: 'name,pos,team\nA,PG,LAL' };
+  const puts = [];
+  const prevFetch = w.fetch;
+  w.fetch = async (url, opts) => {
+    const u = String(url);
+    if (u === '/api/leagues') return { ok: true, json: async () => Object.values(ev('LEAGUES_DEFAULT')).concat([custom, edited]) };
+    if (u.startsWith('/api/leagues/') && opts && opts.method === 'PUT') { puts.push(JSON.parse(opts.body)); return { ok: true, json: async () => ({}) }; }
+    return prevFetch(url, opts);
+  };
+  const map = await ev('fetchCloudLeagues()');
+  w.fetch = prevFetch;
+  ok &= check('an unedited in-app copy of the NBA pool is refreshed; an edited CSV is not', () =>
+    map['sixty-fantasy-basketball'].playersCsv === ev('PLAYERS_CSV_NBA') && map['sixty-fantasy-basketball'].poolDataRevision === ev('NBA_POOL_REVISION')
+    && puts.some(p => p.id === 'sixty-fantasy-basketball') && !puts.some(p => p.id === 'my-own-csv') && map['my-own-csv'].playersCsv === edited.playersCsv, true);
+}
+ok &= check('Yahoo league shows Yahoo eligibility, not FantasyPros', 'eligiblePositions(findPlayer("Tyrese Maxey")).join("/")+":"+findPlayer("Tyrese Maxey").pos', 'PG:PG');
+ok &= check('My Rank explains itself with the projection source', 'findPlayer("Nikola Jokic").myRankWhy', v => /league value/.test(v) && /per game/.test(v) && !/draft-safe/.test(v));
+ok &= check('league value column sorts best-first', () => {
+  const th = w.document.getElementById('projHeader');
+  th.click();
+  const first = [...w.document.querySelectorAll('#poolTable tbody tr')].find(r => r.querySelector('[data-pk]'));
+  const name = first && first.children[7].textContent;
+  const top = ev('PLAYERS.filter(p=>!p.drafted).sort((a,b)=>b.leagueProj-a.leagueProj)[0].name');
+  w.document.querySelector('#poolTable th[data-sort="adp"]').click();
+  return name && name.includes(top) ? true : name + ' vs ' + top;
+}, true);
+ok &= check('a second PG/SG counts at SG, not piled onto PG', () => ev(`(function(){
+  const pgsg=PLAYERS.filter(x=>eligiblePositions(x).join('/')==='PG/SG').slice(0,2);
+  const c=countsOf(pgsg); return c.PG+':'+c.SG+':'+c.G;
+})()`), '1:1:0');
+ok &= check('depth cap vetoes a seventh centre but still wants a guard', () => ev(`(function(){
+  const cs=PLAYERS.filter(x=>eligiblePositions(x).join('/')==='C');
+  const c=countsOf(cs.slice(0,6));
+  return needScoreFor(c,cs[6])+':'+needScoreFor(c,findPlayer('Stephen Curry'));
+})()`), '-1:1');
+ok &= check('Add Radar stays hidden until an NBA schedule source exists', 'radarVisible()', false);
+ok &= check('My slot control is offered for the NBA public league', () => w.document.getElementById('draftSlotControl').style.display, '');
+w.document.getElementById('draftSlotInput').value = '7';
+await ev('setNhlDraftSlot()');
+ok &= check('NBA draft slot applies to the board', 'mySlot===7 && OWNER_SLOT.Me===7 && overall(1,mySlot)===7 && overall(2,mySlot)===18', true);
+ok &= check('NBA headshots come from the NBA CDN', 'headshotImg(findPlayer("Victor Wembanyama"))', v => /cdn\.nba\.com\/headshots\/nba\/latest\/260x190\/1641705\.png/.test(v));
+ok &= check('a full 156-pick rival mock fills every team\'s ten starting slots', () => ev(`(function(){
+  resetDraft();
+  for(let ov=1;ov<=totalPicks;ov++)rivalPick(ov,0.5);
+  if(picks.length!==totalPicks) return 'picks '+picks.length;
+  const short=[];
+  for(let slot=1;slot<=LEAGUE.teams;slot++){
+    const fit=slotRosterPlayers(rosterOf(slot),LEAGUE.starters);
+    if(fit.starterSlots.some(s=>!s.player)) short.push(slot+':'+fit.starterSlots.filter(s=>!s.player).map(s=>s.label).join('/'));
+  }
+  resetDraft();
+  return short.length?short.join(' '):true;
+})()`), true);
+// ---- NBA categories and the public prize templates ----
+ev('switchLeague("yahoo-nba-public-cat")');
+await new Promise(r => setTimeout(r, 300));
+ok &= check('NBA H2H Categories template runs the category engine on nine categories', () =>
+  ev('isCategoryLeague()+":"+nhlCategoryConfig().skater.join(",")'), 'true:FG%,FT%,3PM,PTS,REB,AST,STL,BLK,TO');
+ok &= check('Best Available shows one column per category', () =>
+  [...w.document.querySelectorAll('#poolTable th.catcol')].map(th => th.textContent).join(','), 'FG%,FT%,3PM,PTS,REB,AST,STL,BLK,TO');
+ok &= check('category My Rank is the order of category value', () => ev(`(function(){
+  const byRank=PLAYERS.slice().sort((a,b)=>a.myRank-b.myRank);
+  for(let i=1;i<byRank.length;i++) if(byRank[i].categoryValue>byRank[i-1].categoryValue+1e-9) return 'out of order at '+byRank[i].name;
+  return Number.isFinite(byRank[0].categoryValue) && /H2H cat value/.test(byRank[0].myRankWhy);
+})()`), true);
+ok &= check('FT% is valued by volume, not the bare percentage', () => ev(`(function(){
+  const g=findPlayer('Giannis Antetokounmpo'), ft=p=>(p.st.ftm||0)/(p.st.fta||1);
+  // a worse free-throw shooter on a fraction of the attempts must hurt less
+  const small=PLAYERS.find(p=>p!==g&&p.st.fta>0&&p.st.fta<g.st.fta/4&&ft(p)<ft(g));
+  if(!small) return 'no comparison player';
+  return nbaRateImpact(g,'FT%')<nbaRateImpact(small,'FT%') && g.categoryZ['FT%']<small.categoryZ['FT%'];
+})()`), true);
+ok &= check('punting FT% lifts Giannis and drops Curry', () => ev(`(function(){
+  const g=findPlayer('Giannis Antetokounmpo'), c=findPlayer('Stephen Curry'), before=[g.myRank,c.myRank];
+  PUNT_CATS=new Set(['FT%']); computeMyRanks();
+  const after=[g.myRank,c.myRank];
+  PUNT_CATS=new Set(); computeMyRanks();
+  return after[0]<before[0] && after[1]>before[1];
+})()`), true);
+ok &= check('team table pools FG%/FT% and offers nine punt boxes', () =>
+  /FG%\/FT% pooled/.test(w.document.getElementById('catTeamTable').textContent) &&
+  w.document.querySelectorAll('#catPuntControls [data-cat-weight]').length === 9, true);
+ev('switchLeague("yahoo-nba-public-roto")');
+await new Promise(r => setTimeout(r, 300));
+ok &= check('NBA Rotisserie template: roto scoring with the 82-game position cap', 'LEAGUE.scoringMode+":"+LEAGUE.maxGamesPlayed+":"+isCategoryLeague()', 'roto:82:true');
+ok &= check('daily roto fills missed games with replacement play, lifting Embiid, Kyrie and Kawhi', () => ev(`(function(){
+  const names=['Joel Embiid','Kyrie Irving','Kawhi Leonard'], ranks=()=>names.map(n=>findPlayer(n).myRank);
+  const withFill=ranks(), why=findPlayer('Joel Embiid').myRankWhy;
+  NBA_ROTO_FILL.daily=0; computeMyRanks(); const raw=ranks();
+  NBA_ROTO_FILL.daily=1; computeMyRanks();
+  return withFill.every((r,i)=>r<raw[i]) && /filled with replacement-level play/.test(why) || withFill.join(',')+' vs '+raw.join(',');
+})()`), true);
+ok &= check('with the fill, the same player on fewer games is still worth less', () => ev(`(function(){
+  const p=findPlayer('Tyrese Maxey'), games=nbaGames(p), k=(games-15)/games, st={};
+  Object.keys(p.st).forEach(key=>st[key]=key==='gp'?games-15:(+p.st[key]||0)*k);
+  const q=Object.assign({},p,{id:'clone-fewer-games',name:'Clone Fewer Games',st,gp:games-15});
+  PLAYERS.push(q); computeMyRanks();
+  const out=q.categoryValue<p.categoryValue && q.categoryValue>-99;
+  PLAYERS.pop(); computeMyRanks();
+  return out;
+})()`), true);
+ev('switchLeague("fantrax-nba-best-ball")');
+await new Promise(r => setTimeout(r, 300));
+ok &= check('Fantrax Best Ball template rosters generic G/F/C and counts 4/4/2', slots, 'G,G,G,G,F,F,F,F,C,C');
+ok &= check('Best Ball board shows each player\'s single Fantrax primary position', () =>
+  ['Luka Doncic','Karl-Anthony Towns','Jayson Tatum','Nikola Jokic'].map(n => ev(`posCell(findPlayer(${JSON.stringify(n)}))`).replace(/<[^>]+>/g,'')).join(','), 'G,C,F,C');
+ok &= check('Best Ball drafts against Fantrax ADP', 'MARKET_ADP_STATUS+":"+(marketAdp(findPlayer("Nikola Jokic"))===findPlayer("Nikola Jokic").fantraxAdp)', 'fantrax:true');
+ok &= check('Best Ball draft limits (12 G) replace the starter-based depth cap', () => ev(`(function(){
+  const guards=PLAYERS.filter(p=>eligiblePositions(p).join('/')==='G');
+  const c11=countsOf(guards.slice(0,11)), c12=countsOf(guards.slice(0,12));
+  return needScoreFor(c11,guards[12])+':'+needScoreFor(c12,guards[12]);
+})()`), '0.15:-1');
+ok &= check('a full 240-pick Best Ball mock fills every team\'s ten counting slots', () => ev(`(function(){
+  resetDraft();
+  for(let ov=1;ov<=totalPicks;ov++)rivalPick(ov,0.5);
+  if(picks.length!==totalPicks) return 'picks '+picks.length;
+  const short=[];
+  for(let slot=1;slot<=LEAGUE.teams;slot++){
+    const fit=slotRosterPlayers(rosterOf(slot),LEAGUE.starters);
+    if(fit.starterSlots.some(s=>!s.player)) short.push(slot);
+  }
+  resetDraft();
+  return short.length?'short: '+short.join(','):true;
+})()`), true);
+ev('switchLeague("sleeper-nba-lock-in")');
+await new Promise(r => setTimeout(r, 300));
+ok &= check('Sleeper Lock-In template: Sleeper scoring, ADP and positions', () =>
+  ev('LEAGUE.lineupMode+":"+LEAGUE.scoring.stl+":"+MARKET_ADP_STATUS+":"+/confirmed from sleeper/.test(eligibilitySourceNote())'), 'lockin:3:sleeper:true');
+ev('switchLeague("yahoo-nba-public-points")');
+await new Promise(r => setTimeout(r, 300));
+// ---- part 3: weights, H2H floor, recommender paths, real leagues ----
+ev('switchLeague("yahoo-nba-public-cat")');
+await new Promise(r => setTimeout(r, 300));
+ok &= check('turnovers count 25% of a normal category in category value', () => ev(`(function(){
+  const p=findPlayer('Trae Young'), z=p.categoryZ, f=v=>Math.max(-2,v);
+  const want=Object.keys(z).reduce((a,k)=>a+f(z[k])*(k==='TO'?0.25:1),0);
+  return Math.abs(p.categoryValue-want)<1e-9 && nbaCatWeight('TO')===0.25 && nbaCatWeight('PTS')===1;
+})()`), true);
+ok &= check('H2H floors each category at -2, so an anchor flaw cannot bury an elite player', () => ev(`(function(){
+  const g=findPlayer('Giannis Antetokounmpo');
+  return g.categoryZ['FT%']<-2 && g.myRank<=8;
+})()`), true);
+ok &= check('recommender gives six different players, three by value in the first round', () => ev(`(function(){
+  mySlot=6;LEAGUE.mySlot=6;resetDraft();for(let ov=1;ov<6;ov++)rivalPick(ov,0.5);curPick=6;
+  const r=nbaLiveRecommendations();
+  const ok=r.length===6 && new Set(r.map(x=>x.player.id)).size===6 && r.filter(x=>x.label==='BEST VALUE').length===3;
+  return ok || r.map(x=>x.label).join(',');
+})()`), true);
+ok &= check('after three bigs the paths name what the team lacks and what it could concede', () => ev(`(function(){
+  resetDraft();
+  const want=['Domantas Sabonis','Jalen Duren','Rudy Gobert'];let i=0;
+  for(let ov=1;ov<=totalPicks&&i<3;ov++){if(ownerOf(ov)===mySlot){const p=findPlayer(want[i++]);if(p&&!p.drafted)makePick(p.id,ov);else rivalPick(ov,0.5);}else rivalPick(ov,0.5);}
+  curPick=nextOpenPick(1);
+  const labels=nbaLiveRecommendations().map(x=>x.label);
+  resetDraft();
+  return labels.some(l=>/^(BALANCE · |)(3PM|AST|STL|PTS|FT%)( TIER DROP|)$|BALANCE · /.test(l)) && labels.some(l=>/^PUNT (3PM|FT%|AST|STL|PTS) OPTION$/.test(l)) || labels.join(',');
+})()`), true);
+ok &= check('the NBA live card replaces the hockey one for basketball', () =>
+  w.document.getElementById('nhlLiveCard').style.display === '' && w.document.getElementById('nhlStreamControls').innerHTML === '', true);
+ev('switchLeague("yahoo-nba-public-roto")');
+await new Promise(r => setTimeout(r, 300));
+ok &= check('Rotisserie keeps the full category penalty (no H2H floor)', 'nbaValueZ(-5)', -5);
+ev('switchLeague("yahoo-nba-public-points")');
+await new Promise(r => setTimeout(r, 300));
+ok &= check('points recommender pushes the missing position once the roster leans, but keeps best value', () => ev(`(function(){
+  mySlot=6;LEAGUE.mySlot=6;resetDraft();
+  const noPg=PLAYERS.filter(p=>!eligiblePositions(p).includes('PG')).slice(0,40).map(p=>p.name);let i=0,mine=0;
+  for(let ov=1;ov<=totalPicks&&mine<6;ov++){
+    if(ownerOf(ov)===mySlot){let p;while(i<noPg.length&&(!(p=findPlayer(noPg[i++]))||p.drafted));if(p&&!p.drafted)makePick(p.id,ov);mine++;}
+    else{const pool=available().filter(p=>eligiblePositions(p).includes('PG')||true);rivalPick(ov,0.5);}
+  }
+  curPick=nextOpenPick(1);
+  const covered=rosterOf(mySlot).some(p=>eligiblePositions(p).includes('PG'));
+  const r=nbaLiveRecommendations();
+  resetDraft();
+  return !covered && r.some(x=>x.label==='NEED PG') && r.some(x=>x.label==='BEST VALUE') && r.filter(x=>x.label==='NEED PG').every(x=>eligiblePositions(x.player).includes('PG')) || r.map(x=>x.label).join(',');
+})()`), true);
+ev('switchLeague("trax10-best-ball-5")');
+await new Promise(r => setTimeout(r, 300));
+ok &= check('real TRAX10 Best Ball league: Fantrax ID, 12 teams in draft order, 20 rounds, G/F/C', () =>
+  ev('LEAGUES[CURRENT_LEAGUE_ID].fantraxLeagueId+":"+OWNERS.length+":"+LEAGUE.rounds+":"+slotRosterPlayers([],LEAGUE.starters).starterSlots.map(x=>x.label).join("")'), '2g9d05jbmuaop7st:12:20:GGGGFFFFCC');
+ok &= check('Best Ball eligibility is each player\'s single Fantrax primary position', () => ev(`(function(){
+  const multi=PLAYERS.filter(p=>FANTRAX_NBA_BEST_BALL_PRIMARY[p.name]&&eligiblePositions(p).length!==1);
+  return multi.length?multi.slice(0,3).map(p=>p.name).join(','):eligiblePositions(findPlayer('Karl-Anthony Towns')).join('');
+})()`), 'C');
+w.document.getElementById('draftSlotInput').value = '7';
+await ev('setNhlDraftSlot()');
+ok &= check('choosing a slot on a real board names my team without reordering the draft', () => ev(`(function(){
+  const order=JSON.stringify(LEAGUES[CURRENT_LEAGUE_ID].ownerSlot);
+  return mySlot===7 && ME_OWNER===SLOT_OWNER[7] && ME_OWNER==='Dave10' && order===JSON.stringify(OWNER_SLOT) && !('Me' in OWNER_SLOT);
+})()`), true);
+ev('switchLeague("trax50-nba-classic-12")');
+await new Promise(r => setTimeout(r, 300));
+ok &= check('TRAX50 NBA Classic: Fantrax ID, 8-cat roto without turnovers, weekly lineups, no games cap', () =>
+  ev('LEAGUES[CURRENT_LEAGUE_ID].fantraxLeagueId+":"+LEAGUE.scoringMode+":"+nhlCategoryConfig().skater.join(",")+":"+LEAGUE.lineupPeriod+":"+(LEAGUE.maxGamesPlayed||0)'),
+  'igipngyxmuhscxf5:roto:FG%,FT%,3PM,PTS,REB,AST,STL,BLK:weekly:0');
+ok &= check('TRAX50 NBA Classic lineup is 4 G / 4 F / 1 C / 1 Flx over 16 rounds with no IR', () =>
+  slots() + ':' + ev('LEAGUE.rounds+"/"+LEAGUE.irSlots'), 'G,G,G,G,F,F,F,F,C,UTIL:16/0');
+ok &= check('TRAX50 NBA Classic keeps Fantrax multi-position eligibility and leaves Flx off the board', () =>
+  ['Luka Doncic','Jalen Williams','Karl-Anthony Towns','Nikola Jokic'].map(n => ev(`posCell(findPlayer(${JSON.stringify(n)}))`).replace(/<[^>]+>/g,'')).join(','), 'G,G/F,F/C,C');
+ok &= check('TRAX50 NBA Classic drafts against Fantrax ADP and its value has no turnover term', () =>
+  ev('MARKET_ADP_STATUS+":"+/TO at/.test(findPlayer("Trae Young").myRankWhy)+":"+("TO" in findPlayer("Trae Young").categoryZ)'), 'fantrax:false:false');
+ok &= check('Best Available stat view switches between season totals and per game', () => {
+  const sel = w.document.getElementById('statView');
+  const cell = (label, name) => {
+    const ths = [...w.document.querySelectorAll('#poolTable thead th')], i = ths.findIndex(t => t.textContent === label);
+    const row = [...w.document.querySelectorAll('#poolTable tbody tr')].find(r => r.textContent.includes(name));
+    return row && i >= 0 ? row.children[i].textContent : null;
+  };
+  ev('resetDraft();render()');
+  const totals = cell('PTS', 'Nikola Jokic'), fgTotals = cell('FG%', 'Nikola Jokic');
+  sel.value = 'pergame'; sel.onchange({ target: sel });
+  const pg = cell('PTS', 'Nikola Jokic'), fgPg = cell('FG%', 'Nikola Jokic');
+  const want = ev('(findPlayer("Nikola Jokic").st.pts/nbaGames(findPlayer("Nikola Jokic"))).toFixed(1)');
+  sel.value = 'totals'; sel.onchange({ target: sel });
+  return [/^\d{4}$/.test(totals), pg === want, fgPg === fgTotals, w.document.getElementById('statViewWrap').style.display, cell('PTS', 'Nikola Jokic') === totals].join('|');
+}, 'true|true|true||true');
+ok &= check('weekly roto fills half the missed games, and none for a back-to-back rester', () => ev(`(function(){
+  const k=findPlayer('Kyrie Irving').myRankWhy, e=findPlayer('Joel Embiid').myRankWhy;
+  return /filled with replacement-level play \\(50% under weekly lineups\\)/.test(k) && /sits back-to-backs/.test(e) && !/filled with/.test(e) || k+' || '+e;
+})()`), true);
+ok &= check('a full 192-pick TRAX50 NBA mock fills every team\'s ten active slots', () => ev(`(function(){
+  resetDraft();
+  for(let ov=1;ov<=totalPicks;ov++)rivalPick(ov,0.5);
+  if(picks.length!==192) return 'picks '+picks.length;
+  const short=[];
+  for(let slot=1;slot<=LEAGUE.teams;slot++){
+    const fit=slotRosterPlayers(rosterOf(slot),LEAGUE.starters);
+    if(fit.starterSlots.some(s=>!s.player)) short.push(slot);
+  }
+  resetDraft();
+  return short.length?'short: '+short.join(','):true;
+})()`), true);
+ev('switchLeague("fantrax-nba-classic-h2h-points")');
+await new Promise(r => setTimeout(r, 300));
+ok &= check('Fantrax Classic H2H Points: Fantrax points scoring, weekly lineups, Fantrax ADP, 16 rounds with no IR', () =>
+  ev('LEAGUE.scoringMode+":"+[LEAGUE.scoring.pts,LEAGUE.scoring.reb,LEAGUE.scoring.ast,LEAGUE.scoring.stl,LEAGUE.scoring.blk,LEAGUE.scoring.to].join("/")+":"+LEAGUE.lineupPeriod+":"+MARKET_ADP_STATUS+":"+LEAGUE.rounds+"/"+LEAGUE.irSlots+":"+isCategoryLeague()'),
+  'points:1/1.25/1.5/2/2/-1:weekly:fantrax:16/0:false');
+ok &= check('Fantrax Classic H2H Points lineup is 4 G / 4 F / 1 C / 1 Flx with multi-position cells', () =>
+  slots() + ':' + ['Jalen Williams','Karl-Anthony Towns'].map(n => ev(`posCell(findPlayer(${JSON.stringify(n)}))`).replace(/<[^>]+>/g,'')).join(','), 'G,G,G,G,F,F,F,F,C,UTIL:G/F,F/C');
+ok &= check('Fantrax Classic H2H Points My Rank is season league points under its own scoring', () => ev(`(function(){
+  const p=findPlayer('Nikola Jokic'), s=p.st, want=s.pts+1.25*s.reb+1.5*s.ast+2*s.stl+2*s.blk-s.to;
+  return Math.abs(p.leagueProj-want)<1e-6 && PLAYERS.every(x=>Math.abs(x.myValue-x.leagueProj)<1e-9);
+})()`), true);
+ok &= check('per-game view shows league points per game in a points league', () => {
+  const sel = w.document.getElementById('statView');
+  sel.value = 'pergame'; sel.onchange({ target: sel });
+  const head = w.document.getElementById('projHeader').textContent;
+  const out = ev('projectionDisplay(findPlayer("Nikola Jokic"))===(findPlayer("Nikola Jokic").leagueProj/nbaGames(findPlayer("Nikola Jokic"))).toFixed(1)');
+  sel.value = 'totals'; sel.onchange({ target: sel });
+  return head + '|' + out + '|' + w.document.getElementById('projHeader').textContent;
+}, 'Proj / G|true|Preseason Proj');
+ok &= check('a full 192-pick Fantrax Classic H2H Points mock fills every team\'s ten active slots', () => ev(`(function(){
+  resetDraft();
+  for(let ov=1;ov<=totalPicks;ov++)rivalPick(ov,0.5);
+  if(picks.length!==192) return 'picks '+picks.length;
+  const short=[];
+  for(let slot=1;slot<=LEAGUE.teams;slot++){
+    const fit=slotRosterPlayers(rosterOf(slot),LEAGUE.starters);
+    if(fit.starterSlots.some(s=>!s.player)) short.push(slot);
+  }
+  resetDraft();
+  return short.length?'short: '+short.join(','):true;
+})()`), true);
+{
+  // A Yahoo NBA league is built from its own settings, not matched to a reference.
+  const roster = ['PG','SG','G','SF','PF','F','C','C','Util','Util','BN','BN','BN','IL','IL','IL+'].reduce((a, p) => {
+    const hit = a.find(x => x.roster_position.position === p); if (hit) hit.roster_position.count++; else a.push({ roster_position: { position: p, count: 1 } }); return a; }, []);
+  const stat = (id, abbr, extra) => ({ stat: { stat_id: id, display_name: abbr, enabled: '1', ...extra } });
+  const catLeague = { key: '466.l.1111', name: 'Showtime Test', teams: 12, scoringType: 'head', rosterPositions: roster,
+    settings: { scoring_type: 'head', draft_time: '1792364400', draft_pick_time: '60', max_weekly_adds: '4', uses_playoff: '1', playoff_start_week: '20', num_playoff_teams: '6' },
+    statCategories: { stats: [stat(9004003, 'FGM/A', { is_only_display_stat: '1' }), stat(5, 'FG%'), stat(8, 'FT%'), stat(10, '3PTM'), stat(12, 'PTS'), stat(15, 'REB'), stat(16, 'AST'), stat(17, 'ST'), stat(18, 'BLK'), stat(19, 'TO')] },
+    meta: { game_code: 'nba', season: '2026' }, platformEligibility: { 'tyrese maxey': 'PG/SG' } };
+  const built = JSON.parse(ev(`JSON.stringify(yahooNbaProfileFromSettings(${JSON.stringify(catLeague)}))`));
+  ok &= check('Yahoo NBA import reads a categories league from its own settings', () =>
+    [built.profile.sport, built.profile.scoringMode, built.profile.categoryStats.player.join(','), JSON.stringify(built.profile.starters), built.profile.rounds, built.profile.irSlots, built.profile.maxAcquisitionsPerWeek, built.warnings.length].join('|'),
+    'nba|categories|FG%,FT%,3PM,PTS,REB,AST,STL,BLK,TO|{"PG":1,"SG":1,"G":1,"SF":1,"PF":1,"F":1,"C":2,"UTIL":2}|13|3|4|0');
+  ok &= check('Yahoo NBA import labels the draft time in Pacific', () => built.profile.draftDateLabel, v => /PT · 60 sec\/pick$/.test(v));
+  const ptsLeague = { ...catLeague, key: '466.l.2222', scoringType: 'headpoint', settings: { scoring_type: 'headpoint' },
+    statModifiers: { stats: [{ stat: { stat_id: 12, value: '1' } }, { stat: { stat_id: 15, value: '1.2' } }, { stat: { stat_id: 16, value: '1.5' } }, { stat: { stat_id: 17, value: '3' } }, { stat: { stat_id: 18, value: '3' } }, { stat: { stat_id: 19, value: '-1' } }] } };
+  ok &= check('Yahoo NBA import reads a points league\'s modifiers', () =>
+    ev(`(function(){const b=yahooNbaProfileFromSettings(${JSON.stringify(ptsLeague)});return b.profile.scoringMode+'|'+JSON.stringify(b.profile.scoring)+'|'+b.profile.scoringLabel;})()`),
+    'points|{"pts":1,"reb":1.2,"ast":1.5,"stl":3,"blk":3,"to":-1}|H2H Points');
+  ok &= check('Yahoo import uses real team names once Yahoo sets the draft order', () => ev(`(function(){
+    const teams=[1,2,3].map(i=>({key:'t'+i,name:'Team '+String.fromCharCode(64+i),draftPosition:4-i,mine:i===2}));
+    const o=yahooImportOwners(teams,3,1), fallback=yahooImportOwners([],3,2);
+    return o.owners.join(',')+'|'+o.meOwner+'|'+o.mySlot+'|'+fallback.owners.join(',');
+  })()`), 'Team C,Team B,Team A|Team B|2|Team 1,Me,Team 3');
+  ok &= check('Yahoo listing offers NBA', () => [...w.document.getElementById('yahooGameSelect').options].map(o => o.value).join(','), 'nba,nhl,nfl');
+  // One click per league: List my leagues, then Add to Draft Lab.
+  const prevFetch = w.fetch, before = ev('CURRENT_LEAGUE_ID');
+  const oneClick = { ...catLeague, key: '466.l.3333', name: 'One Click', teamList: [] };
+  w.fetch = async (url, opts) => {
+    const u = String(url);
+    if (u.startsWith('/api/yahoo/leagues')) return { ok: true, json: async () => ({ leagues: [{ key: '466.l.3333', name: 'One Click', season: '2026' }], raw: {} }) };
+    if (u.startsWith('/api/yahoo/league-settings')) return { ok: true, json: async () => oneClick };
+    if (u === '/api/leagues' && opts && opts.method === 'POST') { const b = JSON.parse(opts.body); return { ok: true, json: async () => ({ ...b, id: 'one-click' }) }; }
+    return prevFetch(url, opts);
+  };
+  w.document.getElementById('yahooGameSelect').value = 'nba';
+  await ev('listYahooLeagues()');
+  const addBtn = () => [...w.document.querySelectorAll('#yahooLeagueList button')];
+  ok &= check('listed Yahoo leagues each get an Add to Draft Lab button', () => addBtn().map(b => b.textContent).join(','), 'Add to Draft Lab');
+  addBtn()[0].click();
+  await new Promise(r => setTimeout(r, 400));
+  ok &= check('Add to Draft Lab creates the NBA profile from Yahoo settings and opens it', () =>
+    ev('CURRENT_LEAGUE_ID+":"+SPORT.id+":"+LEAGUE.scoringMode+":"+mySlot') + ':' + addBtn().map(b => b.textContent).join(','), 'one-click:nba:categories:1:Open');
+  w.fetch = prevFetch;
+  ev(`delete LEAGUES['one-click'];switchLeague(${JSON.stringify(before)})`);
+  await new Promise(r => setTimeout(r, 300));
+}
+// ---- the user's Yahoo NBA leagues, read from Yahoo on 2026-10-17 ----
+ev('switchLeague("yahoo-showtime-league")');
+await new Promise(r => setTimeout(r, 300));
+ok &= check('Showtime: 9-cat H2H, no C slot (4 Util), 13 rounds, 2 IL, Yahoo key', () =>
+  slots() + ':' + ev('LEAGUE.scoringMode+":"+LEAGUE.rounds+"/"+LEAGUE.irSlots+":"+LEAGUES[CURRENT_LEAGUE_ID].yahooLeagueKey'),
+  'PG,SG,G,SF,PF,F,UTIL,UTIL,UTIL,UTIL:categories:13/2:478.l.42091');
+ok &= check('Showtime: real teams in Yahoo\'s draft order, the user picking 4th', () =>
+  ev('OWNERS.length+":"+mySlot+":"+ME_OWNER+":"+SLOT_OWNER[1]'), '12:4:Stone Cold Reaves Austin 🍻:SHEED');
+ok &= check('Showtime: a pure centre still starts, at Util', () =>
+  ev('rosterEligiblePositions(findPlayer("Rudy Gobert")).join("/")+":"+posCell(findPlayer("Rudy Gobert")).replace(/<[^>]+>/g,"")'), 'UTIL:UTIL');
+ok &= check('a full 156-pick Showtime mock fills every team\'s ten starting slots', () => ev(`(function(){
+  resetDraft();
+  for(let ov=1;ov<=totalPicks;ov++)rivalPick(ov,0.5);
+  if(picks.length!==156) return 'picks '+picks.length;
+  const short=[];
+  for(let slot=1;slot<=LEAGUE.teams;slot++){
+    const fit=slotRosterPlayers(rosterOf(slot),LEAGUE.starters);
+    if(fit.starterSlots.some(s=>!s.player)) short.push(slot);
+  }
+  resetDraft();
+  return short.length?'short: '+short.join(','):true;
+})()`), true);
+ev('switchLeague("yahoo-exhibit-10")');
+await new Promise(r => setTimeout(r, 300));
+ok &= check('Exhibit 10: 12 teams, 9-cat H2H, one C and 3 Util, generic board until Yahoo sets the order', () =>
+  slots() + ':' + ev('LEAGUE.teams+":"+LEAGUE.scoringMode+":"+mySlot+":"+ME_OWNER'), 'PG,SG,G,SF,PF,F,C,UTIL,UTIL,UTIL:12:categories:1:Me');
+ev('switchLeague("yahoo-prize-roto-252068")');
+await new Promise(r => setTimeout(r, 300));
+ok &= check('Yahoo Prize Roto 252068: 9-cat roto, 82-game cap, Yahoo default roster, generic board', () =>
+  slots() + ':' + ev('LEAGUE.scoringMode+":"+LEAGUE.maxGamesPlayed+":"+LEAGUE.rounds+"/"+LEAGUE.irSlots+":"+mySlot+":"+LEAGUES[CURRENT_LEAGUE_ID].yahooLeagueKey'),
+  'PG,SG,G,SF,PF,F,C,C,UTIL,UTIL:roto:82:13/3:1:478.l.252068');
+ev('switchLeague("yahoo-exhibit-10")');
+await new Promise(r => setTimeout(r, 300));
+ok &= check('Exhibit 10: Yahoo fills positions the pool lacks', () => ev('eligiblePositions(findPlayer("Mason Plumlee")).join("/")'), 'C');
+ev('switchLeague("sleeper-nba-lock-in")');
+await new Promise(r => setTimeout(r, 300));
+ok &= check('Sleeper Lock-In working roster: 9 starters', slots, 'PG,SG,G,SF,PF,F,C,UTIL,UTIL');
+ok &= check('Sleeper Lock-In working roster: 6 bench and 1 IR', 'LEAGUE.rounds+":"+LEAGUE.rosterSize+":"+LEAGUE.irSlots', '15:15:1');
+ev('switchLeague("yahoo-nba-public-points")');
+await new Promise(r => setTimeout(r, 300));
+ok &= check('saving the NBA profile from the Leagues form keeps its lineup', () => ev(`(function(){
+  if(!el('lgStartersRow')) return 'no Leagues tab';
+  const sorted=o=>JSON.stringify(Object.keys(o).sort().map(k=>[k,o[k]]));
+  loadLeagueIntoForm('yahoo-nba-public-points');
+  const got=collectLeagueForm().starters, want=LEAGUES['yahoo-nba-public-points'].starters;
+  return sorted(got)===sorted(want) || JSON.stringify(got);
+})()`), true);
+ok &= check('the Leagues form keeps a Fantrax hockey F lineup too', () => ev(`(function(){
+  const sorted=o=>Object.keys(o).sort().map(k=>k+o[k]).join(',');
+  loadLeagueIntoForm('fantrax-nhl-weekly-points');
+  const got=collectLeagueForm().starters;
+  loadLeagueIntoForm('aeo-keepers');
+  const nfl=collectLeagueForm().starters;
+  return sorted(got)+' '+sorted(nfl);
+})()`), 'D3,F5,G2 DST1,FLEX1,K1,QB1,RB2,TE1,WR3');
+w.document.getElementById('draftSlotInput').value = '1';
+await ev('setNhlDraftSlot()');
+ev('switchLeague("fantrax-nhl-weekly-points")');
+await new Promise(r => setTimeout(r, 300));
+ok &= check('hockey F still means any forward after visiting NBA', () =>
+  ev('playerFillsPos(findPlayer("Connor McDavid"),"F")') && /class="pos F">F</.test(ev('posCell(findPlayer("Connor McDavid"))')) && slots() === 'F,F,F,F,F,D,D,D,G,G', true);
 ev('switchLeague("aeo-keepers")');
 await new Promise(r => setTimeout(r, 400));
 ok &= check('football unaffected after switching back', () => ev('SPORT.id') + ' ' + slots(), 'nfl QB,RB,RB,WR,WR,WR,TE,K,DST,FLEX');
 ok &= check('radar tab hidden for football', () => w.document.querySelector('nav button[data-view="radar"]').style.display, 'none');
+ok &= check('player ranker is available for NFL', () => w.document.querySelector('nav button[data-view="ranker"]').dataset.available, 'true');
+await ev('loadRanker()');
+ok &= check('ranker renders a binary matchup', () => w.document.getElementById('rankerLeft').textContent && w.document.getElementById('rankerRight').textContent, v => !!v);
+ok &= check('ranker displays available player headshots', () => w.document.querySelectorAll('.ranker-headshot').length, v => v > 0);
+ok &= check('ranker labels contexts with quick visual cues', () => [...w.document.getElementById('rankerDecision').options].map(x=>x.textContent).join('|'), v => v.includes('⭐') && v.includes('🔁'));
+w.document.getElementById('rankerDecision').value = 'trade';
+w.document.getElementById('rankerTimeframe').value = 'long_term';
+w.document.getElementById('rankerWindow').value = 'rebuilding';
+w.document.getElementById('rankerFormat').value = 'dynasty';
+await ev('rankerChoose("left")');
+ok &= check('ranker persists a comparison event with scenario context', () => JSON.stringify(rankingEvents[0]?.context), '{"decision":"trade","timeframe":"long_term","teamWindow":"rebuilding","format":"dynasty"}');
+ok &= check('ranker derives a one-dimensional board', () => w.document.querySelectorAll('#rankerBoard tr').length, v => v >= 2);
+await ev('undoRanker()');
+ok &= check('ranker can undo its latest comparison', () => ev('RANKER_EVENTS.length'), 0);
 ok &= check('no errors after all the switching', () => errors.slice(0, 3).join(' | '), v => v === '');
+
+ev(`renderScheduleWaiverReport({planner:'schedule',plannerVersion:2,sport:'nhl',window:{start:'2026-10-12',end:'2026-10-18'},lineupPeriod:'daily',scheduleSource:'fixture',rosterDays:[{date:'2026-10-12',started:1,assignments:[{slot:'RW',player:'Josh Doan'}],benched:[],openSlots:['C']}],rosterOpportunity:[{name:'Josh Doan',pos:'RW/LW',dropClass:'replaceable',scheduledDates:['2026-10-12','2026-10-13'],scheduledGames:2,usableGames:1,usableDates:['2026-10-12'],contingentDates:['2026-10-13'],contingentGames:1,contingentCredit:0.1,firstUsableDate:'2026-10-12',lastUsableDate:'2026-10-12'}],dropCandidates:[],recommendations:[{name:'Sidney Crosby',pos:'C',team:'PIT',lane:'core_add',targetClass:'core_add',scheduledGames:0,usableGames:0,usableDates:[],netGames:null,dropResolved:false,reasons:['Long-term priority'],claimAction:'pass'},{name:'Igor Shesterkin',pos:'G',team:'NYR',lane:'excluded',targetClass:'streamer',scheduledGames:3,usableGames:0,usableDates:[],netGames:null,reasons:['Season-ending absence'],claimAction:'pass',injurySource:'https://www.nhl.com/news/new-york-rangers-goalie-igor-shesterkin-out-for-season'}]})`);
+ok &= check('roster-first report exposes the actual position assignment', () => w.document.getElementById('waiverRosterCoverage').textContent.includes('RW: Josh Doan'), true);
+ok &= check('backup credit remains separate from starts', () => w.document.getElementById('waiverRosterCoverage').textContent.includes('provisional backup credit 0.1'), true);
+ok &= check('long-term adds remain above excluded injuries', () => {const text=w.document.getElementById('faabResults').textContent;return text.indexOf('Sidney Crosby')<text.indexOf('Igor Shesterkin');}, true);
+ok &= check('unresolved cut is not labeled zero net games', () => w.document.getElementById('faabResults').textContent.includes('Net games unresolved'), true);
+ok &= check('excluded injury cannot create a claim ticket', () => {const row=[...w.document.querySelectorAll('#faabResults tr')].find(r=>r.textContent.includes('Igor Shesterkin'));return row&&!row.querySelector('[data-create-ticket]')&&row.textContent.includes('Do not claim');}, true);
+
+// Final Game of Zones is a category-native auction; detailed migration and
+// budget conservation checks live in game-of-zones.test.mjs.
+ev('switchLeague("game-of-zones-2026")');
+await new Promise(r=>setTimeout(r,350));
+ok &= check('Game of Zones final categories and roster',()=>ev('[LEAGUE.teams,LEAGUE.auctionBudget,LEAGUE.rosterSize,LEAGUE.irSlots,Object.values(LEAGUE.starters).reduce((a,b)=>a+b,0),LEAGUE.categoryWeights.TO].join(",")'),'6,200,18,2,10,0.25');
+ok &= check('all 61 final keepers resolve','KEEPERS.length===61&&KEEPERS.every(k=>!!findPlayer(k.name))',true);
+ok &= check('all six final budgets',()=>ev('OWNERS.map(o=>{const s=auctionTeamState(OWNER_SLOT[o]);return [s.used,s.keeperSpend,s.left,s.open,s.maxBid].join("/")}).join(";")'),'8/101/99/10/90;11/141/59/7/53;8/152/48/10/39;14/130/70/4/67;7/92/108/11/98;13/143/57/5/53');
+ok &= check('Cade ranks above Giannis with FT fully counted','findPlayer("Cade Cunningham").categoryValue>findPlayer("Giannis Antetokounmpo").categoryValue&&nbaCatWeight("FT%")===1',true);
+ok &= check('no errors in NBA auction',()=>errors.slice(0,3).join(' | '),'');
 
 console.log(ok ? '\nALL CHECKS PASSED' : '\nSOME CHECKS FAILED');
 process.exit(ok ? 0 : 1);
+
