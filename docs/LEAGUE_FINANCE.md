@@ -4,9 +4,9 @@ Open **Commissioner → Members & dues** as the signed-in Draft Lab administrato
 
 ## Record a balance or payment
 
-1. Add a participant with a stable ID. Use aliases and a separately identified collection contact when needed. Participants who share a name keep separate records.
+1. Add participants individually or use **Quick-add people** (paste one person per line as `Name` or `Name, aliases, contact` — tab-separated paste from Google Sheets works too). Matching names are flagged for review and never merged automatically. Use aliases and a separately identified collection contact when needed.
 2. Add the league season with a commissioner, personal, or both role. Link the existing Draft Lab profile if available. In Team mappings, load names from the selected profile or its saved Yahoo snapshot, then choose the participant. Use the full platform league and team key where available.
-3. Record each gross amount as an obligation. Use Review when the participant, league, amount, or source needs confirmation. Confirm the obligation before posting a settlement.
+3. Record each gross amount as an obligation — individually or with **Quick-add league dues** (pick a league, set a default dollar amount, check participants with **Select missing** / **Select all**, tweak any exceptions, and save in one batch). Use Review when the participant, league, amount, or source needs confirmation. Confirm the obligation before posting a settlement.
 4. Record one transaction for each transfer or settlement. Allocate it to one or more obligations. Cash may stay partially or fully unallocated. Give the allocation context in Notes when somebody pays or receives cash for another participant.
 5. For a reciprocal offset, use equal incoming and outgoing allocations. Use Withholding for league dues deducted from a winner’s award in the same league, and record the reason. Use Proposed while approval is pending.
 

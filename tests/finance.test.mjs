@@ -146,18 +146,65 @@ assert.equal(history.events.length, 1);
 assert.equal(history.events[0].mode, 'import');
 
 const dom = new JSDOM('<div id="finance"></div>');
+dom.window.Element.prototype.scrollIntoView = () => {};
 const previousFetch = globalThis.fetch;
 globalThis.document = dom.window.document;
-globalThis.fetch = path => call(path.slice('/api/finance'.length), { headers });
+globalThis.fetch = (path, init = {}) => {
+  const merged = new Headers(headers);
+  for (const [k, v] of Object.entries(init.headers || {})) merged.set(k, v);
+  return call(path.slice('/api/finance'.length), {
+    method: init.method || 'GET',
+    body: init.body,
+    headers: merged,
+  });
+};
 try {
   const root = document.getElementById('finance');
-  await mountLeagueFinance(root, { headers: () => ({}) }).load();
+  await mountLeagueFinance(root, { headers: () => ({}), currentLeague: () => null }).load();
   assert.match(root.textContent, /Dues after proposed settlements/);
   const view = root.querySelector('select');
   view.value = 'portfolio';
   view.dispatchEvent(new dom.window.Event('change'));
   assert.match(root.textContent, /Net profit/);
   assert.match(root.textContent, /150%/);
+
+  // Quick-add people: flags existing name without auto-merging, saves batch in one request.
+  view.value = 'participants';
+  view.dispatchEvent(new dom.window.Event('change'));
+  const quickPeopleBtn = [...root.querySelectorAll('button')].find(b => b.textContent === 'Quick-add people');
+  quickPeopleBtn.click();
+  root.querySelector('textarea').value = 'name\taliases\tcontact\nAlex\tThird Alex\t\nSam Smith, Sammy, sam@example.test';
+  [...root.querySelectorAll('button')].find(b => b.textContent === 'Preview rows').click();
+  assert.match(root.textContent, /Matches existing name/);
+  assert.match(root.textContent, /Add 2 people/);
+  root.querySelector('form').dispatchEvent(new dom.window.Event('submit', { cancelable: true }));
+  await new Promise(r => setTimeout(r, 30));
+  assert.match(root.textContent, /Sam Smith/);
+  assert.equal((await (await call('', { headers })).json()).data.participants.length, fixture.participants.length + 2);
+
+  // Quick-add league dues: detects already-recorded obligations and saves missing rows in one batch.
+  view.value = 'obligations';
+  view.dispatchEvent(new dom.window.Event('change'));
+  const quickDuesBtn = [...root.querySelectorAll('button')].find(b => b.textContent === 'Quick-add league dues');
+  quickDuesBtn.click();
+  const targetLeague = root.querySelector('select[aria-label="Target league"]');
+  targetLeague.value = 'league-c';
+  targetLeague.dispatchEvent(new dom.window.Event('change'));
+  const defaultAmt = root.querySelector('input[aria-label="Default amount"]');
+  defaultAmt.value = '75.00';
+  [...root.querySelectorAll('button')].find(b => b.textContent === 'Select missing').click();
+  assert.match(root.textContent, /Already recorded/);
+  assert.match(root.textContent, /Add 6 obligations/);
+  root.querySelector('form').dispatchEvent(new dom.window.Event('submit', { cancelable: true }));
+  await new Promise(r => setTimeout(r, 30));
+  assert.equal((await (await call('', { headers })).json()).data.obligations.length, fixture.obligations.length + 6);
+
+  // Import/export view exposes blank CSV template button and format reference.
+  view.value = 'transfer';
+  view.dispatchEvent(new dom.window.Event('change'));
+  assert.match(root.textContent, /Download blank CSV template/);
+  assert.match(root.textContent, /CSV format reference/);
+  assert.match(root.textContent, /commissioner_dues/);
 } finally {
   delete globalThis.document;
   globalThis.fetch = previousFetch;
