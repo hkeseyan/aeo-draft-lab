@@ -921,7 +921,7 @@
     </div>
     <div class="card">
       <h2>Yahoo leagues</h2>
-      <p class="small muted">Add a Yahoo league in three steps. <b>1.</b> <b>Connect Yahoo account</b> (once; approve in the tab that opens). <b>2.</b> Pick the sport and click <b>List my leagues</b>. <b>3.</b> Click <b>Add to Draft Lab</b> next to the league. Draft Lab reads its roster, scoring and draft time from Yahoo and opens it. If Yahoo hasn't set the draft order yet, set your seat with <b>My slot</b> in the Draft Room.</p>
+      <p class="small muted">Add a Yahoo league in three steps. <b>1.</b> <b>Connect Yahoo account</b> (once; approve in the tab that opens). <b>2.</b> Pick the sport and click <b>List my leagues</b>. <b>3.</b> Click <b>Add to Draft Lab</b> next to the league. Draft Lab reads its roster, scoring and draft time from Yahoo and opens it. If Yahoo hasn't set the draft order yet, set your seat with <b>My slot</b> in the Draft Room (football: edit the draft order in the profile form below).</p>
       <div class="row">
         <button class="btn ghost" id="yahooConnectBtn">Connect Yahoo account</button>
         <label class="small">Sport <select id="yahooGameSelect"><option value="nba">NBA</option><option value="nhl">NHL</option><option value="nfl">NFL</option></select></label>
@@ -7208,14 +7208,14 @@ async function listYahooLeagues(){
       const sel=el('yahooLeagueSelect');
       sel.innerHTML='';
       data.leagues.forEach(l=>{const o=document.createElement('option');o.value=l.key;o.textContent=l.name+' ('+l.key+')';sel.appendChild(o);});
-      yahooListed=data.leagues;renderYahooLeagueList();
+      yahooListed=data.leagues;yahooListedGame=game;renderYahooLeagueList();
     } else {
       el('yahooStatus').textContent='Connected, but the response shape didn\'t match what we expected — raw JSON below for review.';
     }
     el('yahooRaw').textContent=JSON.stringify(data.raw,null,1);
   }catch(e){ el('yahooStatus').textContent='⚠ '+e.message; }
 }
-let yahooCompared=null, yahooListed=[];
+let yahooCompared=null, yahooListed=[], yahooListedGame='';
 // One row per listed Yahoo league: Add to Draft Lab, or Open once it is in.
 function renderYahooLeagueList(){
   const box=el('yahooLeagueList');if(!box)return;
@@ -7229,6 +7229,15 @@ function renderYahooLeagueList(){
     btn.onclick=()=>have?switchLeague(have.id):addYahooLeague(l.key);
     row.append(label,btn);
     if(have){const note=document.createElement('span');note.className='muted';note.textContent='in Draft Lab as '+have.name;row.appendChild(note);}
+    // A built-in football profile knows only the Yahoo league id. Offer it first,
+    // with a fresh import beside it; the import never overwrites it.
+    const builtIn=!have&&yahooListedGame==='nfl'&&Object.values(LEAGUES).find(p=>!p.yahooLeagueKey&&(p.sport||'nfl')==='nfl'&&p.yahooLeagueId&&String(l.key).endsWith('.l.'+p.yahooLeagueId));
+    if(builtIn){
+      btn.className='btn ghost';btn.textContent='Open';btn.onclick=()=>switchLeague(builtIn.id);
+      const copy=document.createElement('button');copy.className='btn ghost';copy.textContent='Import a fresh copy';copy.onclick=()=>addYahooLeague(l.key);
+      const note=document.createElement('span');note.className='muted';note.textContent='in Draft Lab as '+builtIn.name;
+      row.append(copy,note);
+    }
     box.appendChild(row);
   });
   if(!yahooListed.length)box.textContent='No leagues found for this sport.';
@@ -7320,6 +7329,116 @@ function yahooNbaProfileFromSettings(data){
   if(Object.keys(elig).length)profile.platformEligibility={yahoo:elig};
   return {profile,summary:profile.name+' · '+profile.teams+' teams · '+profile.scoringLabel+' · '+rosterText+' + '+bench+' BN + '+ir+' IL · '+profile.draftType+' · '+profile.draftDateLabel,warnings};
 }
+// Yahoo football, from the league's own roster slots and settings. Rankings and
+// projections are not rescored to the league, which the warnings say.
+const YAHOO_NFL_SLOTS={QB:'QB',RB:'RB',WR:'WR',TE:'TE',K:'K',DEF:'DST'};
+const YAHOO_NFL_FLEX={'W/R/T':['RB','WR','TE'],'W/R':['RB','WR'],'W/T':['WR','TE']};
+// The deeper of the two embedded football pools, without the auction dollar
+// columns, which belong to the league they were gathered in.
+function yahooNflPoolCsv(){return PLAYERS_CSV_FANTASTIC.trim().split('\n').map(l=>l.split(',').slice(0,11).join(',')).join('\n');}
+function yahooNflProfileFromSettings(data){
+  const s=data.settings||{}, meta=data.meta||{}, warnings=[];
+  const rosterRows=(Array.isArray(data.rosterPositions)?data.rosterPositions:Object.values(data.rosterPositions||{}))
+    .map(x=>x&&x.roster_position||x).filter(x=>x&&x.position);
+  const starters={}, flex=new Set();let bench=0,ir=0;
+  rosterRows.forEach(x=>{
+    const pos=String(x.position).toUpperCase(), n=Number(x.count)||0;
+    if(!n||pos==='NA')return;
+    if(pos==='BN')bench+=n;
+    else if(/^IR/.test(pos))ir+=n;
+    else if(YAHOO_NFL_SLOTS[pos])starters[YAHOO_NFL_SLOTS[pos]]=(starters[YAHOO_NFL_SLOTS[pos]]||0)+n;
+    else if(YAHOO_NFL_FLEX[pos]){starters.FLEX=(starters.FLEX||0)+n;YAHOO_NFL_FLEX[pos].forEach(p=>flex.add(p));}
+    else if(pos==='Q/W/R/T')starters.SUPERFLEX=(starters.SUPERFLEX||0)+n;
+    else warnings.push('roster slot '+x.position+' is not modelled');
+  });
+  const starterCount=Object.values(starters).reduce((a,b)=>a+b,0);
+  if(!starterCount)warnings.push('Yahoo roster positions could not be read');
+  if(new Set(rosterRows.map(x=>String(x.position).toUpperCase()).filter(p=>YAHOO_NFL_FLEX[p])).size>1)warnings.push('the flex slots differ; each is treated as '+[...flex].join('/'));
+  const superflex=!!starters.SUPERFLEX||starters.QB>1;
+  // Yahoo leaves a stat out of the modifiers when it scores nothing.
+  const names=new Map(yahooStatRows(data.statCategories).map(st=>[String(st.stat_id),String(st.name||'').toLowerCase()]));
+  const points={};
+  yahooStatRows(data.statModifiers).forEach(st=>{points[names.get(String(st.stat_id))]=Number(st.value);});
+  const read=Object.keys(points).some(Boolean);
+  const rec=points.receptions||0, passTd=points['passing touchdowns'];
+  const scoringLabel=read?(rec===1?'Full PPR':rec===0.5?'Half-PPR':rec===0?'Standard':rec+' per reception')+(passTd!=null?' · '+passTd+'-pt pass TD':''):'Check Yahoo scoring';
+  if(!read)warnings.push('Yahoo scoring could not be read');
+  const auction=String(s.is_auction_draft)==='1';
+  const draftAt=Number(s.draft_time)>0?new Date(Number(s.draft_time)*1000):null;
+  const profile={sport:'nfl',platform:'yahoo',leagueType:'redraft',superflex,officialDraft:false,
+    name:data.name||'Yahoo football league',yahooLeagueKey:data.key,yahooLeagueId:String(data.key||'').split('.l.')[1]||'',yahooLeagueUrl:meta.url||'',
+    draftType:auction?'auction':'snake',keeperCostType:auction?'dollar':'round',teams:Number(data.teams)||12,
+    rounds:starterCount+bench,rosterSize:starterCount+bench,irSlots:ir,
+    starters,flexEligible:flex.size?[...flex]:['RB','WR','TE'],scoringLabel,keeperDeadlineLabel:'—',
+    draftDateLabel:draftAt?draftAt.toLocaleString('en-US',{timeZone:'America/Los_Angeles',weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+' PT':'Check Yahoo draft room',
+    rostersRaw:'',playersCsv:yahooNflPoolCsv()};
+  if(superflex)profile.superflexAdpOverrides=LEAGUES_DEFAULT['aeok-auction'].superflexAdpOverrides;
+  if(auction){
+    const team=(data.teamList||[]).find(t=>t.mine&&t.budget)||(data.teamList||[]).find(t=>t.budget);
+    profile.auctionBudget=team?team.budget:200;profile.minBid=1;
+    if(!team)warnings.push('auction budget not reported; assumed $200');
+  }
+  const slotNames={DST:'DEF',SUPERFLEX:'SFLEX'};
+  const rosterText=Object.entries(starters).map(([k,v])=>(v>1?v+' ':'')+(slotNames[k]||k)).join(', ');
+  profile.assumptions=[
+    'Imported from Yahoo league '+data.key+(meta.season?' ('+meta.season+')':'')+' on '+new Date().toISOString().slice(0,10)+'. '+profile.teams+' teams; '+profile.draftType+' draft.',
+    'Roster: '+rosterText+'; '+bench+' bench; '+ir+' IR. '+scoringLabel+'.',
+    'Rankings, ADP and projections are the app’s 2026 half-PPR preseason pool; they are not rescored to this league’s scoring.'
+  ];
+  warnings.push('rankings and projections are the 2026 half-PPR pool, not rescored to this league');
+  return {profile,summary:profile.name+' · '+profile.teams+' teams · '+scoringLabel+' · '+rosterText+' + '+bench+' BN + '+ir+' IR · '+profile.draftType,warnings};
+}
+// Current rosters, draft rounds and keeper flags for an imported football league.
+// Returns the teams with their draft order filled in and a rosterText builder.
+async function yahooNflBoard(key,teamList,slot){
+  const get=async path=>{const r=await fetch(path+'?key='+encodeURIComponent(key));const d=await r.json();if(!r.ok)throw new Error(d.error||('HTTP '+r.status));return d;};
+  const notes=[];
+  const [rosters,draft]=await Promise.all([
+    get('/api/yahoo/league-rosters').catch(e=>{notes.push('rosters were not imported ('+e.message+')');return null;}),
+    get('/api/yahoo/draft-results').catch(e=>{notes.push('draft results were not read ('+e.message+')');return null;})]);
+  const results=(draft&&draft.results)||[];
+  // Team names go into the page and into '|'-separated roster lines.
+  const seen=new Set();
+  const teams=teamList.map(t=>{
+    const base=String(t.name||'').replace(/[<>|]/g,'').trim()||'Team';
+    let name=base;for(let i=2;seen.has(name);i++)name=base+' ('+i+')';
+    seen.add(name);return {...t,name};
+  });
+  const complete=list=>list.every(p=>p>=1&&p<=teams.length)&&new Set(list).size===teams.length;
+  if(!complete(teams.map(t=>t.draftPosition))){
+    const first=teams.map(t=>(results.find(r=>r.teamKey===t.key&&r.round===1)||{}).pick);
+    if(complete(first))teams.forEach((t,i)=>t.draftPosition=first[i]);
+    else{
+      // No order yet: keep real names so rosters still line up, you in your slot.
+      const mine=teams.find(t=>t.mine), others=teams.filter(t=>t!==mine);
+      teams.forEach(t=>t.draftPosition=null);
+      if(mine)mine.draftPosition=slot;
+      let next=1;others.forEach(t=>{while(mine&&next===slot)next++;t.draftPosition=next++;});
+      notes.push('Yahoo has no draft order, so set it on the Leagues tab');
+    }
+  }
+  if(!teams.length)notes.push('Yahoo returned no team list, so rosters were not imported');
+  const pool=parsePoolDefenses(yahooNflPoolCsv());
+  const drafted=new Map(results.map(r=>[r.playerKey,r]));
+  const lines=[];
+  ((rosters&&rosters.teams)||[]).forEach(team=>{
+    const owner=(teams.find(t=>t.key===team.id)||{}).name;if(!owner)return;
+    team.players.forEach(p=>{
+      const code=String(p.team||'').toUpperCase();
+      // Yahoo names a defence by its city alone; the pool uses the full name.
+      const name=String(p.pos==='DEF'&&pool[{JAX:'JAC',WSH:'WAS'}[code]||code]||p.name).replace(/[<>|]/g,'');
+      const d=drafted.get(p.player_key);
+      const got=!d?'FA':d.cost!=null?'$'+d.cost:d.round||'FA';
+      lines.push(`${owner}|${name}|${got}|NONE`);
+    });
+  });
+  return {teams,rostersRaw:lines.join('\n'),keepers:results.filter(r=>r.keeper).length,notes};
+}
+function parsePoolDefenses(csv){
+  const out={};
+  csv.split('\n').forEach(l=>{const c=l.split(',');if(c[1]==='DEF'||c[1]==='DST')out[c[2]]=c[0];});
+  return out;
+}
 async function compareYahooSettings(){
   const key=el('yahooLeagueSelect').value;
   if(!key){el('yahooStatus').textContent='List your leagues, then select one.';return;}
@@ -7329,9 +7448,10 @@ async function compareYahooSettings(){
     const r=await fetch('/api/yahoo/league-settings?key='+encodeURIComponent(key));
     const data=await r.json();
     if(!r.ok)throw new Error(data.error||('HTTP '+r.status));
-    if(((data.meta&&data.meta.game_code)||el('yahooGameSelect').value)==='nba'){
-      const built=yahooNbaProfileFromSettings(data);
-      yahooCompared={key,name:built.profile.name,teams:built.profile.teams,profile:built.profile,teamList:data.teamList||[]};
+    const game=(data.meta&&data.meta.game_code)||el('yahooGameSelect').value;
+    if(game==='nba'||game==='nfl'){
+      const built=game==='nba'?yahooNbaProfileFromSettings(data):yahooNflProfileFromSettings(data);
+      yahooCompared={key,name:built.profile.name,teams:built.profile.teams,profile:built.profile,teamList:data.teamList||[],warnings:built.warnings};
       el('yahooStatus').textContent=built.summary+(built.warnings.length?' · ⚠ '+built.warnings.join('; '):'')+'. Enter your draft slot and create the profile.';
       el('yahooImportBtn').disabled=false;
       el('yahooRaw').textContent=JSON.stringify({teamList:data.teamList,settings:data.settings},null,2);
@@ -7425,14 +7545,29 @@ async function importYahooProfile(slotOverride){
   if(!Number.isInteger(slot)||slot<1||slot>teamCount){el('yahooStatus').textContent='Enter your draft slot from 1 to '+teamCount+'.';return;}
   const existing=Object.values(LEAGUES).find(p=>p.yahooLeagueKey===yahooCompared.key);
   if(existing){switchLeague(existing.id);el('yahooStatus').textContent='This Yahoo league is already in Draft Lab; switched to it.';return;}
-  const body={...built,...yahooImportOwners(yahooCompared.teamList,teamCount,slot)};
   try{
     el('yahooStatus').textContent='Creating profile…';
+    let teamList=yahooCompared.teamList, extra={}, board=null;
+    if(built.sport==='nfl'){
+      board=await yahooNflBoard(yahooCompared.key,teamList,slot);
+      teamList=board.teams;
+      extra={rostersRaw:board.rostersRaw,leagueType:board.keepers?'keeper':'redraft'};
+      if(Object.values(LEAGUES).some(p=>p.name===built.name))extra.name=built.name+' (Yahoo)';
+    }
+    const body={...built,...extra,...yahooImportOwners(teamList,teamCount,slot)};
     const r=await fetch('/api/leagues',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const profile=await r.json();if(!r.ok)throw new Error(profile.error||('HTTP '+r.status));
     LEAGUES[profile.id]=profile;fillLeagueSelect();switchLeague(profile.id);
     const ordered=profile.meOwner&&profile.meOwner!=='Me';
-    el('yahooStatus').textContent=`✓ Added ${profile.name} and opened it. `+(ordered?`Yahoo's draft order is set: you are ${profile.meOwner}, pick ${profile.mySlot}.`:'Yahoo has not set the draft order yet: set your seat with My slot in the Draft Room.')+' Live pick sync is not yet implemented.';
+    if(board){
+      const names=board.rostersRaw?board.rostersRaw.split('\n').map(l=>l.split('|')[1]):[];
+      const unknown=names.filter(n=>!findPlayer(n)).length;
+      el('yahooStatus').textContent=`✓ Added ${profile.name} and opened it. ${names.length} rostered players imported${unknown?` (${unknown} not in the app's player pool)`:''}. `
+        +(board.keepers?`Yahoo marks ${board.keepers} keepers; set keeper costs in the roster box on the Leagues tab. `:'')
+        +(ordered?`You are ${profile.meOwner}, slot ${profile.mySlot}. `:'')
+        +'⚠ '+[...board.notes,...(yahooCompared.warnings||[])].join('; ')+'.';
+    }
+    else el('yahooStatus').textContent=`✓ Added ${profile.name} and opened it. `+(ordered?`Yahoo's draft order is set: you are ${profile.meOwner}, pick ${profile.mySlot}.`:'Yahoo has not set the draft order yet: set your seat with My slot in the Draft Room.')+' Live pick sync is not yet implemented.';
     el('yahooImportBtn').disabled=true;
   }catch(e){el('yahooStatus').textContent='⚠ '+e.message;}
 }

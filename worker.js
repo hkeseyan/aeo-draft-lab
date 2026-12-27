@@ -1265,6 +1265,17 @@ async function yahooDraftResultsSnapshot(env, kv, originUrl, profile, suppliedKe
   return { key, source: "Yahoo official draft results", fetchedAt: new Date().toISOString(), teams, results, pickOwners, keepers, count: results.length };
 }
 __name(yahooDraftResultsSnapshot, "yahooDraftResultsSnapshot");
+// Every team in a Yahoo league with its current roster.
+async function yahooTeamRosters(token, key, sport) {
+  const raw = await yahooJson(token, `league/${key}/teams`);
+  const meta = collectYahooEntities(raw, "team").filter(t => new RegExp('^'+key.replaceAll('.', '\\.')+'\\.t\\.\\d+$').test(t.team_key||''));
+  if (!meta.length || meta.length > 30) throw Error("Yahoo did not return a complete supported team list.");
+  return Promise.all(meta.map(async t => ({
+    id:t.team_key, name:t.name||t.team_key, mine:String(t.is_owned_by_current_login||'')==='1',
+    players:yahooPlayerRows(await yahooJson(token, `team/${t.team_key}/roster`), '', sport)
+  })));
+}
+__name(yahooTeamRosters, "yahooTeamRosters");
 function yahooStatCategoryRows(node) {
   if (!node || typeof node !== "object") return [];
   if (node.stat && typeof node.stat === "object") return [node.stat];
@@ -4124,14 +4135,21 @@ var worker_default = {
           if (!token) return J({ error: "Yahoo account not connected." }, 401);
           const key = await resolveYahooLeagueKey(token, profile);
           if (!/^\d+\.l\.\d+$/.test(key)) return J({ error: "invalid Yahoo league key" }, 400);
-          const raw = await yahooJson(token, `league/${key}/teams`);
-          const meta = collectYahooEntities(raw, "team").filter(t => new RegExp('^'+key.replaceAll('.', '\\.')+'\\.t\\.\\d+$').test(t.team_key||''));
-          if (!meta.length || meta.length > 30) throw Error("Yahoo did not return a complete supported team list.");
-          const teams = await Promise.all(meta.map(async t => ({
-            id:t.team_key, name:t.name||t.team_key, mine:String(t.is_owned_by_current_login||'')==='1',
-            players:yahooPlayerRows(await yahooJson(token, `team/${t.team_key}/roster`), '', profile.sport)
-          })));
+          const teams = await yahooTeamRosters(token, key, profile.sport);
           return J({key,source:'Yahoo current rosters',fetchedAt:new Date().toISOString(),teams});
+        } catch (e) { return J({ error: "Yahoo roster request failed: " + e.message }, 502); }
+      }
+      if (path === "/api/yahoo/league-rosters") {
+        // Rosters by league key, for a league that has no Draft Lab profile yet.
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        const key = url.searchParams.get("key") || "";
+        if (!/^\d+\.l\.\d+$/.test(key)) return J({ error: "invalid Yahoo league key" }, 400);
+        try {
+          const token = await getYahooAccessToken(env, kv, url);
+          if (!token) return J({ error: "Yahoo account not connected." }, 401);
+          return J({ key, teams: await yahooTeamRosters(token, key, "nfl") });
         } catch (e) { return J({ error: "Yahoo roster request failed: " + e.message }, 502); }
       }
       if (path === "/api/yahoo/draft-results") {
@@ -4312,7 +4330,7 @@ var worker_default = {
           try {
             teams = collectYahooEntities(await yahooJson(token, `league/${key}/teams`), "team")
               .filter((t) => t && t.team_key)
-              .map((t) => ({ key: t.team_key, name: t.name || "", draftPosition: Number(t.draft_position) || null, mine: String(t.is_owned_by_current_login || "") === "1" }));
+              .map((t) => ({ key: t.team_key, name: t.name || "", draftPosition: Number(t.draft_position) || null, mine: String(t.is_owned_by_current_login || "") === "1", ...(Number(t.auction_budget_total) ? { budget: Number(t.auction_budget_total) } : {}) }));
           } catch (teamErr) {}
           return J({ key, name: meta.name || "", teams: Number(meta.num_teams)||null, teamList: teams,
             meta: { game_code: meta.game_code || "", season: meta.season || "", url: meta.url || "", draft_status: meta.draft_status || "", start_date: meta.start_date || "", end_date: meta.end_date || "", start_week: meta.start_week || "", end_week: meta.end_week || "" },

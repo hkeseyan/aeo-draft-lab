@@ -1034,6 +1034,45 @@ ok &= check('all six final budgets',()=>ev('OWNERS.map(o=>{const s=auctionTeamSt
 ok &= check('Cade ranks above Giannis with FT fully counted','findPlayer("Cade Cunningham").categoryValue>findPlayer("Giannis Antetokounmpo").categoryValue&&nbaCatWeight("FT%")===1',true);
 ok &= check('no errors in NBA auction',()=>errors.slice(0,3).join(' | '),'');
 
+// Yahoo NFL: one click from the league list to an opened profile.
+{
+  const rosterRows = { QB:1, WR:2, RB:2, TE:1, 'W/R/T':1, 'Q/W/R/T':1, K:1, DEF:1, BN:6, IR:2 };
+  const team = (n, name, pos, mine) => ({ key: '461.l.55.t.' + n, name, draftPosition: pos, mine: !!mine, budget: null });
+  const posted = [];
+  const before = w.fetch;
+  w.fetch = async (url, opts) => {
+    const u = String(url), json = body => ({ ok: true, json: async () => body });
+    if (u.includes('/api/yahoo/league-settings')) return json({ key: '461.l.55', name: 'Test Football', teams: 2, meta: { game_code: 'nfl', season: '2026' },
+      teamList: [team(1, 'Beta <b>', null), team(2, 'Alpha|One', null, true)],
+      rosterPositions: Object.entries(rosterRows).map(([position, count]) => ({ roster_position: { position, count } })),
+      statCategories: { stats: [{ stat: { stat_id: '11', name: 'Receptions' } }, { stat: { stat_id: '5', name: 'Passing Touchdowns' } }] },
+      statModifiers: { stats: [{ stat: { stat_id: '11', value: '1' } }, { stat: { stat_id: '5', value: '6' } }] }, settings: {} });
+    if (u.includes('/api/yahoo/league-rosters')) return json({ teams: [
+      { id: '461.l.55.t.1', players: [{ player_key: 'p1', name: 'Seattle', pos: 'DEF', team: 'Sea' }] },
+      { id: '461.l.55.t.2', players: [{ player_key: 'p2', name: 'Justin Jefferson', pos: 'WR', team: 'Min' }, { player_key: 'p3', name: 'Nobody Atall', pos: 'RB', team: 'Sea' }] }] });
+    if (u.includes('/api/yahoo/draft-results')) return json({ results: [
+      { teamKey: '461.l.55.t.2', playerKey: 'p2', round: 1, pick: 1, cost: null, keeper: true },
+      { teamKey: '461.l.55.t.1', playerKey: 'p1', round: 1, pick: 2, cost: null, keeper: false }] });
+    if (u.endsWith('/api/leagues') && opts && opts.method === 'POST') { const body = JSON.parse(opts.body); posted.push(body); return json({ ...body, id: 'test-football' }); }
+    return before(url, opts);
+  };
+  w.document.getElementById('yahooLeagueSelect').innerHTML = '<option value="461.l.55">Test Football</option>';
+  await ev('addYahooLeague("461.l.55")');
+  w.fetch = before;
+  const got = posted[0] || {};
+  ok &= check('Yahoo NFL import creates and opens the league', 'CURRENT_LEAGUE_ID', 'test-football');
+  ok &= check('Yahoo NFL starting slots', () => JSON.stringify(got.starters), '{"QB":1,"WR":2,"RB":2,"TE":1,"FLEX":1,"SUPERFLEX":1,"K":1,"DST":1}');
+  ok &= check('Yahoo NFL format', () => [got.sport, got.superflex, got.rounds, got.irSlots, got.leagueType, got.scoringLabel].join('/'), 'nfl/true/16/2/keeper/Full PPR · 6-pt pass TD');
+  ok &= check('Yahoo NFL draft order comes from round one when Yahoo gives no positions', () => JSON.stringify([got.owners, got.meOwner, got.mySlot]), '[["AlphaOne","Beta b"],"AlphaOne",1]');
+  ok &= check('Yahoo NFL rosters carry rounds and full defence names', () => got.rostersRaw, 'Beta b|Seattle Seahawks|1|NONE\nAlphaOne|Justin Jefferson|1|NONE\nAlphaOne|Nobody Atall|FA|NONE');
+  ok &= check('Yahoo NFL import reports unknown players and keepers', () => w.document.getElementById('yahooStatus').textContent, v => /3 rostered players imported \(1 not in the app's player pool\)\. Yahoo marks 1 keepers/.test(v));
+  ok &= check('Yahoo NFL board has players', 'PLAYERS.length', v => v > 300);
+  ev('yahooListed=[{key:"461.l.835427",name:"Fantastic"}];yahooListedGame="nfl";renderYahooLeagueList()');
+  ok &= check('a built-in football league can be opened or imported fresh',
+    () => [...w.document.querySelectorAll('#yahooLeagueList button')].map(b => b.textContent).join(','), 'Open,Import a fresh copy');
+  ok &= check('no errors after the Yahoo NFL import', () => errors.slice(0, 3).join(' | '), '');
+}
+
 console.log(ok ? '\nALL CHECKS PASSED' : '\nSOME CHECKS FAILED');
 process.exit(ok ? 0 : 1);
 
