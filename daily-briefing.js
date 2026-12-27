@@ -4,6 +4,17 @@
 // docs/IN_SEASON_OPERATIONS_ROADMAP.md, plus a short voice-ready text summary.
 // Never sends notifications by itself and never hides stale/unknown reads.
 
+import { sha256Hex } from './coverage-ledger.js';
+
+export const BRIEF_INDEX_KEY = 'briefIndex';
+export const briefKey = (date) => `brief:${date}`;
+export const MAX_SAVED_BRIEFINGS = 30;
+
+export async function briefContentHash(brief) {
+  const { generatedAt, contentHash, textSummary, ...rest } = brief || {};
+  return sha256Hex(rest);
+}
+
 function fmtPt(ms) {
   if (!ms) return 'unknown time';
   try {

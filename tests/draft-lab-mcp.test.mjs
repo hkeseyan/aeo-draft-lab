@@ -224,4 +224,51 @@ res = await handleDraftLabMcp(bothRpc, env, new URL(origin + "/mcp"), deps);
 assert.deepEqual((await res.json()).result.tools.map(t=>t.name),
   ["list_yahoo_leagues","get_pending_trades","get_yahoo_hockey_snapshot"]);
 
-console.log("Draft Lab MCP OAuth, independent trade/roster consent, read-only tool and security tests passed.");
+// Extended coverage:read and analysis:read scopes stay strictly isolated from trade/roster scopes.
+const extDeps = {
+  ...deps,
+  getCoverageSummary: async () => ({ counts: { VERIFIED_SAFE: 1, ACTION_REQUIRED: 0, PARTIAL: 0, UNVERIFIED: 0, ERROR: 0 }, leagues: [] }),
+  getDailyBriefing: async () => ({ textSummary: "Fantasy briefing — all clear", coverage: { total: 1 } }),
+  getLeagueSnapshot: async slug => ({ tool: "league_snapshot", leagueId: slug, provenance: { readOnly: true } }),
+  getCategoryGaps: async (slug, teamId) => ({ tool: "category_gaps", leagueId: slug, teamId: teamId || "mine" }),
+  getTradePartners: async (slug, teamId, topN) => ({ tool: "trade_partners", leagueId: slug, teamId: teamId || "mine", topN }),
+  getAuctionReview: async (slug, topN) => ({ tool: "auction_review", leagueId: slug, topN }),
+};
+const extParams = new URLSearchParams(params);
+extParams.set("scope", "coverage:read analysis:read");
+let extAuth = await invoke("/oauth/authorize?" + extParams, {}, extDeps);
+assert.equal(extAuth.status, 200);
+const extCookie = extAuth.headers.get("set-cookie").split(";")[0];
+const extConsent = /name='consent' value='([a-f0-9]+)'/.exec(await extAuth.text())?.[1];
+extAuth = await invoke("/oauth/authorize", { method: "POST",
+  headers: { cookie: extCookie, "Content-Type": "application/x-www-form-urlencoded", Origin: origin },
+  body: new URLSearchParams({ consent: extConsent, decision: "approve" })
+}, extDeps);
+const extForm = new URLSearchParams({ grant_type: "authorization_code", client_id: params.get("client_id"),
+  redirect_uri: params.get("redirect_uri"), code: new URL(extAuth.headers.get("location")).searchParams.get("code"),
+  resource: origin + "/mcp", code_verifier: verifier
+});
+extAuth = await invoke("/oauth/token", { method: "POST", body: extForm }, extDeps);
+assert.equal(extAuth.status, 200);
+const extToken = await extAuth.json();
+assert.equal(extToken.scope, "coverage:read analysis:read");
+const extRpc = (method, p = {}, id = 60) => new Request(origin + "/mcp", { method: "POST",
+  headers: { Authorization: "Bearer " + extToken.access_token, "Content-Type": "application/json" },
+  body: JSON.stringify({ jsonrpc: "2.0", method, params: p, id })
+});
+res = await handleDraftLabMcp(extRpc("tools/list"), env, new URL(origin + "/mcp"), extDeps);
+assert.deepEqual((await res.json()).result.tools.map(t => t.name),
+  ["list_yahoo_leagues", "get_coverage_summary", "get_daily_briefing", "get_league_snapshot", "get_category_gaps", "get_trade_partners", "get_auction_review"]);
+// Cannot call trades tool with only coverage:read + analysis:read.
+res = await handleDraftLabMcp(extRpc("tools/call", { name: "get_pending_trades", arguments: { league: "aeok-auction" } }, 61), env, new URL(origin + "/mcp"), extDeps);
+assert.equal((await res.json()).error.code, -32602);
+// Existing trade-only token cannot call briefing or analysis tools.
+res = await handleDraftLabMcp(rpc("tools/call", { name: "get_daily_briefing", arguments: {} }, 62), env, new URL(origin + "/mcp"), extDeps);
+assert.equal((await res.json()).error.code, -32602);
+// Valid coverage + analysis tool calls succeed cleanly.
+res = await handleDraftLabMcp(extRpc("tools/call", { name: "get_daily_briefing", arguments: {} }, 63), env, new URL(origin + "/mcp"), extDeps);
+assert.match((await res.json()).result.structuredContent.textSummary, /Fantasy briefing/);
+res = await handleDraftLabMcp(extRpc("tools/call", { name: "get_trade_partners", arguments: { league: "game-of-zones-2026", topN: 3 } }, 64), env, new URL(origin + "/mcp"), extDeps);
+assert.equal((await res.json()).result.structuredContent.topN, 3);
+
+console.log("Draft Lab MCP OAuth, independent trade/roster/coverage/analysis consent, read-only tool and security tests passed.");

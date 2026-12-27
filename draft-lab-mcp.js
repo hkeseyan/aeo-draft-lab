@@ -5,7 +5,9 @@ const CLIENT = "https://chatgpt.com/oauth/client.json";
 const REDIRECT = "https://chatgpt.com/connector_platform_oauth_redirect";
 const SCOPE = "trades:read";
 const ROSTER_SCOPE = "rosters:read";
-const SCOPES = [SCOPE, ROSTER_SCOPE];
+const COVERAGE_SCOPE = "coverage:read";
+const ANALYSIS_SCOPE = "analysis:read";
+const SCOPES = [SCOPE, ROSTER_SCOPE, COVERAGE_SCOPE, ANALYSIS_SCOPE];
 const ALLOWED_SCOPES = new Set(SCOPES);
 function scopeAllowed(scope, required) {
   return String(scope || "").split(/\s+/).includes(required);
@@ -143,8 +145,10 @@ async function oauthAuthorize(req, env, kv, origin, deps) {
       JSON.stringify({ params, subject: me.id, expiresAt: Date.now() + 600000 }), { expirationTtl: 600 });
     const accessDescription = [
       scopeAllowed(params.scope, SCOPE) ? "pending Yahoo fantasy trade offers" : "",
-      scopeAllowed(params.scope, ROSTER_SCOPE) ? "Yahoo NHL rosters, scoring settings and available players" : ""
-    ].filter(Boolean).join(" and ");
+      scopeAllowed(params.scope, ROSTER_SCOPE) ? "Yahoo NHL rosters, scoring settings and available players" : "",
+      scopeAllowed(params.scope, COVERAGE_SCOPE) ? "in-season coverage status and 5-minute briefings" : "",
+      scopeAllowed(params.scope, ANALYSIS_SCOPE) ? "league snapshots, category gaps, trade partners and auction reviews" : ""
+    ].filter(Boolean).join(", ");
     return html("<!doctype html><html><head><meta charset='utf-8'><title>Authorize Draft Lab</title></head><body>" +
       "<h2>Connect AEO Draft Lab to ChatGPT?</h2><p>Signed in as " + escapeHtml(me.email || me.name || "Draft Lab administrator") + ".</p>" +
       "<p>This grants ChatGPT <strong>read-only access to " + escapeHtml(accessDescription) + "</strong> in connected Draft Lab leagues.</p>" +
@@ -204,7 +208,35 @@ const TOOLS = [
       offset: { type: "integer", minimum: 0, maximum: 400, description: "Offset into matching available candidates." },
       limit: { type: "integer", minimum: 1, maximum: 200, description: "Maximum candidates returned per call; defaults to 100." }
     }, required: ["league"], additionalProperties: false },
-    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: true } }
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: true } },
+  { name: "get_coverage_summary", description: "Read the consolidated 5-state in-season safety coverage ledger across pilot and tracked leagues (VERIFIED_SAFE, ACTION_REQUIRED, PARTIAL, UNVERIFIED, ERROR). Read only.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
+  { name: "get_daily_briefing", description: "Read the 5-minute consolidated fantasy briefing (coverage counts, grouped lineup/settings actions, recent waiver/FAAB outcomes, newly dropped watchlist, advisories, and uncertainty notes) plus a voice-ready text summary. Read only.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
+  { name: "get_league_snapshot", description: "Read the cached league snapshot bundle (safe profile metadata, coverage, roster/pool freshness, IR check, settings summary, and transaction scan) with provenance. Read only.",
+    inputSchema: { type: "object", properties: { league: { type: "string", description: "Draft Lab league slug." } }, required: ["league"], additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
+  { name: "get_category_gaps", description: "Compute per-category gap-to-ahead and cushion-to-behind for an NBA or NHL roto league using cached live Yahoo standings (rotoCurrent). Read only.",
+    inputSchema: { type: "object", properties: {
+      league: { type: "string", description: "Draft Lab league slug." },
+      teamId: { type: "string", description: "Optional team id; defaults to the team marked mine." }
+    }, required: ["league"], additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
+  { name: "get_trade_partners", description: "Rank complementary trade partners for an NBA or NHL roto league using cached live Yahoo standings (rotoCurrent). Read only.",
+    inputSchema: { type: "object", properties: {
+      league: { type: "string", description: "Draft Lab league slug." },
+      teamId: { type: "string", description: "Optional team id; defaults to the team marked mine." },
+      topN: { type: "integer", minimum: 1, maximum: 20, description: "Max partners to return; defaults to 5." }
+    }, required: ["league"], additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
+  { name: "get_auction_review", description: "Review cached official auction purchase totals (excludes unvalued players honestly unless values are supplied). Read only.",
+    inputSchema: { type: "object", properties: {
+      league: { type: "string", description: "Draft Lab league slug." },
+      topN: { type: "integer", minimum: 1, maximum: 20, description: "Max bargains/overpays; defaults to 5." }
+    }, required: ["league"], additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } }
 ];
 async function mcpPost(req, deps, access) {
   if (req.method === "GET") return response({ error: "SSE streaming not implemented; use POST" }, 405, { Allow: "POST" });
@@ -218,13 +250,15 @@ async function mcpPost(req, deps, access) {
   const fail = (code, message) => response({ jsonrpc: "2.0", id: rpc.id, error: { code, message } });
   if (rpc.method === "initialize") {
     return send({ protocolVersion: "2025-11-25", capabilities: { tools: { listChanged: false } },
-      serverInfo: { name: "aeo-draft-lab", version: "1.1.0" }, instructions: "Read-only Yahoo fantasy trades, NHL rosters and waiver pools. No roster or transaction writes are available." });
+      serverInfo: { name: "aeo-draft-lab", version: "1.2.0" }, instructions: "Read-only Yahoo fantasy trades, NHL rosters/waivers, in-season coverage/briefings, and roto/auction analysis tools. No roster or transaction writes are available." });
   }
   if (rpc.method === "ping") return send({});
   if (rpc.method === "tools/list") return send({ tools: TOOLS.filter(t =>
     t.name === "list_yahoo_leagues" ||
     (t.name === "get_pending_trades" && scopeAllowed(access.scope, SCOPE)) ||
-    (t.name === "get_yahoo_hockey_snapshot" && scopeAllowed(access.scope, ROSTER_SCOPE))) });
+    (t.name === "get_yahoo_hockey_snapshot" && scopeAllowed(access.scope, ROSTER_SCOPE)) ||
+    ((t.name === "get_coverage_summary" || t.name === "get_daily_briefing") && scopeAllowed(access.scope, COVERAGE_SCOPE)) ||
+    ((t.name === "get_league_snapshot" || t.name === "get_category_gaps" || t.name === "get_trade_partners" || t.name === "get_auction_review") && scopeAllowed(access.scope, ANALYSIS_SCOPE))) });
   if (rpc.method !== "tools/call") return fail(-32601, "Method not found");
   const toolName = rpc.params?.name;
   const args = rpc.params?.arguments || {};
@@ -250,6 +284,26 @@ async function mcpPost(req, deps, access) {
       data = { ...base, view,
         ...(view === "waivers" ? { availablePlayers: selected.slice(offset, offset + limit),
           pagination: { offset, limit, matchedCount: selected.length, hasMore: offset + limit < selected.length } } : {}) };
+    } else if (toolName === "get_coverage_summary" && scopeAllowed(access.scope, COVERAGE_SCOPE)) {
+      data = await deps.getCoverageSummary(access.subject);
+    } else if (toolName === "get_daily_briefing" && scopeAllowed(access.scope, COVERAGE_SCOPE)) {
+      data = await deps.getDailyBriefing(access.subject);
+    } else if (toolName === "get_league_snapshot" && scopeAllowed(access.scope, ANALYSIS_SCOPE)) {
+      if (typeof args.league !== "string" || !/^[a-z0-9-]{1,40}$/.test(args.league)) return fail(-32602, "A valid league slug is required");
+      data = await deps.getLeagueSnapshot(args.league, access.subject);
+    } else if (toolName === "get_category_gaps" && scopeAllowed(access.scope, ANALYSIS_SCOPE)) {
+      if (typeof args.league !== "string" || !/^[a-z0-9-]{1,40}$/.test(args.league)) return fail(-32602, "A valid league slug is required");
+      data = await deps.getCategoryGaps(args.league, args.teamId, access.subject);
+    } else if (toolName === "get_trade_partners" && scopeAllowed(access.scope, ANALYSIS_SCOPE)) {
+      if (typeof args.league !== "string" || !/^[a-z0-9-]{1,40}$/.test(args.league)) return fail(-32602, "A valid league slug is required");
+      const topN = args.topN == null ? 5 : args.topN;
+      if (!Number.isInteger(topN) || topN < 1 || topN > 20) return fail(-32602, "Invalid topN");
+      data = await deps.getTradePartners(args.league, args.teamId, topN, access.subject);
+    } else if (toolName === "get_auction_review" && scopeAllowed(access.scope, ANALYSIS_SCOPE)) {
+      if (typeof args.league !== "string" || !/^[a-z0-9-]{1,40}$/.test(args.league)) return fail(-32602, "A valid league slug is required");
+      const topN = args.topN == null ? 5 : args.topN;
+      if (!Number.isInteger(topN) || topN < 1 || topN > 20) return fail(-32602, "Invalid topN");
+      data = await deps.getAuctionReview(args.league, topN, access.subject);
     } else return fail(-32602, "Unknown or unauthorized tool");
     return send({ content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data });
   } catch (err) {

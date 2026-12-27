@@ -171,14 +171,32 @@
     });
   }
 
+  async function loadBriefingByDate(date) {
+    const briefingEl = document.getElementById('coverageBriefingText');
+    if (!briefingEl) return;
+    try {
+      const url = date && date !== 'live'
+        ? `/api/inseason/briefings?date=${encodeURIComponent(date)}`
+        : '/api/inseason/briefing';
+      const r = await fetch(url, { headers: hdrs() });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data?.error || `HTTP ${r.status}`);
+      briefingEl.textContent = data?.textSummary || '';
+    } catch (e) {
+      briefingEl.textContent = `Could not load briefing: ${e.message}`;
+    }
+  }
+
   async function loadCoverage() {
     const statusEl = document.getElementById('coverageStatus');
     const briefingEl = document.getElementById('coverageBriefingText');
+    const selectEl = document.getElementById('coverageBriefingSelect');
     if (statusEl) statusEl.textContent = 'Loading coverage ledger…';
     try {
-      const [covRes, brRes] = await Promise.all([
+      const [covRes, brRes, listRes] = await Promise.all([
         fetch('/api/inseason/coverage', { headers: hdrs() }),
         fetch('/api/inseason/briefing', { headers: hdrs() }).catch(() => null),
+        fetch('/api/inseason/briefings', { headers: hdrs() }).catch(() => null),
       ]);
       const data = await covRes.json();
       if (!covRes.ok) throw new Error(data?.error || `HTTP ${covRes.status}`);
@@ -186,6 +204,12 @@
       if (briefingEl && brRes && brRes.ok) {
         const brief = await brRes.json();
         briefingEl.textContent = brief?.textSummary || '';
+      }
+      if (selectEl && listRes && listRes.ok) {
+        const saved = await listRes.json();
+        const opts = ['<option value="live">Live (current)</option>']
+          .concat((saved?.entries || []).map((e) => `<option value="${esc(e.date)}">${esc(e.date)} (${e.actionCount || 0} action)</option>`));
+        selectEl.innerHTML = opts.join('');
       }
     } catch (e) {
       if (statusEl) statusEl.textContent = `Could not load coverage: ${e.message}`;
@@ -268,6 +292,10 @@
           if (st) st.textContent = 'Select and copy the text below.';
         }
       };
+    }
+    const selectEl = document.getElementById('coverageBriefingSelect');
+    if (selectEl) {
+      selectEl.onchange = () => loadBriefingByDate(selectEl.value);
     }
   }
 

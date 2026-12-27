@@ -1362,3 +1362,23 @@ coverage contract from `docs/IN_SEASON_OPERATIONS_ROADMAP.md` (`VERIFIED_SAFE`,
   `GET`/`POST /api/tools/category_gaps`,
   `GET`/`POST /api/tools/trade_partners`, and
   `GET`/`POST /api/tools/auction_review`.
+- **MCP OAuth scope expansion (v1.2.0):** `draft-lab-mcp.js` adds two
+  read-only scopes alongside `trades:read` and `rosters:read` —
+  `coverage:read` (`get_coverage_summary`, `get_daily_briefing`) and
+  `analysis:read` (`get_league_snapshot`, `get_category_gaps`,
+  `get_trade_partners`, `get_auction_review`). Existing tokens remain strictly
+  scoped to their originally granted permissions.
+- **Saved daily briefings (`brief:YYYY-MM-DD`):** `runScheduledLeagueRefresh()`
+  quietly persists one content-hashed briefing per PT date (indexed in
+  `briefIndex`, last 30 days; skips `kv.put` when unchanged, zero emails sent).
+  Admin routes: `GET /api/inseason/briefings` (list or `?date=YYYY-MM-DD`) and
+  `POST /api/inseason/briefings/save`, surfaced via the **Saved briefings**
+  dropdown on **In-season → Safety & Coverage**.
+- **Versioned player opinions & catalyst triggers (`player-opinions.js`, P3):**
+  stores scoped (`redraft`/`dynasty`/`keeper`, `contender`/`rebuilding`/`general`),
+  confidence-tagged, reasoned, version-chained opinions per sport in KV
+  (`playerOpinions:<sport>`), separate from league urgency and market value.
+  Strong dislikes and exclusions remain reviewable hypotheses: material
+  catalysts (injury, depth chart, usage, role, contract, market move, or rank
+  divergence above threshold) always surface reviewable exceptions via
+  `POST /api/opinions/review-triggers` without auto-mutating any opinion.
