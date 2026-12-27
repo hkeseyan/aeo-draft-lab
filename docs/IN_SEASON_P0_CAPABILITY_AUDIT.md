@@ -54,14 +54,24 @@
 
 ---
 
-## 4. Google Drive Specs Still to Compare (Outside This Repo)
+## 4. Google Drive Specs Comparison (Completed 2026-12-27)
 
-P0 in `docs/IN_SEASON_OPERATIONS_ROADMAP.md` calls for comparing three historical Google Drive documents without replacing them:
-1. `fantasy-daily-briefing-protocol.md`
-2. `fantasy-valuation-engine-handoff-2026-09-07.md`
-3. `02 - Integration, Automation, and Scaling Notes` (Sections 14+)
+Compared all three historical Google Drive documents against `hkeseyan/aeo-draft-lab` **without modifying or replacing the historical narratives**:
+1. `fantasy-daily-briefing-protocol.md` (Drive modified 2026-09-18)
+2. `fantasy-valuation-engine-handoff-2026-09-07.md` (Drive created 2026-09-07)
+3. `02 - Integration, Automation, and Scaling Notes` — Sections 14–22 (Drive modified 2026-11-09)
 
-**Status:** These three files are **not checked into `hkeseyan/aeo-draft-lab`** (and were not accessible from this workspace). They should be compared in a Drive-connected session (or exported summaries cross-checked) before freezing P2/P3 schemas—especially fair-value vs. market-value separation and REQ-01..REQ-36 hockey rules (already partially reflected in `docs/WAIVER_DECISION_LOGIC.md`).
+| Requirement / Concept (from Drive) | Status in Repo | Gap / Next Step |
+| --- | --- | --- |
+| **Daily loop + evidence tiering** (`Confirmed` / `credible report` / `speculative`, source ladder, carryover vs. new-today, hard box-score validation gate before citing usage) | Partially built (`daily-briefing.js`, `player-opinions.js`, `brief:YYYY-MM-DD` persistence) | Briefing currently summarizes operational coverage/waivers/drops; structured **news evidence tier**, **carryover vs. new**, and **player-usage verification gate** are not yet modeled as fields in `daily-briefing.js` or `player-opinions.js`. |
+| **Four-layer Valuation Engine** (`Player Assessment [V/E/P]` → `League External Value [Fair & Market]` → `Team Utility [competitive window]` → `Decision Score`) | Partially built (`player-opinions.js` separates versioned opinions from league state; `roto-server.js` / `CategoryGaps` / `AuctionReview` compute format-specific values) | Formal `NewsEvent` → `V/E/P/Market delta` → auto-recalculation pipeline, explicit separate **`Fair` vs. `Market` value lists**, and the 5-value dynasty **`competitiveWindow`** (`rebuilding | retooling | neutral | competing | all_in`) override are not yet implemented. |
+| **Reusable roster archetypes & decision rules** (5 waiver questions, untested rookie vs. veteran contingency, rolling game-window sequence, `information ticket`, explicit "no-move" preservation) | Partially documented (`docs/WAIVER_DECISION_LOGIC.md`) | Encode as structured rule templates & calibration examples when building Story 2 (`Model pickups logic`) and Tuesday NFL waiver planning. |
+| **REQ-01..REQ-05 — Post-transaction multi-day lineup reset & verification** (today + next 2 days, never assume new add inherits old starter slot, never treat planned lineup as saved) | **Built for Yahoo pilot trio** (`transaction-diff.js`, `lineup-audit.js`, `coverage-ledger.js`) | Broaden beyond the 3 pilot leagues in P4; add explicit lock-time checks and Fantrax weekly-lock / Sleeper Lock-In support. |
+| **REQ-06..REQ-07 — Actionable, low-noise league-specific alerts** (suppress `Q`/`GTD` alone, already-benched players, and no-replacement alerts; include exact PT deadline & legal replacement) | **Core rules built** (`lineup-audit.js` skips `Q`/`GTD` alone and no-replacement cases, groups idle starters) | Still needs **exact tip-off/kickoff/puck-drop lock timestamps (PT)**, delivery channel decision, and false-negative observation period before enabling automated alerts. |
+| **REQ-08..REQ-10 — MLB staggered starts/rest & NHL goalie confirmation** (catcher rest without injury tag; confirmed vs. projected goalie starts) | Not built | P4 scope (no free clearly permitted confirmed-goalie source selected yet; MLB lineup check not started). |
+| **REQ-11..REQ-36 — NHL H2H playable-slot rearrangement chains, paired add/drop net starts, shared-drop fallback claims, early-week inactivity, expiring-pickup IR stashes, waiver-lockout dates, category utility & crowded-day shortcuts** | Partially built (`waiver-planner.js`, `waiver-schedules.js`, `roto-server.js`) | Keep NHL H2H **points vs. categories** distinct; finish verifying multi-position reassignment chains, joint add/drop net-start diffs, shared-drop fallback claim validation, and goalie workload-duration separation. |
+| **REQ-26 — Durable queryable storage & game-aware cadence** (daily stats vs. lock-time freshness; possible Supabase/D1; mobile/naming polish) | Partially built (Cloudflare KV with SHA-256 write skipping + Durable Object `FINANCE_LEDGER`) | Revisit durable append-only storage when scaling to 20–50+ leagues beyond KV's 1,000 writes/day free tier. |
+| **Games-cap roto & efficiency-category exception** *(user reminder 2026-12-27)* | Documented (`lineup-audit.js` comment, `FEEDBACK.md`) | Before enabling `lineupAuditEnabled` on games-cap roto (`Game of Zones`, `Yahoo Public Prize Roto`), suppress mandatory idle-starter volume alerts; allow an efficiency/negative-category (`FG%`, `FT%`, `TO`) override for daily-change H2H weeks. |
 
 ---
 
@@ -75,8 +85,8 @@ Target scope from roadmap: **1 Yahoo NFL waiver league + 1 Yahoo NHL or NBA leag
   - **NHL:** Yahoo Prize H2H-Cat `3175` (`yahoo-prize-cat-3175`, Yahoo `3175`, 12-team H2H Categories, daily lineups, 2 IR)
   - **NFL:** Fantastic Auction (`fantastic-auction`, Yahoo `835427`, 14-team keeper auction, FAAB, 2 IR)
 - [ ] **Confirm baseline measurement:** log one week of actual manual check time per pilot league so the >=50% mandatory-time-reduction target can be measured honestly.
-- [ ] **Compare Google Drive specs** (`fantasy-daily-briefing-protocol.md`, `fantasy-valuation-engine-handoff-2026-09-07.md`, Sections 14+) in a Drive-connected session to verify no existing requirement is missed.
-- [ ] **Verify Yahoo flexible-IL settings JSON live (new 2026-12-26 requirement):** inspect a live `league/478.l.69840/settings` response (Exhibit 10) to confirm the exact JSON key Yahoo uses for per-league commissioner-configured IL status eligibility, and check whether Yahoo's API exposes a commissioner settings-change log endpoint or requires diffing cached `settings` snapshots.
+- [x] **Compare Google Drive specs** (`fantasy-daily-briefing-protocol.md`, `fantasy-valuation-engine-handoff-2026-09-07.md`, Sections 14–22) — completed 2026-12-27 in Section 4 above.
+- [x] **Verify Yahoo flexible-IL settings JSON live (new 2026-12-26 requirement):** verified 2026-12-27 on Exhibit 10 (`478.l.69840`) — Yahoo omits flexible-IL statuses from `/settings` (`rules` map) and offers no dedicated settings-change log endpoint. Resolved via 3-layer approach: manual status confirmation (`INJ, O, OFS, Q, D, P` from user screenshot), 24h `/settings` diff, and indirect `detectIlRuleDrift()` check.
 
 ### Step 1 — Per-league Coverage Ledger (pure module + KV) — **Built (2026-12-26)**
 - [x] Create pure module `coverage-ledger.js` implementing the canonical 5-state contract (`VERIFIED_SAFE`, `ACTION_REQUIRED`, `PARTIAL`, `UNVERIFIED`, `ERROR`) with fields: `leagueId`, `platform`, `sport`, `format`, `source`, `lastSuccessfulReadAt`, `lastTransactionScanAt`, `lineupHorizonChecked`, `locks`, `settings` (including per-league IL/IR eligibility & commissioner change diffs), `issues[]`, `advisories[]`, `uncertainty[]`, `evidence`.

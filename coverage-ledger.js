@@ -542,6 +542,7 @@ export function buildCoverageEntry({
           lastTransactionKey: transactionScan.lastTransactionKey || null,
           lastMyRosterChangeAt: transactionScan.lastMyRosterChangeAt || null,
           recentMyMovesCount: (transactionScan.recentMyMoves || []).length,
+          recentMyWaiverOutcomesCount: (transactionScan.recentWaiverOutcomes || []).filter((w) => w && w.mine).length,
           recentDropsCount: (transactionScan.recentDrops || []).length,
           recentWaiverOutcomesCount: (transactionScan.recentWaiverOutcomes || []).length,
           recentCommishActionsCount: commishActions.length,

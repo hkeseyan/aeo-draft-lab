@@ -178,13 +178,23 @@ const safeEntry = buildCoverageEntry({
   snapshot: makeFreshSnapshot(),
   irState: { result: 'clear', open: {}, unverified: [], checkedAt: NOW },
   settingsRecord: { checkedAt: NOW, hash: 'h1', summary: s1, unacknowledgedChanges: [], changeHistory: [] },
-  transactionScan: { scannedAt: NOW - 2 * 60 * 1000 },
+  transactionScan: {
+    scannedAt: NOW - 2 * 60 * 1000,
+    recentMyMoves: [],
+    recentWaiverOutcomes: [
+      { transaction_key: 't1', mine: true },
+      { transaction_key: 't2', mine: false },
+      { transaction_key: 't3', mine: true },
+    ],
+  },
   lineupAudit: { days: 3, dates: ['2026-12-26', '2026-12-27', '2026-12-28'], complete: true, issues: [] },
   now: NOW,
 });
 assert.equal(safeEntry.status, COVERAGE_STATUS.VERIFIED_SAFE);
 assert.equal(safeEntry.issues.length, 0);
 assert.equal(safeEntry.uncertainty.length, 0);
+assert.equal(safeEntry.transactions.recentMyMovesCount, 0);
+assert.equal(safeEntry.transactions.recentMyWaiverOutcomesCount, 2, 'counts mine:true waivers separately from post-baseline myMoves');
 
 // ACTION_REQUIRED: commissioner changed a league setting (or lineup issue found).
 const actionEntry = buildCoverageEntry({

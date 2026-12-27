@@ -82,14 +82,29 @@ export function slotAcceptsPlayer(slotKey, player, sport = 'nba') {
   return false;
 }
 
+export function normalizeSlotKey(slotKey, sport = 'nba') {
+  const slot = String(slotKey || '').trim().toUpperCase();
+  if (!slot) return '';
+  if (sport === 'nfl') {
+    if (slot === 'W/R/T') return 'FLEX';
+    if (slot === 'Q/W/R/T' || slot === 'OP') return 'SUPERFLEX';
+    if (slot === 'DEF') return 'DST';
+  }
+  if (sport === 'nba' || sport === 'nhl') {
+    if (slot === 'UT') return 'UTIL';
+  }
+  return slot;
+}
+
 export function expectedStarterCounts(profile) {
   const starters = profile?.starters || {};
+  const sport = profile?.sport || 'nba';
   const counts = {};
   for (const [k, v] of Object.entries(starters)) {
-    const key = String(k || '').trim().toUpperCase();
+    const key = normalizeSlotKey(k, sport);
     const n = Number(v);
     if (!key || key === BENCH_SLOT || RESERVE_SLOT_RE.test(key) || !(n > 0)) continue;
-    counts[key] = n;
+    counts[key] = (counts[key] || 0) + n;
   }
   return counts;
 }
@@ -205,9 +220,14 @@ export function auditSingleDayLineup({
   const hasRecentMyMove = recentAcquiredKeys.size > 0 || recentDroppedKeys.size > 0;
 
   // 1. Open legal starter slots (fewer active starters in a slot than league allows).
+  // Normalize platform aliases (e.g. Yahoo NFL `W/R/T` <-> profile `FLEX`, `DEF` <-> `DST`,
+  // `Q/W/R/T` <-> `SUPERFLEX`, NBA/NHL `UT` <-> `UTIL`) before comparing counts.
   const expected = expectedStarterCounts(profile);
   const actualCounts = {};
-  for (const s of activeStarters) actualCounts[s._slot] = (actualCounts[s._slot] || 0) + 1;
+  for (const s of activeStarters) {
+    const key = normalizeSlotKey(s._slot, sport);
+    actualCounts[key] = (actualCounts[key] || 0) + 1;
+  }
 
   const openSlots = [];
   for (const [slotKey, want] of Object.entries(expected)) {
@@ -282,6 +302,10 @@ export function auditSingleDayLineup({
       });
     }
   }
+  // Note (2026-12-27): idle-starter swaps assume maximizing daily games played (daily H2H).
+  // Games-cap roto leagues (e.g. Game of Zones, Yahoo Public Prize Roto) and rare H2H
+  // efficiency/negative-category weeks (protecting FG%, FT%, TO) may intentionally bench
+  // active players; honor that before rolling lineup audits out to roto leagues in P4.
   if (idleStarterMatches.length && idleBenchMap.size) {
     const benchPlayers = [...idleBenchMap.values()].sort((a, b) => a.name.localeCompare(b.name));
     const benchNames = benchPlayers.map((b) => `${b.name}${b.team ? ` (${b.team})` : ''}`).join(', ');

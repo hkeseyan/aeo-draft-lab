@@ -1831,10 +1831,11 @@ async function runLineupAudit(env, kv, originUrl, profile, snapshot, txnScanStat
       }
     } catch (e) {
       console.error({ event: "lineup_audit_schedule_failed", leagueId: profile.id, sport, error: e.message });
-      // cdn.nba.com is frequently blocked by Akamai (403) from Cloudflare Workers
-      // edge. Fall back to date-exact NBA scoreboard (3 cached calls, local slate
-      // date without UTC midnight shift; temporary until PR #111's BALLDONTLIE
-      // schedule service replaces ESPN per docs/ESPN_AUDIT.md). Fail closed on error.
+      // Fallback only if fetchGameSchedule() (BALLDONTLIE primary since PR #148,
+      // api-web.nhle.com for NHL) fails or returns incomplete data. Uses date-exact
+      // NBA scoreboard (3 cached calls, local slate date without UTC midnight shift);
+      // fail closed on error. Per docs/ESPN_AUDIT.md, replace/retire once BALLDONTLIE
+      // reliability is verified across full season cadence.
       if (sport === "nba") {
         await Promise.all(dates.map(async (dateStr) => {
           const cacheKey = `nba:daysched:${dateStr}`;
