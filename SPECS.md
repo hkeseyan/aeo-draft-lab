@@ -308,6 +308,23 @@ same tested reference settings, places the user in slot 4, and starts with a bla
 192-pick board plus placeholder opponents until live team names/results arrive.
 Custom/bangers formats are imported rather than guessed.
 
+**Yahoo NFL import (2026-12-27).** **Add to Draft Lab** also builds a football
+league from its own Yahoo settings. Not yet tried against a live league.
+- **Slots:** QB, RB, WR, TE, K; DEF → DST; W/R/T, W/R and W/T → FLEX (eligible
+  positions follow the slot types); Q/W/R/T → SUPERFLEX; BN → bench; IR → IR.
+  Other slots (IDP) are warned about and left out.
+- **Format:** snake or auction (budget from the team record, else $200), and a
+  label from the reception and pass-TD values.
+- **Board:** current rosters (`GET /api/yahoo/league-rosters?key=`), with this
+  season's drafted round or auction cost per player, else FA. A defence gets the
+  pool's full name. A league with keepers in its draft results is set to keeper;
+  keeper costs are left blank for the user. Draft order comes from Yahoo's team
+  positions, else from round one of the draft.
+- **Pool:** the 2026 half-PPR preseason pool, not rescored to the league.
+  Superflex leagues also get the AEOK superflex ADP overrides.
+- **Built-in profiles** that know only a Yahoo league id offer **Open** and
+  **Import a fresh copy**. The copy is a new profile.
+
 **Yahoo NBA import (2026-10-17).** The Leagues tab's Yahoo card lists **NBA**
 leagues too; its sport dropdown starts on the active sport. An NBA league is
 built from its own Yahoo settings, not checked against a reference profile,
