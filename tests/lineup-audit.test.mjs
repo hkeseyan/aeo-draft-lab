@@ -1,0 +1,377 @@
+import assert from 'node:assert/strict';
+import worker from '../worker.js';
+import {
+  auditMultiDayLineups,
+  auditSingleDayLineup,
+  lineupAuditContentHash,
+  normalizeTeamCode,
+  slotAcceptsPlayer,
+} from '../lineup-audit.js';
+import { COVERAGE_STATUS } from '../coverage-ledger.js';
+
+const NOW = Date.parse('2026-12-26T22:00:00Z');
+const NBA_PROFILE = {
+  id: 'yahoo-exhibit-10',
+  name: 'Exhibit 10',
+  sport: 'nba',
+  platform: 'yahoo',
+  scoringMode: 'categories',
+  leagueType: 'redraft',
+  irSlots: 2,
+  starters: { PG: 1, SG: 1, G: 1, C: 1, UTIL: 1 },
+};
+const NHL_PROFILE = {
+  id: 'yahoo-prize-cat-3175',
+  name: 'Yahoo Prize H2H-Cat 3175',
+  sport: 'nhl',
+  platform: 'yahoo',
+  scoringMode: 'categories',
+  leagueType: 'redraft',
+  irSlots: 2,
+  starters: { C: 1, D: 1, G: 1 },
+};
+const NFL_PROFILE = {
+  id: 'fantastic-auction',
+  name: 'Fantastic Auction',
+  sport: 'nfl',
+  platform: 'yahoo',
+  scoringMode: 'points',
+  leagueType: 'keeper',
+  irSlots: 2,
+  starters: { QB: 1, RB: 1, WR: 1, FLEX: 1 },
+};
+
+// 1. Team-code normalization & composite slot eligibility across NBA, NHL, NFL.
+assert.equal(normalizeTeamCode('GS', 'nba'), 'GSW');
+assert.equal(normalizeTeamCode('NO', 'nba'), 'NOP');
+assert.equal(normalizeTeamCode('PHO', 'nba'), 'PHX');
+assert.equal(normalizeTeamCode('LA', 'nhl'), 'LAK');
+assert.equal(normalizeTeamCode('TB', 'nhl'), 'TBL');
+assert.equal(slotAcceptsPlayer('G', { pos: 'PG/SG' }, 'nba'), true);
+assert.equal(slotAcceptsPlayer('UTIL', { pos: 'C' }, 'nba'), true);
+assert.equal(slotAcceptsPlayer('F', { pos: 'LW' }, 'nhl'), true);
+assert.equal(slotAcceptsPlayer('UTIL', { pos: 'G' }, 'nhl'), false, 'goalie cannot fill NHL skater UTIL');
+assert.equal(slotAcceptsPlayer('FLEX', { pos: 'WR' }, 'nfl'), true);
+assert.equal(slotAcceptsPlayer('FLEX', { pos: 'QB' }, 'nfl'), false);
+
+// 2. Clean 3-day NBA lineup + deliberate healthy player in IL + Questionable starter -> zero false positives.
+const cleanNbaRoster = [
+  { player_key: 'p1', name: 'Guard One', pos: 'PG', team: 'GS', roster_slot: 'PG', injury_status: '' },
+  { player_key: 'p2', name: 'Guard Two', pos: 'SG', team: 'BOS', roster_slot: 'SG', injury_status: 'Q' },
+  { player_key: 'p3', name: 'Combo Guard', pos: 'PG/SG', team: 'DEN', roster_slot: 'G', injury_status: '' },
+  { player_key: 'p4', name: 'Center One', pos: 'C', team: 'LAL', roster_slot: 'C', injury_status: '' },
+  { player_key: 'p5', name: 'Flex Wing', pos: 'SF/PF', team: 'OKC', roster_slot: 'UTIL', injury_status: '' },
+  { player_key: 'p6', name: 'Bench Injured', pos: 'PF', team: 'GSW', roster_slot: 'BN', injury_status: 'OUT' },
+  { player_key: 'p7', name: 'Deliberate IL Stash', pos: 'C', team: 'BOS', roster_slot: 'IL', injury_status: '' },
+];
+const cleanAudit = auditMultiDayLineups({
+  rostersByDate: { '2026-12-26': cleanNbaRoster, '2026-12-27': cleanNbaRoster, '2026-12-28': cleanNbaRoster },
+  schedulesByDate: {
+    '2026-12-26': ['GSW', 'BOS', 'DEN', 'LAL', 'OKC'],
+    '2026-12-27': ['GSW', 'BOS', 'DEN', 'LAL', 'OKC'],
+    '2026-12-28': ['GSW', 'BOS', 'DEN', 'LAL', 'OKC'],
+  },
+  profile: NBA_PROFILE,
+  now: NOW,
+});
+assert.equal(cleanAudit.complete, true);
+assert.equal(cleanAudit.days, 3);
+assert.equal(cleanAudit.issues.length, 0, 'Q starter, already-benched OUT player, and deliberate IL stash emit zero false alerts');
+assert.equal(cleanAudit.uncertainty.length, 0);
+
+// 3. Empty starter slot + idle starter + OUT starter with playing bench -> all caught cleanly.
+const brokenDay = auditSingleDayLineup({
+  date: '2026-12-27',
+  roster: [
+    // PG slot intentionally missing (open!)
+    { player_key: 'p2', name: 'Out Guard', pos: 'SG', team: 'BOS', roster_slot: 'SG', injury_status: 'O' },
+    { player_key: 'p3', name: 'Idle Guard', pos: 'PG', team: 'MIA', roster_slot: 'G', injury_status: '' },
+    { player_key: 'p4', name: 'Center One', pos: 'C', team: 'LAL', roster_slot: 'C', injury_status: '' },
+    { player_key: 'p5', name: 'Flex Wing', pos: 'SF', team: 'OKC', roster_slot: 'UTIL', injury_status: '' },
+    { player_key: 'p8', name: 'Healthy Bench Guard', pos: 'PG/SG', team: 'DEN', roster_slot: 'BN', injury_status: '' },
+  ],
+  playingTeams: ['BOS', 'LAL', 'OKC', 'DEN'], // MIA is off
+  profile: NBA_PROFILE,
+});
+assert.ok(brokenDay.issues.some((i) => i.code === 'empty_starter_slot' && i.slot === 'PG'));
+const outIssue = brokenDay.issues.find((i) => i.code === 'injured_starter_with_replacement');
+assert.ok(outIssue && outIssue.nuance === 'nba_out_check_return');
+assert.ok(brokenDay.issues.some((i) => i.code === 'idle_starter_with_playing_bench' && i.slot === 'G'));
+
+// 4. OUT starter with NO healthy playing bench replacement -> stay quiet (no alert).
+const noBenchOption = auditSingleDayLineup({
+  date: '2026-12-27',
+  roster: [
+    { player_key: 'p1', name: 'Out Center', pos: 'C', team: 'LAL', roster_slot: 'C', injury_status: 'INJ' },
+    { player_key: 'p2', name: 'Bench Guard Off', pos: 'PG', team: 'MIA', roster_slot: 'BN', injury_status: '' },
+  ],
+  playingTeams: ['LAL'],
+  profile: { ...NBA_PROFILE, starters: { C: 1 } },
+});
+assert.equal(noBenchOption.issues.length, 0, 'no replacement fits or plays -> stay quiet');
+
+// 5. Post-acquisition stranded on BN + post-transaction lineup reset + dropped player in lineup.
+const postTxnDay = auditSingleDayLineup({
+  date: '2026-12-28',
+  roster: [
+    // C slot open; previously started Center One was pushed to BN; newly acquired Bench Wing on BN; dropped player still listed at SG.
+    { player_key: 'p1', name: 'Guard One', pos: 'PG', team: 'GSW', roster_slot: 'PG', injury_status: '' },
+    { player_key: 'p_old', name: 'Dropped SG', pos: 'SG', team: 'BOS', roster_slot: 'SG', injury_status: '' },
+    { player_key: 'p3', name: 'Combo Guard', pos: 'PG', team: 'DEN', roster_slot: 'G', injury_status: '' },
+    { player_key: 'p5', name: 'Flex Wing', pos: 'SF', team: 'OKC', roster_slot: 'UTIL', injury_status: '' },
+    { player_key: 'p4', name: 'Center One', pos: 'C', team: 'LAL', roster_slot: 'BN', injury_status: '' },
+    { player_key: 'p_new', name: 'Fresh Pickup', pos: 'C', team: 'DEN', roster_slot: 'BN', injury_status: '' },
+  ],
+  playingTeams: ['GSW', 'BOS', 'DEN', 'OKC', 'LAL'],
+  profile: NBA_PROFILE,
+  previousDateRoster: cleanNbaRoster,
+  recentMyMoves: [
+    { direction: 'acquired', player_key: 'p_new', name: 'Fresh Pickup' },
+    { direction: 'dropped_or_traded', player_key: 'p_old', name: 'Dropped SG' },
+  ],
+});
+assert.ok(postTxnDay.issues.some((i) => i.code === 'post_acquisition_benched' && i.player.name === 'Fresh Pickup'));
+assert.ok(postTxnDay.issues.some((i) => i.code === 'post_transaction_lineup_reset'));
+assert.ok(postTxnDay.issues.some((i) => i.code === 'dropped_player_in_lineup' && i.player.name === 'Dropped SG'));
+
+// 6. Unresolved schedule on a future date -> complete=false + explicit uncertainty (never VERIFIED_SAFE).
+const missingSched = auditMultiDayLineups({
+  rostersByDate: { '2026-12-26': cleanNbaRoster, '2026-12-27': cleanNbaRoster },
+  schedulesByDate: { '2026-12-26': ['GSW', 'BOS', 'DEN', 'LAL', 'OKC'] }, // 12-27 missing!
+  profile: NBA_PROFILE,
+  now: NOW,
+});
+assert.equal(missingSched.complete, false);
+assert.ok(missingSched.uncertainty.some((u) => u.includes('2026-12-27')));
+
+// 7. NFL weekly audit catches OUT starter & bye starter cleanly.
+const nflDay = auditSingleDayLineup({
+  date: '2026-12-27',
+  roster: [
+    { player_key: 'n1', name: 'Healthy QB', pos: 'QB', team: 'BUF', roster_slot: 'QB', injury_status: '' },
+    { player_key: 'n2', name: 'Out RB', pos: 'RB', team: 'IND', roster_slot: 'RB', injury_status: 'OUT' },
+    { player_key: 'n3', name: 'Bye WR', pos: 'WR', team: 'ATL', roster_slot: 'WR', injury_status: '', bye_week: '17' },
+    { player_key: 'n4', name: 'Flex TE', pos: 'TE', team: 'KC', roster_slot: 'FLEX', injury_status: '' },
+    { player_key: 'n5', name: 'Bench RB', pos: 'RB', team: 'LAR', roster_slot: 'BN', injury_status: '' },
+    { player_key: 'n6', name: 'Bench WR', pos: 'WR', team: 'GB', roster_slot: 'BN', injury_status: '' },
+  ],
+  profile: NFL_PROFILE,
+  currentWeek: 17,
+});
+assert.equal(nflDay.complete, true);
+assert.ok(nflDay.issues.some((i) => i.code === 'injured_starter_with_replacement' && i.starter.name === 'Out RB'));
+assert.ok(nflDay.issues.some((i) => i.code === 'bye_starter_with_replacement' && i.starter.name === 'Bye WR'));
+
+// 8. NHL daily audit with team aliases (LA -> LAK, TB -> TBL).
+const nhlAudit = auditSingleDayLineup({
+  date: '2026-12-27',
+  roster: [
+    { player_key: 'h1', name: 'Center', pos: 'C', team: 'LA', roster_slot: 'C', injury_status: '' },
+    { player_key: 'h2', name: 'Defender', pos: 'D', team: 'TB', roster_slot: 'D', injury_status: '' },
+    { player_key: 'h3', name: 'Goalie', pos: 'G', team: 'COL', roster_slot: 'G', injury_status: '' },
+  ],
+  playingTeams: ['LAK', 'TBL', 'COL'],
+  profile: NHL_PROFILE,
+});
+assert.equal(nhlAudit.complete, true);
+assert.equal(nhlAudit.issues.length, 0);
+
+// Content hash excludes volatile auditedAt.
+const ah1 = await lineupAuditContentHash(cleanAudit);
+const ah2 = await lineupAuditContentHash({ ...cleanAudit, auditedAt: NOW + 999999 });
+assert.equal(ah1, ah2);
+
+// 9. End-to-end Worker integration: full VERIFIED_SAFE path + schedule-failure PARTIAL + false-negative log.
+function makeKv(initial = {}) {
+  const store = new Map(Object.entries(initial).map(([k, v]) => [k, JSON.stringify(v)]));
+  let puts = 0;
+  return {
+    get puts() { return puts; },
+    async get(k, opts) {
+      if (!store.has(k)) return null;
+      const raw = store.get(k);
+      return opts?.type === 'json' ? JSON.parse(raw) : raw;
+    },
+    async put(k, v) { puts += 1; store.set(k, v); },
+    async delete(k) { store.delete(k); },
+    async list({ prefix = '' } = {}) {
+      return { keys: [...store.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })) };
+    },
+  };
+}
+
+function yahooRosterJson(rows) {
+  return {
+    fantasy_content: {
+      team: [
+        [{ team_key: '478.l.69840.t.1' }],
+        {
+          roster: {
+            0: {
+              players: Object.fromEntries(
+                rows.map((r, idx) => [
+                  String(idx),
+                  {
+                    player: [
+                      [
+                        { player_key: r.player_key },
+                        { name: { full: r.name } },
+                        { display_position: r.pos },
+                        { editorial_team_abbr: r.team },
+                        { status: r.injury_status || '' },
+                      ],
+                      { selected_position: [{ position: r.roster_slot }] },
+                    ],
+                  },
+                ])
+              ),
+            },
+          },
+        },
+      ],
+    },
+  };
+}
+
+const todayPt = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+const shiftIso = (iso, d) => {
+  const dt = new Date(iso + 'T12:00:00Z');
+  dt.setUTCDate(dt.getUTCDate() + d);
+  return dt.toISOString().slice(0, 10);
+};
+const d0 = todayPt, d1 = shiftIso(todayPt, 1), d2 = shiftIso(todayPt, 2);
+
+const nbaCdnSchedule = {
+  leagueSchedule: {
+    gameDates: [d0, d1, d2].map((d) => ({
+      games: [
+        { gameId: '0022600001', gameDateEst: `${d}T00:00:00Z`, awayTeam: { teamTricode: 'GSW' }, homeTeam: { teamTricode: 'BOS' } },
+        { gameId: '0022600002', gameDateEst: `${d}T00:00:00Z`, awayTeam: { teamTricode: 'DEN' }, homeTeam: { teamTricode: 'LAL' } },
+        { gameId: '0022600003', gameDateEst: `${d}T00:00:00Z`, awayTeam: { teamTricode: 'OKC' }, homeTeam: { teamTricode: 'MIA' } },
+      ],
+    })),
+  },
+};
+
+const yahooSettingsJson = {
+  fantasy_content: {
+    league: [
+      { league_key: '478.l.69840', name: 'Exhibit 10', scoring_type: 'head' },
+      {
+        settings: [
+          {
+            scoring_type: 'head',
+            il_eligible_statuses: 'INJ,OFS',
+            roster_positions: [
+              { roster_position: { position: 'IL', position_type: 'P', count: '2', is_starting_position: '0' } },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+};
+
+const origFetch = globalThis.fetch;
+globalThis.fetch = async (url) => {
+  const u = String(url);
+  if (u.includes('/league/478.l.69840/settings')) {
+    return new Response(JSON.stringify(yahooSettingsJson), { status: 200 });
+  }
+  if (u.includes('/league/478.l.69840/transactions')) {
+    return new Response(JSON.stringify({ fantasy_content: { league: [{}, { transactions: {} }] } }), { status: 200 });
+  }
+  if (u.includes('/team/478.l.69840.t.1/roster;date=')) {
+    return new Response(JSON.stringify(yahooRosterJson(cleanNbaRoster)), { status: 200 });
+  }
+  if (u.includes('cdn.nba.com/static/json/staticData/scheduleLeagueV2_1.json')) {
+    return new Response(JSON.stringify(nbaCdnSchedule), { status: 200 });
+  }
+  throw new Error('Unexpected fetch: ' + u);
+};
+
+try {
+  const nowLive = Date.now();
+  const kv = makeKv({
+    'yahooAuth:default': { access_token: 'tok', expires_at: nowLive + 3600_000 },
+    'league:yahoo-exhibit-10': { ...NBA_PROFILE, yahooLeagueKey: '478.l.69840', yahooLeagueId: '69840' },
+    'leagueSnapshot:yahoo-exhibit-10': {
+      leagueId: 'yahoo-exhibit-10',
+      leagueName: 'Exhibit 10',
+      syncedAt: nowLive - 60_000,
+      myTeam: { key: '478.l.69840.t.1', name: 'My Team' },
+      roster: cleanNbaRoster,
+      available: [{ player_key: '478.p.99', name: 'FA Guy', pos: 'PG' }],
+      coverage: { roster: 'yahoo', available: 'yahoo' },
+      freshness: {
+        roster: { current: true, source: 'yahoo', syncedAt: nowLive - 60_000 },
+        available: { current: true, source: 'yahoo', syncedAt: nowLive - 60_000 },
+      },
+      sourceStatus: { yahoo: { ok: true, syncedAt: nowLive - 60_000, yahooLeagueKey: '478.l.69840' } },
+    },
+    'irCheck:yahoo-exhibit-10': { result: 'clear', open: {}, unverified: [], checkedAt: nowLive - 60_000 },
+  });
+  const env = { MOCKS: kv, AUTH_TOKEN: 'secret' };
+
+  // Full audit + settings refresh -> genuine VERIFIED_SAFE across 3 days!
+  const res = await worker.fetch(
+    new Request('https://example.test/api/inseason/coverage?league=yahoo-exhibit-10&refreshSettings=1&runAudit=1', {
+      headers: { 'x-auth-token': 'secret' },
+    }),
+    env
+  );
+  assert.equal(res.status, 200);
+  const entry = await res.json();
+  assert.equal(entry.status, COVERAGE_STATUS.VERIFIED_SAFE, `expected VERIFIED_SAFE, got ${entry.status}: ${JSON.stringify(entry.uncertainty)}`);
+  assert.equal(entry.lineupHorizonChecked.days, 3);
+  assert.equal(entry.lineupHorizonChecked.complete, true);
+  assert.ok(entry.lastTransactionScanAt > 0);
+
+  // Repeat ?runAudit=1 with identical data -> 0 extra KV writes across txnScan, lineupAudit, coverage!
+  const putsAfterFirst = kv.puts;
+  const res2 = await worker.fetch(
+    new Request('https://example.test/api/inseason/coverage?league=yahoo-exhibit-10&runAudit=1', {
+      headers: { 'x-auth-token': 'secret' },
+    }),
+    env
+  );
+  assert.equal(res2.status, 200);
+  assert.equal(kv.puts, putsAfterFirst, 'unchanged audit + txnScan + coverage skips all KV puts');
+
+  // False-negative logging endpoint works cleanly and requires admin auth.
+  const fnUnauth = await worker.fetch(
+    new Request('https://example.test/api/inseason/coverage/false-negatives?league=yahoo-exhibit-10'),
+    env
+  );
+  assert.equal(fnUnauth.status, 401);
+
+  const fnPost = await worker.fetch(
+    new Request('https://example.test/api/inseason/coverage/false-negatives?league=yahoo-exhibit-10', {
+      method: 'POST',
+      headers: { 'x-auth-token': 'secret', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        date: d0,
+        category: 'lineup',
+        player: 'Guard One',
+        expectedStatus: 'ACTION_REQUIRED',
+        actualStatus: 'VERIFIED_SAFE',
+        description: 'Late scratch 15m before tip-off was missed by 4-hour poll.',
+      }),
+    }),
+    env
+  );
+  assert.equal(fnPost.status, 201);
+  const fnGet = await worker.fetch(
+    new Request('https://example.test/api/inseason/coverage/false-negatives?league=yahoo-exhibit-10', {
+      headers: { 'x-auth-token': 'secret' },
+    }),
+    env
+  );
+  const fnData = await fnGet.json();
+  assert.equal(fnData.count, 1);
+  assert.equal(fnData.entries[0].player, 'Guard One');
+} finally {
+  globalThis.fetch = origFetch;
+}
+
+console.log('Lineup audit & P1 pilot end-to-end: NBA/NHL/NFL slots, post-txn resets, schedule fail-closed, VERIFIED_SAFE, KV hash-skipping, and false-negative log passed.');

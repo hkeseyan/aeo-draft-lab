@@ -1,4 +1,4 @@
-import { analyzeScheduleWaivers, planningWindow, localDate } from './waiver-planner.js';
+import { analyzeScheduleWaivers, planningWindow, localDate, shiftDate } from './waiver-planner.js';
 import { fetchGameSchedule, manualGameSchedule } from './waiver-schedules.js';
 import { buildYahooHockeyWaiverExport } from './yahoo-hockey-export.js';
 import { normalizeYahooPendingTrades } from './yahoo-pending-trades.js';
@@ -21,6 +21,8 @@ import {
   sha256Hex,
   summarizeCoverage
 } from './coverage-ledger.js';
+import { diffTransactions, txnScanContentHash, txnScanKey } from './transaction-diff.js';
+import { auditMultiDayLineups, falseNegativesKey, lineupAuditContentHash, lineupAuditKey } from './lineup-audit.js';
 import { FinanceLedger } from './finance-store.js';
 export { FinanceLedger };
 var __defProp = Object.defineProperty;
@@ -1728,13 +1730,15 @@ async function refreshLeagueSettingsSnapshot(env, kv, originUrl, profile, { forc
   return nextRecord;
 }
 __name(refreshLeagueSettingsSnapshot, "refreshLeagueSettingsSnapshot");
-async function updateCoverageLedger(kv, profile, { snapshot = null, irState = null, settingsRecord = null, failure = "", now = Date.now() } = {}) {
+async function updateCoverageLedger(kv, profile, { snapshot = null, irState = null, settingsRecord = null, transactionScan = null, lineupAudit = null, failure = "", now = Date.now() } = {}) {
   const previous = await kv.get(coverageKey(profile.id), { type: "json" });
   const entry = buildCoverageEntry({
     profile,
     snapshot,
     irState,
     settingsRecord,
+    transactionScan,
+    lineupAudit,
     previousEntry: previous,
     now,
     failure
@@ -1748,6 +1752,88 @@ async function updateCoverageLedger(kv, profile, { snapshot = null, irState = nu
   return { entry: stored, written: true };
 }
 __name(updateCoverageLedger, "updateCoverageLedger");
+async function runTransactionScan(env, kv, originUrl, profile, snapshot, { now = Date.now() } = {}) {
+  const existing = await kv.get(txnScanKey(profile.id), { type: "json" });
+  if (!snapshot?.sourceStatus?.yahoo?.ok || !snapshot.sourceStatus.yahoo.yahooLeagueKey) {
+    return { state: existing || null, diff: null, written: false };
+  }
+  const token = await getYahooAccessToken(env, kv, originUrl);
+  if (!token) return { state: existing || null, diff: null, written: false };
+  const raw = await yahooJson(token, `league/${snapshot.sourceStatus.yahoo.yahooLeagueKey}/transactions;types=add,drop,trade,commish;count=50`);
+  const txns = yahooTransactionRows(raw);
+  const { nextState, diff } = diffTransactions(existing, txns, snapshot.myTeam?.key || "", now);
+  const contentHash = await txnScanContentHash(nextState);
+  if (existing && existing.contentHash === contentHash) {
+    return { state: { ...existing, scannedAt: now }, diff, written: false };
+  }
+  const stored = { ...nextState, contentHash };
+  await kv.put(txnScanKey(profile.id), JSON.stringify(stored));
+  return { state: stored, diff, written: true };
+}
+__name(runTransactionScan, "runTransactionScan");
+async function yahooRosterForDate(token, teamKey, dateStr, sport = "nba") {
+  const raw = await yahooJson(token, `team/${teamKey}/roster;date=${dateStr}`);
+  return yahooPlayerRows(raw, "", sport);
+}
+__name(yahooRosterForDate, "yahooRosterForDate");
+async function runLineupAudit(env, kv, originUrl, profile, snapshot, txnScanState, { now = Date.now() } = {}) {
+  const existing = await kv.get(lineupAuditKey(profile.id), { type: "json" });
+  if (!snapshot?.sourceStatus?.yahoo?.ok || !snapshot?.myTeam?.key) {
+    return { audit: existing || null, written: false };
+  }
+  const sport = profile.sport || "nfl";
+  const today = localDate(new Date(now));
+  const rostersByDate = {};
+  const schedulesByDate = {};
+  if (sport === "nba" || sport === "nhl") {
+    const token = await getYahooAccessToken(env, kv, originUrl);
+    if (!token) return { audit: existing || null, written: false };
+    const dates = [today, shiftDate(today, 1), shiftDate(today, 2)];
+    for (const dateStr of dates) {
+      try {
+        rostersByDate[dateStr] = await yahooRosterForDate(token, snapshot.myTeam.key, dateStr, sport);
+      } catch (e) {
+        if (dateStr === today && Array.isArray(snapshot.roster) && snapshot.roster.length) {
+          rostersByDate[dateStr] = snapshot.roster;
+        }
+      }
+    }
+    try {
+      const sched = await fetchGameSchedule(kv, sport, { start: dates[0], end: dates[2], days: dates });
+      for (const dateStr of dates) {
+        const playing = [];
+        for (const [teamCode, teamDates] of Object.entries(sched.teams || {})) {
+          if (Array.isArray(teamDates) && teamDates.includes(dateStr)) playing.push(teamCode);
+        }
+        schedulesByDate[dateStr] = playing;
+      }
+    } catch (e) {
+      console.error({ event: "lineup_audit_schedule_failed", leagueId: profile.id, sport, error: e.message });
+    }
+  } else {
+    rostersByDate[today] = Array.isArray(snapshot.roster) ? snapshot.roster : [];
+  }
+  const cutoffTs = existing?.auditedAt
+    ? Math.floor((existing.auditedAt - 60 * 1000) / 1000)
+    : Math.floor((now - 24 * 60 * 60 * 1000) / 1000);
+  const recentMyMoves = (txnScanState?.recentMyMoves || []).filter((m) => !m.timestamp || m.timestamp >= cutoffTs);
+  const audit = auditMultiDayLineups({
+    rostersByDate,
+    schedulesByDate,
+    profile,
+    previousLineupsByDate: existing?.lineupsByDate || {},
+    recentMyMoves,
+    now
+  });
+  const contentHash = await lineupAuditContentHash(audit);
+  if (existing && existing.contentHash === contentHash) {
+    return { audit: { ...existing, auditedAt: now }, written: false };
+  }
+  const stored = { ...audit, contentHash };
+  await kv.put(lineupAuditKey(profile.id), JSON.stringify(stored));
+  return { audit: stored, written: true };
+}
+__name(runLineupAudit, "runLineupAudit");
 function yahooTransactionRows(raw) {
   return collectYahooEntityNodes(raw, "transaction").map((node) => {
     // Players hang off the same node, so read the transaction's own fields from
@@ -1825,15 +1911,32 @@ async function runScheduledLeagueRefresh(env) {
         console.error({ event: "ir_check_failed", leagueId: profile.id, error: e.message });
       }
       let settingsRecord = await kv.get(settingsSnapshotKey(profile.id), { type: "json" });
-      if ((profile.platform === "yahoo" || profile.yahooLeagueId || profile.yahooLeagueKey) && (PILOT_LEAGUES.includes(profile.id) || !settingsRecord)) {
+      const isPilotOrAudited = PILOT_LEAGUES.includes(profile.id) || config.lineupAuditEnabled === true;
+      if ((profile.platform === "yahoo" || profile.yahooLeagueId || profile.yahooLeagueKey) && (isPilotOrAudited || !settingsRecord)) {
         try {
           settingsRecord = await refreshLeagueSettingsSnapshot(env, kv, originUrl, profile);
         } catch (e) {
           console.error({ event: "league_settings_refresh_failed", leagueId: profile.id, error: e.message });
         }
       }
+      let txnScan = await kv.get(txnScanKey(profile.id), { type: "json" });
+      let lineupAudit = await kv.get(lineupAuditKey(profile.id), { type: "json" });
+      if (snapshot && isPilotOrAudited && (profile.platform === "yahoo" || profile.yahooLeagueId || profile.yahooLeagueKey)) {
+        try {
+          const res = await runTransactionScan(env, kv, originUrl, profile, snapshot);
+          if (res.state) txnScan = res.state;
+        } catch (e) {
+          console.error({ event: "txn_scan_failed", leagueId: profile.id, error: e.message });
+        }
+        try {
+          const res = await runLineupAudit(env, kv, originUrl, profile, snapshot, txnScan);
+          if (res.audit) lineupAudit = res.audit;
+        } catch (e) {
+          console.error({ event: "lineup_audit_failed", leagueId: profile.id, error: e.message });
+        }
+      }
       try {
-        await updateCoverageLedger(kv, profile, { snapshot, irState, settingsRecord, failure });
+        await updateCoverageLedger(kv, profile, { snapshot, irState, settingsRecord, transactionScan: txnScan, lineupAudit, failure });
       } catch (e) {
         console.error({ event: "coverage_ledger_failed", leagueId: profile.id, error: e.message });
       }
@@ -3132,6 +3235,7 @@ var worker_default = {
         if (request.method !== "GET") return J({ error: "method" }, 405);
         const requestedLeague = url.searchParams.get("league");
         const refreshSettings = url.searchParams.get("refreshSettings") === "1";
+        const runAudit = url.searchParams.get("runAudit") === "1";
         if (requestedLeague) {
           const targetId = leagueId(url);
           const profile = await kv.get(leagueProfileKey(targetId), { type: "json" }) || { id: targetId, name: targetId, platform: "yahoo" };
@@ -3144,10 +3248,26 @@ var worker_default = {
             }
           }
           const stored = await kv.get(coverageKey(targetId), { type: "json" });
-          if (stored && !refreshSettings) return J(stored);
+          if (stored && !refreshSettings && !runAudit) return J(stored);
           const snapshot = await kv.get(leagueSnapshotKey(targetId), { type: "json" });
           const irState = await kv.get(irCheckKey(targetId), { type: "json" });
-          const { entry } = await updateCoverageLedger(kv, profile, { snapshot, irState, settingsRecord });
+          let txnScan = await kv.get(txnScanKey(targetId), { type: "json" });
+          let lineupAudit = await kv.get(lineupAuditKey(targetId), { type: "json" });
+          if (runAudit && snapshot && (profile.platform === "yahoo" || profile.yahooLeagueId || profile.yahooLeagueKey)) {
+            try {
+              const res = await runTransactionScan(env, kv, url, profile, snapshot);
+              if (res.state) txnScan = res.state;
+            } catch (e) {
+              return J({ error: "Yahoo transaction scan failed: " + e.message }, 502);
+            }
+            try {
+              const res = await runLineupAudit(env, kv, url, profile, snapshot, txnScan);
+              if (res.audit) lineupAudit = res.audit;
+            } catch (e) {
+              return J({ error: "Lineup audit failed: " + e.message }, 502);
+            }
+          }
+          const { entry } = await updateCoverageLedger(kv, profile, { snapshot, irState, settingsRecord, transactionScan: txnScan, lineupAudit });
           return J(entry);
         }
         const covList = await kv.list({ prefix: "coverage:" });
@@ -3164,7 +3284,9 @@ var worker_default = {
           const snapshot = await kv.get(leagueSnapshotKey(pid), { type: "json" });
           const irState = await kv.get(irCheckKey(pid), { type: "json" });
           const settingsRecord = await kv.get(settingsSnapshotKey(pid), { type: "json" });
-          entriesById.set(pid, buildCoverageEntry({ profile, snapshot, irState, settingsRecord }));
+          const txnScan = await kv.get(txnScanKey(pid), { type: "json" });
+          const lineupAudit = await kv.get(lineupAuditKey(pid), { type: "json" });
+          entriesById.set(pid, buildCoverageEntry({ profile, snapshot, irState, settingsRecord, transactionScan: txnScan, lineupAudit }));
         }
         return J(summarizeCoverage([...entriesById.values()]));
       }
@@ -3179,8 +3301,42 @@ var worker_default = {
         const profile = await kv.get(leagueProfileKey(lg), { type: "json" }) || { id: lg, name: lg, platform: "yahoo" };
         const snapshot = await kv.get(leagueSnapshotKey(lg), { type: "json" });
         const irState = await kv.get(irCheckKey(lg), { type: "json" });
-        const { entry } = await updateCoverageLedger(kv, profile, { snapshot, irState, settingsRecord: updated });
+        const txnScan = await kv.get(txnScanKey(lg), { type: "json" });
+        const lineupAudit = await kv.get(lineupAuditKey(lg), { type: "json" });
+        const { entry } = await updateCoverageLedger(kv, profile, { snapshot, irState, settingsRecord: updated, transactionScan: txnScan, lineupAudit });
         return J({ ok: true, coverage: entry });
+      }
+      if (path === "/api/inseason/coverage/false-negatives") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        const key = falseNegativesKey(lg);
+        if (request.method === "GET") {
+          const entries = await kv.get(key, { type: "json" }) || [];
+          return J({ leagueId: lg, count: entries.length, entries });
+        }
+        if (request.method === "POST") {
+          let b;
+          try { b = await request.json(); } catch { return J({ error: "bad json" }, 400); }
+          const description = String(b?.description || "").trim();
+          const category = String(b?.category || "lineup").trim();
+          const date = String(b?.date || localDate()).trim();
+          if (!description) return J({ error: "description is required" }, 400);
+          const entries = await kv.get(key, { type: "json" }) || [];
+          const record = {
+            id: `fn-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+            loggedAt: Date.now(),
+            date,
+            category,
+            player: String(b?.player || "").trim(),
+            expectedStatus: String(b?.expectedStatus || "ACTION_REQUIRED").trim(),
+            actualStatus: String(b?.actualStatus || "").trim(),
+            description
+          };
+          const next = [record, ...entries].slice(0, 100);
+          await kv.put(key, JSON.stringify(next));
+          return J({ ok: true, record, count: next.length }, 201);
+        }
+        return J({ error: "method" }, 405);
       }
       if (path === "/api/inseason/calibration") {
         const custom = await savedCalibrationRows(kv, lg);
