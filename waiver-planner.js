@@ -69,7 +69,7 @@ function normalize(raw, pool, profile, date, overrides) {
   const rank=number(row.ros_rank ?? row.ecr,999);
   const priority=number(row.lineup_priority, Number.isFinite(fppg)&&profile.scoringMode!=='categories'&&profile.scoringMode!=='roto'?fppg:1000-rank);
   const suppliedTeam=String(row.team||'').toUpperCase();
-  const aliases=profile.sport==='nhl'?{LA:'LAK',NJ:'NJD',SJ:'SJS',TB:'TBL',MON:'MTL',CLB:'CBJ',ANH:'ANA',WAS:'WSH'}:{GS:'GSW',NY:'NYK',NO:'NOP',SA:'SAS',PHO:'PHX',UTAH:'UTA'};
+  const aliases=profile.sport==='nhl'?{LA:'LAK',NJ:'NJD',SJ:'SJS',TB:'TBL',MON:'MTL',CLB:'CBJ',ANH:'ANA',WAS:'WSH'}:{GS:'GSW',NY:'NYK',NO:'NOP',NOR:'NOP',SA:'SAS',PHO:'PHX',UTH:'UTA',UTAH:'UTA'};
   const reserve=['IR','IR+','IL','IL+','NA'].includes(String(row.roster_slot||'').toUpperCase());
   return {...row,name:String(row.name||row.player||''),pos:String(row.pos||row.position||'').toUpperCase(),team:aliases[suppliedTeam]||suppliedTeam,fppg,rosRank:rank,priority,dropClass:reserve?'protected':String(row.drop_class||'unclassified').toLowerCase(),rosterSlot:String(row.roster_slot||'').toUpperCase()};
 }

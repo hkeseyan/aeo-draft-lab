@@ -2,6 +2,12 @@
 
 ## Agreed direction
 
+**Updated 2026-12-27 — migrated in code (pending deploy + first live refresh):**
+- `/api/nba/schedule` (Lineup Budget) and `waiver-schedules.js` (Waiver Lab / lineup audit) now share the canonical server-only **BALLDONTLIE** schedule service built on `nba-schedule-source.js`.
+- Resumable refresh (`advanceNbaSeasonRefresh`, invoked by the 4-hour cron and admin-only `POST /api/nba/schedule/refresh`) paginates `regular` + `ist` respecting the 5 req/min spacing, excludes postseason/postponed/Cup-championship games, validates matchup uniqueness, and publishes atomically to KV `nba:schedule:v2:season:<season>` with no short KV TTL (24h fresh check, last-known-good retained indefinitely on outage/429).
+- Waiver Lab reads the canonical season snapshot when available or fetches just the requested window directly from `BALLDONTLIE` (`waiver:schedule:nba:<start>:<end>`, 6h fresh + last-known-good fallback), mapping `NOR`→`NOP`, `PHO`→`PHX`, `UTH`→`UTA`.
+- Live ESPN calls are removed from `/api/nba/schedule` (ESPN injuries remain in place separately per user decision until paid return-date data is added).
+
 **Updated 2026-12-26 after live authenticated probe:**
 - **API-SPORTS free tier is out for 2026–27** — live probe returned `{"plan":"Free plans do not have access to this season, try from 2022 to 2024."}`. Steer away from API-SPORTS for schedules now; revisit it as a backup only if a paid subscription is purchased later for other capabilities.
 - **Primary ($0):** Use **BALLDONTLIE**'s documented free games endpoint (verified to return the full 2026–27 season) with a **24h KV cache + last-known-good fallback**. Use official NBA team listings and Hashtag Basketball for manual reconciliation only. Do not add scraping as a fallback or pay for a source yet.
