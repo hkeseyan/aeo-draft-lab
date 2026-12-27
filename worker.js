@@ -21,6 +21,8 @@ import {
   sha256Hex,
   summarizeCoverage
 } from './coverage-ledger.js';
+import { FinanceLedger } from './finance-store.js';
+export { FinanceLedger };
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 
@@ -2219,6 +2221,17 @@ var worker_default = {
       }
       if (!me) return J({ error: "sign-in required" }, 401);
       const requireAdmin = /* @__PURE__ */ __name(() => me.admin ? null : J({ error: "admin only" }, 403), "requireAdmin");
+      if (path === "/api/finance" || path === "/api/finance/history") {
+        if (!me.admin || me.accountsOff) return Response.json({ error: "Administrator sign-in required." }, {
+          status: 403, headers: { "Cache-Control": "no-store" }
+        });
+        if (request.method === "POST" && (request.headers.get("origin") !== url.origin ||
+            !/^application\/json(?:;|$)/i.test(request.headers.get("content-type") || ""))) {
+          return Response.json({ error: "Submit changes from Draft Lab." }, { status: 403 });
+        }
+        if (!env.FINANCE_LEDGER) return Response.json({ error: "Finance storage is unavailable." }, { status: 503 });
+        return env.FINANCE_LEDGER.get(env.FINANCE_LEDGER.idFromName(me.id)).fetch(request);
+      }
       if (path === "/api/users") {
         const denied = requireAdmin();
         if (denied) return denied;
