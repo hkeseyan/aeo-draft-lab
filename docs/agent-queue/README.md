@@ -6,6 +6,9 @@ the user wants. This folder holds the pieces small and clear enough to hand over
 Status, 2026-12-25: **nothing reads this folder automatically yet.** A brief runs only
 when the user approves it by hand.
 
+The four briefs in `proposed/` all ran on 2026-12-25. **Don't run them again.** Their
+checked findings are in `FEEDBACK.md`. They stay here until the user says keep or drop.
+
 ## How a brief moves
 
 | Where it is | What it means | Who moves it |

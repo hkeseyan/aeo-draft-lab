@@ -513,6 +513,57 @@ function renderRotoForecast(){
   [from,to].forEach((s,i)=>{if([...s.options].some(o=>o.value===previous[i]))s.value=previous[i];else if(i&&s.options.length>1)s.selectedIndex=1;});
   [from,to,el('rotoSwapGames')].forEach(control=>control.onchange=renderRotoSwap);
   renderRotoSwap();
+  renderRotoProgression(model,team,contested,fitById);
+}
+function renderRotoProgression(model,team,contested,fitById){
+  const textEl=el('rotoWeeklyNoteText');if(!textEl||typeof RotoProgression==='undefined')return;
+  const esc=faabEsc;
+  const gapsResult=typeof CategoryGaps!=='undefined'?CategoryGaps.categoryGaps(model.standings,model.categories,team.id):null;
+  const injuriesById=new Map();
+  team.players.forEach(p=>{if(p.status){const inj=injuryGamesLikelyMissed(p);if(inj)injuriesById.set(p.id,inj);}});
+  const fitScores=[...fitById.values()];
+  const note=RotoProgression.buildWeeklyNote({
+    model,
+    teamId:team.id,
+    fitScores,
+    gapsResult,
+    contested,
+    injuriesById,
+    asOfDate:new Date().toISOString().slice(0,10),
+    seasonEndDate:model.seasonEndDate,
+  });
+  if(!note){textEl.textContent='';return;}
+  textEl.textContent=note.summaryText;
+  const meta=el('rotoProgressionMeta');
+  if(meta){
+    const parts=[];
+    parts.push(`Sure starts: ${note.buckets.sureStarts.length}`);
+    parts.push(`Selective: ${note.buckets.selective.length}`);
+    parts.push(`Avoid overstarting: ${note.buckets.avoidOverstarting.length}`);
+    if(note.pacing.tightSlots.length)parts.push(`Tight slots (≥95%): ${note.pacing.tightSlots.join(', ')}`);
+    if(note.pacing.openSlots.length)parts.push(`Open slots: ${note.pacing.openSlots.map(s=>`${s.key} (${s.unfilled.toFixed(1)})`).join(', ')}`);
+    meta.textContent=parts.join(' · ');
+  }
+  const fmtVal=(key,v)=>Number.isFinite(v)?(nhlCatFormat(key,v)||v.toFixed(2)):'—';
+  const fmtDelta=(c,v)=>Number.isFinite(v)?((v>0?'+':'')+(c.isRatio?v.toFixed(3):v.toFixed(1))):'—';
+  const normTable=el('rotoNormalizedTable');
+  if(normTable&&note.normalized){
+    normTable.innerHTML='<thead><tr><th>Category</th><th>Team</th><th>Rank</th><th>Pts</th><th>League avg</th><th title="Signed so positive always means better than league average (flipped for TO/GAA)">vs Avg</th><th>To pass ahead</th><th>Cushion behind</th></tr></thead><tbody>'+
+      note.normalized.categories.map(c=>`<tr><td><b>${esc(c.key)}</b></td><td>${fmtVal(c.key,c.myValue)}</td><td>${c.myRank??'—'}</td><td>${c.myPoints!=null?c.myPoints.toFixed(1):'—'}</td><td>${fmtVal(c.key,c.leagueAvg)}</td><td style="${c.deltaVsAvg?nhlCatColor(Math.sign(c.deltaVsAvg)):''}">${fmtDelta(c,c.deltaVsAvg)}</td><td class="small">${c.gapToAhead!=null?`${c.gapToAhead} (${esc(c.aheadTeam?.name||'')})`:'Leading'}</td><td class="small">${c.cushionToBehind!=null?`${c.cushionToBehind} (${esc(c.behindTeam?.name||'')})`:'Last'}</td></tr>`).join('')+'</tbody>';
+  }
+  const fillerTable=el('rotoFillerTargetTable');
+  if(fillerTable){
+    fillerTable.innerHTML='<thead><tr><th>Category</th><th>Status</th><th>Roster avg</th><th>Filler target</th><th>Guidance</th></tr></thead><tbody>'+
+      note.fillerTarget.categories.map(c=>{
+        const fmtF=v=>v==null?'—':(c.isRatio?((v<=1&&!c.lowerBetter)?(v*100).toFixed(1)+'%':v.toFixed(2)):v.toFixed(2));
+        return `<tr><td><b>${esc(c.key)}</b></td><td>${c.isContested?'Contested':'Hold'}</td><td>${fmtF(c.rosterAvg)}</td><td><b>${c.direction==='at most'?'≤':'≥'}${fmtF(c.target)}</b></td><td class="small muted">${esc(c.note)}</td></tr>`;
+      }).join('')+'</tbody>';
+  }
+  const copyBtn=el('rotoCopyWeeklyNote'),copyStatus=el('rotoWeeklyNoteStatus');
+  if(copyBtn)copyBtn.onclick=async()=>{
+    try{await navigator.clipboard.writeText(note.summaryText);if(copyStatus)copyStatus.textContent='Copied.';}
+    catch{if(copyStatus)copyStatus.textContent='Select the text above to copy.';}
+  };
 }
 function renderRotoSwap(){
   const model=ROTO_LAST_MODEL;if(!model)return;

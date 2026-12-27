@@ -3,7 +3,7 @@
 // Output matches the snapshot shape shared with Yahoo and Sleeper live sync:
 //   { teams:[{key,name,slot,mine:false}], results:[{pick,round,name,pos,teamKey,playerKey,keeper,cost}],
 //     tradedPicks:[{round,originalKey,originalSlot,ownerKey}], keepers:[], count }
-// Live responses have not been verified yet (Fantrax API keys pending review).
+// Single-league keys are live in KV (PR #134), but live draft-endpoint response shapes are not verified yet.
 
 function indexPlayerIds(raw) {
   const out = {};

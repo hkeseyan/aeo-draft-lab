@@ -141,6 +141,16 @@ own schedule store — team codes collide across sports (BOS is both the
 Celtics and the Bruins), so a league switch must never let one sport's
 cached dates answer for the other's team of the same code.
 
+### Roto progression & weekly note (2026-12-26)
+
+In **In-season → Roto standings**, the collapsible **Roto progression & weekly note** panel turns the current `RotoForecast` model, `CategoryGaps`, and `CategoryFit` into a deterministic, copyable weekly brief via the pure module `public/roto-progression.js` (`RotoProgression`, no AI model, no ambient browser state):
+
+- **Normalized on Me** (`normalizeToTeam`): shows each category alongside the league average, a signed `vs Avg` column (flipped for lower-is-better categories like TO/GAA so positive always means better than average), gap to pass the next team ahead, and cushion over the team behind.
+- **Cap pacing & streaming phase** (`pacingSummary`): reports used/total slot capacity, unfilled ("filler") games open, tight slots (≥95% used), open slots (>2 unfilled), and a deterministic pace phase (`over-cap`, `patient`, `ramp` for Jan–Mar, `push` within 35 days of `seasonEndDate`, `weekly`, or `balanced`).
+- **Sure starts & injured list** (`playerBuckets`): groups rostered players by `CategoryFit` tier with remaining scheduled games and planned/counted GP, and lists injured players with optional return-date/missed-game estimates when available.
+- **Filler target per-game profile** (`fillerTargetLine`): derived strictly from the team's own roster baselines (no hardcoded stat numbers) — contested counting categories target the roster's 75th percentile (25th for lower-is-better), uncontested categories hold the roster average, and ratio categories target the roster's pooled rate so filler starts do not dilute percentages.
+- **Copy weekly note**: plain-text summary ready to paste or hand off to a future scheduled report. Live per-position Yahoo games-used counters and reconciliation against prior-season spreadsheet formulas remain open. See `docs/ROTO_PROGRESSION.md`.
+
 ### Game of Zones keeper auction (2026-10-27)
 
 NBA category draft pages offer per-category priority dropdowns: 0, 0.25, 0.5, 0.75, 1, 1.5 and 2. Defaults are 1 except TO at 0.25; zero is a hard punt. Draft-specific overrides are saved in setup and config/mock snapshots, reset on league switches, and immediately update personal category values, ranks, tiers and bids. Opponent market weights retain default category priorities. These preferences never alter the league's scoring or projected raw category totals. All nine signed contributions follow the same z-score weighting; FT receives no additional special markdown.
@@ -1160,7 +1170,7 @@ finish), not in the overall layout.
   snake/linear, and Fantrax snake/linear now have an admin-only live-draft
   polling MVP via `/api/{yahoo,sleeper,fantrax}/live-draft`, `sleeper-draft.js`,
   `fantrax-draft.js`, and `public/live-draft-sync.js`; live responses are not
-  yet verified against active drafts and Fantrax awaits API keys). Note:
+  yet verified against active drafts; Fantrax single-league keys are live in KV per PR #134, though `getDraftResults`/`getDraftPicks` shapes are not yet live-verified). Note:
   Yahoo only exposes completed sales/picks (no current nomination or live bid);
   manual `pickOwnerOverride` trades take precedence over the platform and are
   shown as pending until the platform matches; slotted keepers reserve their
@@ -1259,3 +1269,20 @@ The tool is read-only: no add/drop transaction, trade execution or lineup writes
 
 The private ChatGPT plugin previously named `aeo-draft-lab-trades` should be updated (not cloned) to request both scopes, expose a hockey-waiver skill and explain required reauthorization. Repository code deployment and plugin release are separate; verify both independently.
 
+## Injury status log (added 2026-12-25)
+
+A quiet record of when Yahoo changes a player's injury status. It measures how
+quickly Yahoo updates; it never sends an alert and has no screen in the app.
+
+- **When:** :05, :20, :35 and :50, from 5:05am to 11:50pm Pacific. Nothing overnight.
+- **Who:** every player on the connected Yahoo account's NBA and NHL teams, read in
+  one request. A player on several teams counts once.
+- **What it keeps:** each change of status or injury note, with the time it was
+  first seen and the time of the last check before it, so the change happened between
+  the two. Three weeks of changes, at most 2,000. A pickup, a drop or the first
+  read is not a change.
+- **Failures:** a failed read, or a sport that suddenly comes back empty, is counted
+  and leaves the last statuses alone. The next change then shows a wider window.
+- **Where:** `injury-log.js`, saved under the `injuryLog` key, read by the admin at
+  `GET /api/injury-log`. Its schedule in `wrangler.toml` must match
+  `INJURY_LOG_CRON`; it runs alone, without the four-hour league refresh.
