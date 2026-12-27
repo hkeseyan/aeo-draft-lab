@@ -1818,6 +1818,38 @@ async function runLineupAudit(env, kv, originUrl, profile, snapshot, txnScanStat
       }
     } catch (e) {
       console.error({ event: "lineup_audit_schedule_failed", leagueId: profile.id, sport, error: e.message });
+      // cdn.nba.com is frequently blocked by Akamai (403) from Cloudflare Workers
+      // edge. Fall back to date-exact NBA scoreboard (3 cached calls, local slate
+      // date without UTC midnight shift; temporary until PR #111's BALLDONTLIE
+      // schedule service replaces ESPN per docs/ESPN_AUDIT.md). Fail closed on error.
+      if (sport === "nba") {
+        await Promise.all(dates.map(async (dateStr) => {
+          const cacheKey = `nba:daysched:${dateStr}`;
+          let playing = await kv.get(cacheKey, { type: "json" });
+          if (!Array.isArray(playing)) {
+            try {
+              const compact = dateStr.replace(/-/g, "");
+              const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=${compact}`, { headers: { "User-Agent": NBA_UA } });
+              if (!r.ok) return;
+              const data = await r.json();
+              const teams = new Set();
+              for (const ev of data?.events || []) {
+                for (const comp of ev?.competitions || []) {
+                  for (const c of comp?.competitors || []) {
+                    const ab = String(c?.team?.abbreviation || "").trim().toUpperCase();
+                    if (ab) teams.add(ab);
+                  }
+                }
+              }
+              playing = [...teams];
+              await kv.put(cacheKey, JSON.stringify(playing), { expirationTtl: 6 * 60 * 60 });
+            } catch {
+              return;
+            }
+          }
+          schedulesByDate[dateStr] = playing;
+        }));
+      }
     }
   } else {
     rostersByDate[today] = Array.isArray(snapshot.roster) ? snapshot.roster : [];
