@@ -147,7 +147,8 @@ export async function fetchApiSportsSeason({key,season,fetchImpl=fetch}={}) {
   const url=new URL('https://v2.nba.api-sports.io/games');
   url.searchParams.set('league','standard');url.searchParams.set('season',String(season));
   const payload=await jsonGet(fetchImpl,url,{'x-apisports-key':key},'API-SPORTS');
-  if(!Array.isArray(payload?.response)||Object.keys(payload.errors||{}).length)throw new Error('API-SPORTS returned errors or malformed games payload');
+  if(payload.errors&&typeof payload.errors==='object'&&Object.keys(payload.errors).length)throw new Error('API-SPORTS returned errors: '+JSON.stringify(payload.errors).slice(0,240));
+  if(!Array.isArray(payload?.response))throw new Error('API-SPORTS malformed games payload');
   if(payload.results!=null&&Number(payload.results)!==payload.response.length)throw new Error('API-SPORTS incomplete games response');
   return uniqueGames(normalizeApiSports(payload.response,{season}));
 }

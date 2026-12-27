@@ -2,6 +2,11 @@
 
 ## Agreed direction
 
+**Updated 2026-12-26 after live authenticated probe:**
+- **API-SPORTS free tier is out for 2026–27** — live probe returned `{"plan":"Free plans do not have access to this season, try from 2022 to 2024."}`. Steer away from API-SPORTS for schedules now; revisit it as a backup only if a paid subscription is purchased later for other capabilities.
+- **Primary ($0):** Use **BALLDONTLIE**'s documented free games endpoint (verified to return the full 2026–27 season) with a **24h KV cache + last-known-good fallback**. Use official NBA team listings and Hashtag Basketball for manual reconciliation only. Do not add scraping as a fallback or pay for a source yet.
+
+*(Original 2026-12-24 plan below kept for reference.)*
 Use BALLDONTLIE's documented free games endpoint as primary and API-SPORTS'
 dedicated NBA free tier as the independent budget fallback. Use official NBA
 team listings and Hashtag Basketball for manual reconciliation only. Consider

@@ -57,7 +57,7 @@ const fetchedBackup=await fetchApiSportsSeason({season,key:'fixture',fetchImpl:a
   return Response.json({response:[a(2,'2026-12-24T03:00:00Z','DEN','LAL')],results:1,errors:[]});
 }});
 assert.equal(fetchedBackup.length,1);
-await assert.rejects(()=>fetchApiSportsSeason({season,key:'fixture',fetchImpl:async()=>Response.json({response:[],errors:{token:'bad'}})}),/errors/);
+await assert.rejects(()=>fetchApiSportsSeason({season,key:'fixture',fetchImpl:async()=>Response.json({response:[],errors:{token:'bad'}})}),/errors.*bad/);
 await assert.rejects(()=>fetchBallDontLieSeason({season,key:'fixture',fetchImpl:async()=>new Response('',{status:429})}),/429/);
 await assert.rejects(()=>fetchBallDontLieSeason({season,key:''}),/key missing/);
 console.log('NBA provider adapters: dates, IDs, Cup, status, pagination, rate-limit spacing and validation fixtures passed.');
