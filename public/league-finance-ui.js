@@ -10,6 +10,35 @@ const labels = {
   kind: 'Type', amountCents: 'Amount', status: 'Status', date: 'Date', reference: 'Payment reference',
   outstandingCents: 'Outstanding', obligationId: 'Obligation',
 };
+const csvFormatNotes = {
+  participants: 'Unique id, required name. Aliases/contact/notes optional; collectionContactId must match another participant id.',
+  leagues: 'season = YYYY. role = commissioner | personal | both | unclassified. poolCents = whole cents (e.g. 60000 for $600.00).',
+  teams: 'leagueId and participantId must exist. platformTeamId optional.',
+  obligations: 'kind = commissioner_dues | commissioner_prize | personal_entry | personal_winnings. status = confirmed | review | void. amountCents = whole cents.',
+  transactions: 'date = YYYY-MM-DD (or MM/DD/YYYY). kind = cash_in | cash_out | offset | withholding. status = posted | proposed | void. amountCents = whole cents.',
+  allocations: 'Links transactionId and obligationId. amountCents = whole cents.',
+};
+
+function quickSlugId(value) {
+  const base = String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 28) || 'p';
+  const suffix = (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(16).slice(2)).replace(/-/g, '').slice(0, 8);
+  return `${base}-${suffix}`;
+}
+
+function parseParticipantLines(text) {
+  const lines = String(text || '').split(/\r?\n/);
+  const rows = [];
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) continue;
+    const parts = (line.includes('\t') ? line.split('\t') : line.split(',')).map(part => part.trim());
+    const name = parts[0] || '';
+    if (!name) continue;
+    if (rows.length === 0 && name.toLowerCase() === 'name' && (!parts[1] || parts[1].toLowerCase() === 'aliases')) continue;
+    rows.push({ name, aliases: parts[1] || '', contact: parts[2] || '' });
+  }
+  return rows;
+}
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 });
 const dollars = value => value == null ? '—' : money.format(value / 100);
@@ -186,11 +215,266 @@ export function mountLeagueFinance(root, context) {
         : element('p', rows.length ? 'No matching records.' : 'No records yet.', { class: 'small muted' }));
     }
     search.oninput = () => { filter = search.value; resultsTable(); };
-    surface.append(element('div', [button({
+    const toolbarButtons = [button({
       participants: 'Add participant', leagues: 'Add league', teams: 'Map team', obligations: 'Add obligation', transactions: 'Record transaction',
-    }[page], () => edit(page)), search], { class: 'row', style: 'gap:8px;flex-wrap:wrap;margin:10px 0' }));
+    }[page], () => edit(page))];
+    if (page === 'participants') toolbarButtons.push(button('Quick-add people', () => quickAddParticipants()));
+    if (page === 'obligations') toolbarButtons.push(button('Quick-add league dues', () => quickAddObligations()));
+    toolbarButtons.push(search);
+    surface.append(element('div', toolbarButtons, { class: 'row', style: 'gap:8px;flex-wrap:wrap;margin:10px 0' }));
     resultsTable();
     surface.append(results);
+  }
+
+  function quickAddParticipants() {
+    const form = element('form', null, { class: 'card' });
+    const textarea = element('textarea', null, {
+      rows: '6',
+      style: 'width:100%',
+      placeholder: 'One person per line: Name  (or Name, aliases, contact — tab-separated paste from Google Sheets works too)',
+      'aria-label': 'People to add',
+    });
+    const previewArea = element('div');
+    const error = element('p', '', { class: 'small', role: 'alert' });
+    const saveButton = element('button', 'Add selected people', { type: 'submit' });
+    saveButton.disabled = true;
+    let draftRows = [];
+    const existingNames = new Set(state.data.participants.map(p => p.name.trim().toLowerCase()));
+
+    function updateSubmitLabel() {
+      const count = draftRows.filter(item => item.include.checked).length;
+      saveButton.disabled = count === 0;
+      saveButton.textContent = count ? `Add ${count} ${count === 1 ? 'person' : 'people'}` : 'Add selected people';
+    }
+
+    function buildPreview() {
+      error.textContent = '';
+      const parsed = parseParticipantLines(textarea.value);
+      if (!parsed.length) {
+        draftRows = [];
+        previewArea.replaceChildren(element('p', 'Paste at least one name to preview.', { class: 'small muted' }));
+        updateSubmitLabel();
+        return;
+      }
+      draftRows = parsed.map(item => {
+        const include = element('input', null, { type: 'checkbox', 'aria-label': `Include ${item.name}` });
+        include.checked = true;
+        include.onchange = updateSubmitLabel;
+        const nameInput = element('input', null, { type: 'text', 'aria-label': 'Participant name' });
+        nameInput.value = item.name;
+        const aliasInput = element('input', null, { type: 'text', 'aria-label': 'Participant aliases' });
+        aliasInput.value = item.aliases;
+        const contactInput = element('input', null, { type: 'text', 'aria-label': 'Participant contact' });
+        contactInput.value = item.contact;
+        const note = existingNames.has(item.name.trim().toLowerCase())
+          ? element('span', 'Matches existing name', { class: 'small muted' })
+          : element('span', 'New', { class: 'small muted' });
+        return { include, nameInput, aliasInput, contactInput, note };
+      });
+      previewArea.replaceChildren(
+        element('p', 'Review before saving. Matching names are flagged, never merged automatically — uncheck duplicates or keep them as separate people.', { class: 'small muted' }),
+        table(['Add', 'Name', 'Aliases', 'Direct contact', 'Check'], draftRows.map(r => [r.include, r.nameInput, r.aliasInput, r.contactInput, r.note]))
+      );
+      updateSubmitLabel();
+    }
+
+    form.append(
+      element('h3', 'Quick-add people'),
+      element('p', 'Paste names one per line (or Name, aliases, contact — comma or tab separated from Google Sheets).', { class: 'small muted' }),
+      textarea,
+      element('div', [button('Preview rows', buildPreview)], { class: 'row', style: 'gap:8px;margin:8px 0' }),
+      previewArea,
+      element('div', [saveButton, button('Close', () => editor.replaceChildren())], { class: 'row', style: 'gap:8px;margin-top:12px' }),
+      error
+    );
+    form.onsubmit = event => {
+      event.preventDefault();
+      error.textContent = '';
+      try {
+        const selected = draftRows.filter(r => r.include.checked);
+        if (!selected.length) throw new Error('Select at least one person to add.');
+        const usedIds = new Set(state.data.participants.map(p => p.id));
+        const rows = selected.map(r => {
+          const personName = r.nameInput.value.trim();
+          if (!personName) throw new Error('Every selected person needs a name.');
+          let id = quickSlugId(personName);
+          while (usedIds.has(id)) id = quickSlugId(personName);
+          usedIds.add(id);
+          return {
+            id,
+            name: personName,
+            aliases: r.aliasInput.value.trim(),
+            contact: r.contactInput.value.trim(),
+            collectionContactId: '',
+            notes: '',
+          };
+        });
+        submit({ participants: rows }, '', error);
+      } catch (exception) { error.textContent = exception.message; }
+    };
+    editor.replaceChildren(form);
+    form.scrollIntoView({ block: 'nearest' });
+  }
+
+  function quickAddObligations() {
+    const profile = context.currentLeague();
+    const defaultLeague = state.data.leagues.find(row => profile?.id && row.draftLabLeagueId === profile.id)?.id || '';
+    const form = element('form', null, { class: 'card' });
+    const leagueSelect = dropdown(choices('leagues'), defaultLeague, 'Choose a league');
+    leagueSelect.setAttribute('aria-label', 'Target league');
+    const kindSelect = dropdown(FINANCE_OPTIONS.obligations.kind.map(opt => [opt, humanize(opt)]), 'commissioner_dues', 'Choose type');
+    kindSelect.setAttribute('aria-label', 'Obligation type');
+    const statusSelect = dropdown(['confirmed', 'review'].map(opt => [opt, humanize(opt)]), 'confirmed', 'Choose status');
+    statusSelect.setAttribute('aria-label', 'Obligation status');
+    const defaultAmount = element('input', null, { type: 'text', inputmode: 'decimal', placeholder: '50.00', 'aria-label': 'Default amount' });
+    const notesInput = element('input', null, { type: 'text', placeholder: 'Optional note for all added rows', 'aria-label': 'Batch notes' });
+    const searchInput = element('input', null, { type: 'search', placeholder: 'Filter people', 'aria-label': 'Filter people' });
+    const listArea = element('div');
+    const error = element('p', '', { class: 'small', role: 'alert' });
+    const saveButton = element('button', 'Add selected obligations', { type: 'submit' });
+
+    const controls = element('div', [
+      label('League', leagueSelect),
+      label('Type', kindSelect),
+      label('Default amount ($)', defaultAmount),
+      label('Status', statusSelect),
+      label('Notes', notesInput),
+    ], { style: 'display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(160px,1fr))' });
+
+    const entryRows = state.data.participants
+      .slice()
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map(person => {
+        const check = element('input', null, { type: 'checkbox', 'aria-label': `Select ${person.name}` });
+        const amount = element('input', null, { type: 'text', inputmode: 'decimal', placeholder: '0.00', 'aria-label': `Amount for ${person.name}` });
+        const statusSpan = element('span', '', { class: 'small muted' });
+        return { person, check, amount, statusSpan };
+      });
+
+    const hasExisting = personId => state.data.obligations.some(ob =>
+      ob.status !== 'void' &&
+      ob.leagueId === leagueSelect.value &&
+      ob.participantId === personId &&
+      ob.kind === kindSelect.value
+    );
+
+    function updateLabels() {
+      const count = entryRows.filter(item => item.check.checked).length;
+      saveButton.disabled = count === 0;
+      saveButton.textContent = count ? `Add ${count} ${count === 1 ? 'obligation' : 'obligations'}` : 'Add selected obligations';
+      for (const item of entryRows) {
+        item.statusSpan.textContent = leagueSelect.value && hasExisting(item.person.id) ? 'Already recorded' : '';
+      }
+    }
+
+    function applyDefaultToChecked() {
+      const val = defaultAmount.value.trim();
+      for (const item of entryRows) {
+        if (item.check.checked || !item.amount.value.trim()) item.amount.value = val;
+      }
+    }
+
+    function renderChecklist() {
+      const term = searchInput.value.trim().toLowerCase();
+      const shown = entryRows.filter(item =>
+        !term ||
+        item.person.name.toLowerCase().includes(term) ||
+        String(item.person.aliases || '').toLowerCase().includes(term)
+      );
+      if (!entryRows.length) {
+        listArea.replaceChildren(element('p', 'Add participants first before creating league dues.', { class: 'small muted' }));
+        return;
+      }
+      listArea.replaceChildren(table(
+        ['Add', 'Person', 'Amount ($)', 'Existing'],
+        shown.map(item => [
+          item.check,
+          item.person.aliases ? `${item.person.name} (${item.person.aliases})` : item.person.name,
+          item.amount,
+          item.statusSpan,
+        ])
+      ));
+      updateLabels();
+    }
+
+    for (const item of entryRows) item.check.onchange = updateLabels;
+    leagueSelect.onchange = updateLabels;
+    kindSelect.onchange = updateLabels;
+    searchInput.oninput = renderChecklist;
+    defaultAmount.onblur = () => {
+      const val = defaultAmount.value.trim();
+      if (!val) return;
+      for (const item of entryRows) {
+        if (!item.amount.value.trim()) item.amount.value = val;
+      }
+    };
+
+    const batchActions = element('div', [
+      searchInput,
+      button('Select missing', () => {
+        for (const item of entryRows) {
+          item.check.checked = !leagueSelect.value || !hasExisting(item.person.id);
+          if (item.check.checked && !item.amount.value.trim()) item.amount.value = defaultAmount.value.trim();
+        }
+        updateLabels();
+      }),
+      button('Select all', () => {
+        for (const item of entryRows) {
+          item.check.checked = true;
+          if (!item.amount.value.trim()) item.amount.value = defaultAmount.value.trim();
+        }
+        updateLabels();
+      }),
+      button('Clear all', () => {
+        for (const item of entryRows) item.check.checked = false;
+        updateLabels();
+      }),
+      button('Apply default to checked', applyDefaultToChecked),
+    ], { class: 'row', style: 'gap:8px;flex-wrap:wrap;margin:10px 0' });
+
+    form.append(
+      element('h3', 'Quick-add league dues'),
+      element('p', 'Pick a league, set the default amount, check participants, tweak any exceptions, and save once.', { class: 'small muted' }),
+      controls,
+      batchActions,
+      listArea,
+      element('div', [saveButton, button('Close', () => editor.replaceChildren())], { class: 'row', style: 'gap:8px;margin-top:12px' }),
+      error
+    );
+    renderChecklist();
+
+    form.onsubmit = event => {
+      event.preventDefault();
+      error.textContent = '';
+      try {
+        if (!leagueSelect.value) throw new Error('Choose a league first.');
+        const selected = entryRows.filter(item => item.check.checked);
+        if (!selected.length) throw new Error('Select at least one person.');
+        const usedIds = new Set(state.data.obligations.map(ob => ob.id));
+        const rows = selected.map(item => {
+          const amountText = item.amount.value.trim() || defaultAmount.value.trim();
+          const cents = centsFromDollars(amountText);
+          if (statusSelect.value === 'confirmed' && cents == null) {
+            throw new Error(`Enter an amount for ${item.person.name}.`);
+          }
+          let id = quickSlugId(`ob-${item.person.name}`);
+          while (usedIds.has(id)) id = quickSlugId(`ob-${item.person.name}`);
+          usedIds.add(id);
+          return {
+            id,
+            leagueId: leagueSelect.value,
+            participantId: item.person.id,
+            kind: kindSelect.value,
+            amountCents: cents,
+            status: statusSelect.value,
+            notes: notesInput.value.trim(),
+          };
+        });
+        submit({ obligations: rows }, '', error);
+      } catch (exception) { error.textContent = exception.message; }
+    };
+    editor.replaceChildren(form);
+    form.scrollIntoView({ block: 'nearest' });
   }
 
   function control(type, key, value) {
@@ -416,8 +700,16 @@ export function mountLeagueFinance(root, context) {
       element('div', [file, preview, commit], { class: 'row', style: 'gap:8px;flex-wrap:wrap' }), info,
       element('div', [exportType, button('Download tab CSV', () => {
         if (exportType.value) download(FINANCE_TABS[exportType.value] + '.csv', financeCsv(exportType.value, state.data[exportType.value]), 'text/csv');
+      }), button('Download blank CSV template', () => {
+        if (exportType.value) download(FINANCE_TABS[exportType.value] + '-template.csv', financeCsv(exportType.value, []), 'text/csv');
       }), button('Download ledger JSON', () => download('Draft-Lab-finance.json', JSON.stringify({ version: 1, records: state.data }, null, 2), 'application/json'))],
-      { class: 'row', style: 'gap:8px;flex-wrap:wrap' }));
+      { class: 'row', style: 'gap:8px;flex-wrap:wrap' }),
+      element('h3', 'CSV format reference'),
+      table(['Tab', 'Columns', 'Notes'], Object.entries(FINANCE_TABLES).map(([key, cols]) => [
+        FINANCE_TABS[key],
+        cols.join(', '),
+        csvFormatNotes[key] || '',
+      ])));
   }
 
   return { load };
