@@ -27,6 +27,63 @@ export const settingsSnapshotKey = (lg) => `leagueSettingsSnapshot:${lg}`;
 
 const IL_SLOT_RE = /^(IR|IL|LTIR)\+?$/i;
 const IL_SETTING_KEY_RE = /(^|_)(il|ir|injured|injury|inj|il_plus|ir_plus|reserve|out_elig)(_|$)/i;
+
+// Parse user-entered manual IL/IR statuses (e.g. "INJ, OFS, O" or "INJ/O").
+export function parseIlStatusList(raw) {
+  return [...new Set(
+    String(raw || '')
+      .toUpperCase()
+      .split(/[\s,;/|]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+  )];
+}
+
+// Indirect detector for silent midseason commissioner IL-rule edits: Yahoo omits
+// flexible NBA IL statuses from /settings, but still returns per-player
+// `ir_eligible_positions` on live roster/available reads. When a manual rule
+// has been recorded, flag any player whose live Yahoo IL/IR eligibility
+// contradicts it (never fires when Yahoo omits IR flags altogether).
+export function detectIlRuleDrift(snapshot, manualIlRaw) {
+  const allowed = parseIlStatusList(manualIlRaw);
+  if (!allowed.length || !snapshot) return [];
+  const allowedSet = new Set(allowed);
+  const rows = [
+    ...(Array.isArray(snapshot.roster) ? snapshot.roster : []),
+    ...(snapshot.freshness?.available?.current && Array.isArray(snapshot.available) ? snapshot.available : []),
+  ];
+  const sendsIrFlags = rows.some((p) => Array.isArray(p?.ir_eligible_positions) && p.ir_eligible_positions.length > 0);
+  if (!sendsIrFlags) return [];
+
+  const drifts = [];
+  const seen = new Set();
+  for (const p of rows) {
+    const status = String(p?.injury_status || '').trim().toUpperCase();
+    if (!status || !Array.isArray(p?.ir_eligible_positions)) continue;
+    const key = String(p.player_key || p.name || '').toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+
+    const yahooAllowsIr = p.ir_eligible_positions.some((pos) => IL_SLOT_RE.test(String(pos || '')));
+    const manualAllowsIr = allowedSet.has(status);
+    if (yahooAllowsIr && !manualAllowsIr) {
+      drifts.push({
+        kind: 'unexpected_il_eligible',
+        player: p.name,
+        status,
+        yahooIrSlots: p.ir_eligible_positions,
+      });
+    } else if (!yahooAllowsIr && manualAllowsIr) {
+      drifts.push({
+        kind: 'unexpected_il_ineligible',
+        player: p.name,
+        status,
+        yahooIrSlots: [],
+      });
+    }
+  }
+  return drifts.slice(0, 10);
+}
 const VOLATILE_SETTING_KEYS = new Set([
   'current_week',
   'current_date',
@@ -394,6 +451,24 @@ export function buildCoverageEntry({
     );
   } else if (platform === 'yahoo' && hasIrSlots && sport === 'nba' && !hasYahooIlRules && !manualIlStatuses) {
     uncertainty.push('Yahoo league settings did not expose an explicit flexible-IL status list; record it manually on Safety & Coverage or rely on per-player Yahoo IR eligibility flags.');
+  }
+  if (manualIlStatuses && readState === 'ok') {
+    const drifts = detectIlRuleDrift(snapshot, manualIlStatuses);
+    if (drifts.length) {
+      const sample = drifts
+        .slice(0, 3)
+        .map((d) =>
+          d.kind === 'unexpected_il_eligible'
+            ? `${d.player} (${d.status}) is IL-eligible on Yahoo`
+            : `${d.player} (${d.status}) is NOT IL-eligible on Yahoo`
+        )
+        .join('; ');
+      advisories.push({
+        code: 'il_rule_drift_detected',
+        message: `Possible silent IL-rule change vs. manual rule [${manualIlStatuses}]: ${sample}${drifts.length > 3 ? ` (+${drifts.length - 3} more)` : ''}. Double-check Yahoo league settings.`,
+        drifts,
+      });
+    }
   }
 
   if (snapshot?.poolPotentiallyTruncated) {
