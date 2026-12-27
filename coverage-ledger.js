@@ -26,7 +26,7 @@ export const coverageKey = (lg) => `coverage:${lg}`;
 export const settingsSnapshotKey = (lg) => `leagueSettingsSnapshot:${lg}`;
 
 const IL_SLOT_RE = /^(IR|IL|LTIR)\+?$/i;
-const IL_SETTING_KEY_RE = /(^|_)(il|ir|injured|inj|il_plus|ir_plus)(_|$)/i;
+const IL_SETTING_KEY_RE = /(^|_)(il|ir|injured|injury|inj|il_plus|ir_plus|reserve|out_elig)(_|$)/i;
 const VOLATILE_SETTING_KEYS = new Set([
   'current_week',
   'current_date',
@@ -450,6 +450,7 @@ export function buildCoverageEntry({
           hash: settingsRecord.hash || null,
           ilSlots: settingsRecord.summary.ilSlots || [],
           ilEligibility: settingsRecord.summary.ilEligibility || {},
+          rules: settingsRecord.summary.rules || {},
           unacknowledgedChangeCount: unackedSettingsChanges.length,
           recentChanges: (settingsRecord.changeHistory || []).slice(0, 10),
         }

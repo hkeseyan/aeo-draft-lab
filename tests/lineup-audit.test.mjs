@@ -370,6 +370,55 @@ try {
   const fnData = await fnGet.json();
   assert.equal(fnData.count, 1);
   assert.equal(fnData.entries[0].player, 'Guard One');
+
+  // 10. When cdn.nba.com returns 403 (Akamai block from Workers edge),
+  // runLineupAudit falls back to date-exact scoreboard and still reaches VERIFIED_SAFE.
+  const kvFallback = makeKv({
+    'yahooAuth:default': { access_token: 'tok', expires_at: nowLive + 3600_000 },
+    'league:yahoo-exhibit-10': { ...NBA_PROFILE, yahooLeagueKey: '478.l.69840', yahooLeagueId: '69840' },
+    'leagueSnapshot:yahoo-exhibit-10': {
+      leagueId: 'yahoo-exhibit-10',
+      leagueName: 'Exhibit 10',
+      syncedAt: nowLive - 60_000,
+      myTeam: { key: '478.l.69840.t.1', name: 'My Team' },
+      roster: cleanNbaRoster,
+      available: [{ player_key: '478.p.99', name: 'FA Guy', pos: 'PG' }],
+      coverage: { roster: 'yahoo', available: 'yahoo' },
+      freshness: {
+        roster: { current: true, source: 'yahoo', syncedAt: nowLive - 60_000 },
+        available: { current: true, source: 'yahoo', syncedAt: nowLive - 60_000 },
+      },
+      sourceStatus: { yahoo: { ok: true, syncedAt: nowLive - 60_000, yahooLeagueKey: '478.l.69840' } },
+    },
+    'irCheck:yahoo-exhibit-10': { result: 'clear', open: {}, unverified: [], checkedAt: nowLive - 60_000 },
+  });
+  const envFallback = { MOCKS: kvFallback, AUTH_TOKEN: 'secret' };
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('cdn.nba.com')) return new Response('Forbidden', { status: 403 });
+    if (u.includes('/basketball/nba/scoreboard?dates=')) {
+      return new Response(JSON.stringify({
+        events: [
+          { competitions: [{ competitors: [{ team: { abbreviation: 'GS' } }, { team: { abbreviation: 'BOS' } }] }] },
+          { competitions: [{ competitors: [{ team: { abbreviation: 'DEN' } }, { team: { abbreviation: 'LAL' } }] }] },
+          { competitions: [{ competitors: [{ team: { abbreviation: 'OKC' } }, { team: { abbreviation: 'MIA' } }] }] },
+        ],
+      }), { status: 200 });
+    }
+    return prevFetch(url);
+  };
+  const fbRes = await worker.fetch(
+    new Request('https://example.test/api/inseason/coverage?league=yahoo-exhibit-10&refreshSettings=1&runAudit=1', {
+      headers: { 'x-auth-token': 'secret' },
+    }),
+    envFallback
+  );
+  assert.equal(fbRes.status, 200);
+  const fbEntry = await fbRes.json();
+  assert.equal(fbEntry.status, COVERAGE_STATUS.VERIFIED_SAFE, `expected VERIFIED_SAFE via fallback, got ${fbEntry.status}: ${JSON.stringify(fbEntry.uncertainty)}`);
+  assert.equal(fbEntry.lineupHorizonChecked.complete, true);
+  assert.equal(fbEntry.settings.rules.scoring_type, 'head', 'non-PII settings.rules exposed for inspection');
 } finally {
   globalThis.fetch = origFetch;
 }
