@@ -62,7 +62,7 @@ assert.deepEqual(ftCmp.bestIndices,[1],'Curry leads FT%');
 
 // 6. End-to-end jsdom UI check across NFL and NBA under Tools -> Player lookup.
 let html=fs.readFileSync('public/index.html','utf8');
-for(const file of ['auction-values','roto-forecast','roto-input','roto-ui','player-lookup','player-lookup-ui']){
+for(const file of ['auction-values','player-pools','sport-config','roto-forecast','roto-input','roto-ui','player-lookup','player-lookup-ui']){
   html=html.replace(`<script src="/${file}.js"></script>`,()=>'<script>'+fs.readFileSync(`public/${file}.js`,'utf8')+'</script>');
 }
 const errors=[];

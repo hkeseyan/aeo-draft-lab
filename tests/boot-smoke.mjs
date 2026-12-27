@@ -16,11 +16,13 @@ const SCHED = {
 };
 
 let html = fs.readFileSync('public/index.html', 'utf8');
-// index.html pulls one external script (/auction-values.js). jsdom won't fetch it,
-// so inline it here — otherwise the league profiles that reference its constants
-// throw before LEAGUES_DEFAULT is ever defined.
-html = html.replace(/<script src="\/auction-values\.js"><\/script>/,
-  '<script>' + fs.readFileSync('public/auction-values.js', 'utf8') + '</script>');
+// index.html pulls external scripts (/auction-values.js, /player-pools.js, /sport-config.js).
+// jsdom won't fetch them, so inline them here — otherwise the league profiles and helpers
+// that reference their constants throw before LEAGUES_DEFAULT is ever defined.
+for (const file of ['auction-values', 'player-pools', 'sport-config']) {
+  html = html.replace(`<script src="/${file}.js"></script>`,
+    () => '<script>' + fs.readFileSync(`public/${file}.js`, 'utf8') + '</script>');
+}
 const errors = [];
 const store = {};
 const rankingEvents = [];

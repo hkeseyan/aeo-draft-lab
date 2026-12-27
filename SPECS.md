@@ -752,12 +752,14 @@ one-off answers:
   built and tested, but **not yet wired into any UI**.
 
 The page also shows a sortable copy of the Roto standings table itself.
-Still open: porting `rotoForecastInput()` (the roster→RotoForecast-input
-assembly, today callable only from `public/index.html`'s global page
-state) so it's server/tool-callable rather than browser-only — a
-prerequisite for exposing any of this through the MCP assistant bridge.
-See `FEEDBACK.md`'s 2026-11-29 entry for the fuller architecture plan
-(`docs/ASSISTANT_ARCHITECTURE.md`).
+**Server-side shared modules (P0 complete, 2026-12-26):** the embedded
+NBA/NHL player pools (`public/player-pools.js`), pure sport packs and
+category definitions (`public/sport-config.js`), and dependency-injected
+roto input assembly (`public/roto-input.js`) are shared by both the
+browser UI and `worker.js` via `roto-server.js` (`loadSportPool()`,
+`buildServerRotoInput()`, `projectServerRoto()`). That completes P0 of
+`docs/ASSISTANT_ARCHITECTURE.md` and unblocks P1 (exposing these engines
+over `/api/tools/*` and the MCP assistant bridge).
 
 ### Add Radar
 Only shown for sports whose pack sets `addRadar` and has a schedule source (hockey
