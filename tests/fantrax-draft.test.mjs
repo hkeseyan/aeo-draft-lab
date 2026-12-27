@@ -95,4 +95,30 @@ assert.equal(normalizeFantraxDraft({draftType:'SNAKE',thirdRoundReversal:true,dr
 res=await worker.fetch(new Request('https://x.test/api/fantrax/live-draft?league=fx-nokey'),{MOCKS:kv},{});
 assert.equal(res.status,400);
 
+// Real Fantrax getPlayerIds "Last, First" format (confirmed live on trax50-nba-classic-12).
+{
+  const lfIds = {
+    j: { name: 'Jokic, Nikola', position: 'C' },
+    s: { name: 'Gilgeous-Alexander, Shai', position: 'PG' },
+    p1: { name: 'Porter Jr., Michael', position: 'SF' },
+    p2: { name: 'Porter, Michael Jr.', position: 'SF' },
+  };
+  const lfRes = {
+    draftType: 'SNAKE',
+    draftOrder: ['tA'],
+    draftPicks: [
+      { round: 1, pick: 1, teamId: 'tA', playerId: 'j' },
+      { round: 1, pick: 2, teamId: 'tA', playerId: 's' },
+      { round: 1, pick: 3, teamId: 'tA', playerId: 'p1' },
+      { round: 1, pick: 4, teamId: 'tA', playerId: 'p2' },
+    ],
+  };
+  const lfSnap = normalizeFantraxDraft(lfRes, { teamInfo: { tA: { name: 'Alpha' } } }, lfIds, null);
+  assert.deepEqual(lfSnap.results.map(r => r.name), [
+    'Nikola Jokic',
+    'Shai Gilgeous-Alexander',
+    'Michael Porter Jr.',
+    'Michael Porter Jr.',
+  ]);
+}
 console.log('fantrax-draft ok');

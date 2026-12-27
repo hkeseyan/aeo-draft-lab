@@ -47,12 +47,27 @@ export function normalizeFantraxDraft(draftResults = {}, leagueInfo = {}, player
     };
   });
 
+  // Fantrax's getPlayerIds returns "Last, First" (e.g. "Jokic, Nikola", "Porter Jr., Michael").
+  // Draft Lab expects "First Last" to match player pools.
+  const flipLastFirst = (raw) => {
+    const s = String(raw || '').trim();
+    const i = s.indexOf(',');
+    if (i < 0) return s;
+    const last = s.slice(0, i).trim();
+    const rest = s.slice(i + 1).trim();
+    if (!rest) return last;
+    const suf = rest.match(/^(.*?)\s+(Jr\.?|Sr\.?|II|III|IV|V)$/i);
+    if (suf) return `${suf[1].trim()} ${last} ${suf[2].trim()}`.replace(/\s+/g, ' ').trim();
+    return `${rest} ${last}`.replace(/\s+/g, ' ').trim();
+  };
   const nameOf = (pid) => {
     const m = idMeta[String(pid)] || {};
     const legacy = playerInfo[pid] || playerInfo[String(pid)] || {};
-    return (
+    const direct =
       m.name || m.playerName || m.fullName ||
-      legacy.name || legacy.playerName || legacy.fullName ||
+      legacy.name || legacy.playerName || legacy.fullName;
+    if (direct) return flipLastFirst(direct);
+    return (
       [m.firstName, m.lastName].filter(Boolean).join(' ').trim() ||
       [legacy.firstName, legacy.lastName].filter(Boolean).join(' ').trim() ||
       ''
