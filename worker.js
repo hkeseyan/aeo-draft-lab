@@ -10,7 +10,8 @@ import { buildFootballCopy } from './football-copies.js';
 import { playerAvailability } from './player-status.js';
 import { handleDraftLabMcp, readMcpReturn, clearMcpReturnCookie } from './draft-lab-mcp.js';
 import { PlayerPools, SportConfig, AuctionReview, CategoryGaps, RotoForecast, TradePartners, loadSportPool, buildServerRotoInput, projectServerRoto } from './roto-server.js';
-import { buildDailyBriefing } from './daily-briefing.js';
+import { BRIEF_INDEX_KEY, MAX_SAVED_BRIEFINGS, briefContentHash, briefKey, buildDailyBriefing } from './daily-briefing.js';
+import { detectOpinionTriggers, opinionsKey, upsertOpinion } from './player-opinions.js';
 import {
   COVERAGE_STATUS,
   DEFAULT_SETTINGS_REFRESH_MS,
@@ -1930,6 +1931,158 @@ async function runInjuryLog(env, date) {
   await kv.put(INJURY_LOG_KEY, JSON.stringify(log));
 }
 __name(runInjuryLog, "runInjuryLog");
+async function loadCoverageOverview(kv) {
+  const covList = await kv.list({ prefix: "coverage:" });
+  const entriesById = new Map();
+  for (const k of covList.keys) {
+    const rec = await kv.get(k.name, { type: "json" });
+    if (rec && rec.leagueId) entriesById.set(rec.leagueId, rec);
+  }
+  for (const pid of PILOT_LEAGUES) {
+    if (entriesById.has(pid)) continue;
+    const profile = await kv.get(leagueProfileKey(pid), { type: "json" }) || { id: pid, name: pid, platform: "yahoo" };
+    const snapshot = await kv.get(leagueSnapshotKey(pid), { type: "json" });
+    const irState = await kv.get(irCheckKey(pid), { type: "json" });
+    const settingsRecord = await kv.get(settingsSnapshotKey(pid), { type: "json" });
+    const txnScan = await kv.get(txnScanKey(pid), { type: "json" });
+    const lineupAudit = await kv.get(lineupAuditKey(pid), { type: "json" });
+    entriesById.set(pid, buildCoverageEntry({ profile, snapshot, irState, settingsRecord, transactionScan: txnScan, lineupAudit }));
+  }
+  return summarizeCoverage([...entriesById.values()]);
+}
+__name(loadCoverageOverview, "loadCoverageOverview");
+async function buildCurrentDailyBriefing(kv) {
+  const coverageSummary = await loadCoverageOverview(kv);
+  const txnScansByLeague = {};
+  for (const entry of coverageSummary.leagues) {
+    const scan = await kv.get(txnScanKey(entry.leagueId), { type: "json" });
+    if (scan) txnScansByLeague[entry.leagueId] = scan;
+  }
+  return buildDailyBriefing({ coverageSummary, txnScansByLeague });
+}
+__name(buildCurrentDailyBriefing, "buildCurrentDailyBriefing");
+async function persistDailyBriefing(kv, now = Date.now()) {
+  const date = localDate(new Date(now));
+  const brief = await buildCurrentDailyBriefing(kv);
+  const contentHash = await briefContentHash(brief);
+  const key = briefKey(date);
+  const existing = await kv.get(key, { type: "json" });
+  if (existing && existing.contentHash === contentHash) {
+    return { date, written: false, briefing: existing };
+  }
+  const stored = { date, ...brief, contentHash };
+  await kv.put(key, JSON.stringify(stored));
+  const idx = await kv.get(BRIEF_INDEX_KEY, { type: "json" }) || [];
+  const nextIdx = [
+    { date, generatedAt: stored.generatedAt, counts: stored.coverage.counts, actionCount: stored.actionItems.length },
+    ...idx.filter((r) => r && r.date !== date)
+  ].slice(0, MAX_SAVED_BRIEFINGS);
+  await kv.put(BRIEF_INDEX_KEY, JSON.stringify(nextIdx));
+  return { date, written: true, briefing: stored };
+}
+__name(persistDailyBriefing, "persistDailyBriefing");
+function safeToolProfile(profile) {
+  return {
+    id: profile.id,
+    name: profile.name || profile.id,
+    sport: profile.sport || "nfl",
+    platform: profile.platform || "yahoo",
+    scoringMode: profile.scoringMode || null,
+    leagueType: profile.leagueType || null,
+    draftType: profile.draftType || null,
+    teams: profile.teams || null,
+    irSlots: profile.irSlots || 0,
+    lineupPeriod: profile.lineupPeriod || null,
+    seasonEndDate: profile.seasonEndDate || null
+  };
+}
+__name(safeToolProfile, "safeToolProfile");
+async function toolLeagueSnapshot(kv, lg) {
+  const profile = await kv.get(leagueProfileKey(lg), { type: "json" });
+  if (!profile) throw new Error("League profile not found.");
+  const safeProfile = safeToolProfile(profile);
+  const [snapshot, coverage, settings, txnScan, irCheck, rotoCurrent, auctionResults] = await Promise.all([
+    kv.get(leagueSnapshotKey(lg), { type: "json" }),
+    kv.get(coverageKey(lg), { type: "json" }),
+    kv.get(settingsSnapshotKey(lg), { type: "json" }),
+    kv.get(txnScanKey(lg), { type: "json" }),
+    kv.get(irCheckKey(lg), { type: "json" }),
+    kv.get(rotoCurrentKey(lg), { type: "json" }),
+    kv.get(auctionResultsKey(lg), { type: "json" })
+  ]);
+  return {
+    tool: "league_snapshot",
+    leagueId: lg,
+    provenance: {
+      snapshotAt: snapshot?.syncedAt || coverage?.checkedAt || null,
+      source: snapshot?.coverage?.roster || safeProfile.platform,
+      readOnly: true,
+      assumptions: ["Cached KV snapshot only; never triggers live platform writes."]
+    },
+    data: {
+      profile: safeProfile,
+      coverage: coverage || null,
+      snapshot: snapshot || null,
+      irCheck: irCheck || null,
+      settings: settings ? { checkedAt: settings.checkedAt, summary: settings.summary, manualIlEligibleStatuses: settings.manualIlEligibleStatuses || null, unacknowledgedChanges: settings.unacknowledgedChanges || [] } : null,
+      transactions: txnScan || null,
+      hasRotoCurrent: !!rotoCurrent,
+      rotoCurrentFetchedAt: rotoCurrent?.fetchedAt || null,
+      auctionResultsCount: auctionResults?.count || 0
+    }
+  };
+}
+__name(toolLeagueSnapshot, "toolLeagueSnapshot");
+async function toolCategoryGapsFromCache(kv, lg, teamId) {
+  const profile = await kv.get(leagueProfileKey(lg), { type: "json" });
+  if (!profile) throw new Error("League profile not found.");
+  if (!["nba", "nhl"].includes(profile.sport || "")) throw new Error("category_gaps supports NBA and NHL roto leagues.");
+  const current = await kv.get(rotoCurrentKey(lg), { type: "json" });
+  if (!current?.teams?.length) throw new Error("No live Yahoo roto standings cached yet for this league (rotoCurrent).");
+  const categories = SportConfig.rotoCategories(profile.sport, profile);
+  const standings = RotoForecast.standings(current.teams, categories);
+  const result = CategoryGaps.categoryGaps(standings, categories, teamId);
+  if (!result) throw new Error("Target team not found in standings.");
+  return {
+    tool: "category_gaps",
+    leagueId: lg,
+    provenance: { snapshotAt: current.fetchedAt || null, source: "yahoo_roto_current", readOnly: true, assumptions: ["Computed directly from cached Yahoo season-to-date category totals."] },
+    data: { ...result, closestOpportunities: CategoryGaps.closestOpportunities(result, 3), mostAtRisk: CategoryGaps.mostAtRisk(result, 3) }
+  };
+}
+__name(toolCategoryGapsFromCache, "toolCategoryGapsFromCache");
+async function toolTradePartnersFromCache(kv, lg, teamId, topN = 5) {
+  const profile = await kv.get(leagueProfileKey(lg), { type: "json" });
+  if (!profile) throw new Error("League profile not found.");
+  if (!["nba", "nhl"].includes(profile.sport || "")) throw new Error("trade_partners supports NBA and NHL roto leagues.");
+  const current = await kv.get(rotoCurrentKey(lg), { type: "json" });
+  if (!current?.teams?.length) throw new Error("No live Yahoo roto standings cached yet for this league (rotoCurrent).");
+  const categories = SportConfig.rotoCategories(profile.sport, profile);
+  const standings = RotoForecast.standings(current.teams, categories);
+  const partners = TradePartners.tradePartners(standings, categories, teamId, { topN });
+  if (!partners) throw new Error("Target team not found in standings.");
+  return {
+    tool: "trade_partners",
+    leagueId: lg,
+    provenance: { snapshotAt: current.fetchedAt || null, source: "yahoo_roto_current", readOnly: true, assumptions: ["Computed directly from cached Yahoo season-to-date category totals."] },
+    data: partners
+  };
+}
+__name(toolTradePartnersFromCache, "toolTradePartnersFromCache");
+async function toolAuctionReviewFromCache(kv, lg, topN = 5) {
+  const profile = await kv.get(leagueProfileKey(lg), { type: "json" });
+  if (!profile) throw new Error("League profile not found.");
+  const cached = await kv.get(auctionResultsKey(lg), { type: "json" });
+  const rawPurchases = (cached?.results || []).filter((r) => !r.keeper && r.cost != null).map((r) => ({ team: r.team, player: r.name, cost: r.cost }));
+  if (!rawPurchases.length) throw new Error("No auction purchases found in cache.");
+  return {
+    tool: "auction_review",
+    leagueId: lg,
+    provenance: { snapshotAt: cached?.fetchedAt || null, source: "yahoo_auction_results", readOnly: true, assumptions: ["Unvalued players are explicitly excluded from surplus totals rather than assigned guessed values."] },
+    data: AuctionReview.reviewAuction(rawPurchases, {}, { topN })
+  };
+}
+__name(toolAuctionReviewFromCache, "toolAuctionReviewFromCache");
 async function runScheduledLeagueRefresh(env) {
   if (!env.MOCKS) return;
   const kv = env.MOCKS;
@@ -2011,6 +2164,11 @@ async function runScheduledLeagueRefresh(env) {
         console.error({ event: "scheduled_roto_current_failed", leagueId: profile.id, error: e.message });
       }
     }
+  }
+  try {
+    await persistDailyBriefing(kv);
+  } catch (e) {
+    console.error({ event: "daily_briefing_persist_failed", error: e.message });
   }
   try {
     const refresh = await advanceNbaSeasonRefresh(kv, { key: env.BALLDONTLIE_API_KEY, maxPages: 4 });
@@ -2196,7 +2354,13 @@ var worker_default = {
           return yahooPendingTradesLive(env, env.MOCKS, url, profile);
         },
         getHockeySnapshot: (slug, _subject, refresh) =>
-          yahooHockeySnapshotForAssistant(env, env.MOCKS, url, slug, refresh)
+          yahooHockeySnapshotForAssistant(env, env.MOCKS, url, slug, refresh),
+        getCoverageSummary: () => loadCoverageOverview(env.MOCKS),
+        getDailyBriefing: () => buildCurrentDailyBriefing(env.MOCKS),
+        getLeagueSnapshot: (slug) => toolLeagueSnapshot(env.MOCKS, slug),
+        getCategoryGaps: (slug, teamId) => toolCategoryGapsFromCache(env.MOCKS, slug, teamId),
+        getTradePartners: (slug, teamId, topN) => toolTradePartnersFromCache(env.MOCKS, slug, teamId, topN),
+        getAuctionReview: (slug, topN) => toolAuctionReviewFromCache(env.MOCKS, slug, topN)
       });
     }
     if (path === "/auth/google/start") {
@@ -3279,29 +3443,64 @@ var worker_default = {
         const denied = requireAdmin();
         if (denied) return denied;
         if (request.method !== "GET") return J({ error: "method" }, 405);
-        const covList = await kv.list({ prefix: "coverage:" });
-        const entriesById = new Map();
-        for (const k of covList.keys) {
-          const rec = await kv.get(k.name, { type: "json" });
-          if (rec && rec.leagueId) entriesById.set(rec.leagueId, rec);
+        return J(await buildCurrentDailyBriefing(kv));
+      }
+      if (path === "/api/inseason/briefings") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        const dateParam = url.searchParams.get("date");
+        if (dateParam) {
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(dateParam)) return J({ error: "date must be YYYY-MM-DD" }, 400);
+          const rec = await kv.get(briefKey(dateParam), { type: "json" });
+          return rec ? J(rec) : J({ error: "No saved briefing for " + dateParam }, 404);
         }
-        for (const pid of PILOT_LEAGUES) {
-          if (entriesById.has(pid)) continue;
-          const profile = await kv.get(leagueProfileKey(pid), { type: "json" }) || { id: pid, name: pid, platform: "yahoo" };
-          const snapshot = await kv.get(leagueSnapshotKey(pid), { type: "json" });
-          const irState = await kv.get(irCheckKey(pid), { type: "json" });
-          const settingsRecord = await kv.get(settingsSnapshotKey(pid), { type: "json" });
-          const txnScan = await kv.get(txnScanKey(pid), { type: "json" });
-          const lineupAudit = await kv.get(lineupAuditKey(pid), { type: "json" });
-          entriesById.set(pid, buildCoverageEntry({ profile, snapshot, irState, settingsRecord, transactionScan: txnScan, lineupAudit }));
+        const entries = await kv.get(BRIEF_INDEX_KEY, { type: "json" }) || [];
+        return J({ count: entries.length, entries });
+      }
+      if (path === "/api/inseason/briefings/save") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "POST") return J({ error: "method" }, 405);
+        const res = await persistDailyBriefing(kv);
+        return J({ ok: true, date: res.date, written: res.written, briefing: res.briefing });
+      }
+      if (path === "/api/opinions") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        const sport = String(url.searchParams.get("sport") || "nba").toLowerCase();
+        if (!["nfl", "nba", "nhl"].includes(sport)) return J({ error: "sport must be nfl, nba, or nhl" }, 400);
+        const key = opinionsKey(sport);
+        if (request.method === "GET") {
+          const doc = await kv.get(key, { type: "json" }) || { sport, updatedAt: null, records: {} };
+          return J({ sport, updatedAt: doc.updatedAt, count: Object.keys(doc.records || {}).length, opinions: Object.values(doc.records || {}) });
         }
-        const coverageSummary = summarizeCoverage([...entriesById.values()]);
-        const txnScansByLeague = {};
-        for (const entry of coverageSummary.leagues) {
-          const scan = await kv.get(txnScanKey(entry.leagueId), { type: "json" });
-          if (scan) txnScansByLeague[entry.leagueId] = scan;
+        if (request.method === "POST") {
+          let b;
+          try { b = await request.json(); } catch { return J({ error: "bad json" }, 400); }
+          const existing = await kv.get(key, { type: "json" }) || { sport, updatedAt: null, records: {} };
+          try {
+            const { doc, entry } = upsertOpinion(existing, { ...b, sport });
+            await kv.put(key, JSON.stringify(doc));
+            return J({ ok: true, opinion: entry }, 201);
+          } catch (e) {
+            return J({ error: e.message }, 400);
+          }
         }
-        return J(buildDailyBriefing({ coverageSummary, txnScansByLeague }));
+        return J({ error: "method" }, 405);
+      }
+      if (path === "/api/opinions/review-triggers") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "POST") return J({ error: "method" }, 405);
+        const sport = String(url.searchParams.get("sport") || "nba").toLowerCase();
+        if (!["nfl", "nba", "nhl"].includes(sport)) return J({ error: "sport must be nfl, nba, or nhl" }, 400);
+        let b;
+        try { b = await request.json(); } catch { return J({ error: "bad json" }, 400); }
+        const doc = await kv.get(opinionsKey(sport), { type: "json" }) || { sport, updatedAt: null, records: {} };
+        const catalysts = Array.isArray(b?.catalysts) ? b.catalysts : [];
+        const rankDeltaThreshold = Number.isFinite(Number(b?.rankDeltaThreshold)) ? Number(b.rankDeltaThreshold) : undefined;
+        return J(detectOpinionTriggers(doc, catalysts, rankDeltaThreshold != null ? { rankDeltaThreshold } : {}));
       }
       if (path.startsWith("/api/tools/")) {
         const denied = requireAdmin();
