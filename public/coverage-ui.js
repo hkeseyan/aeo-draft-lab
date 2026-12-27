@@ -51,8 +51,9 @@
       ? `${horizon.days}d (${horizon.dates[0]}–${horizon.dates[horizon.dates.length - 1]})${horizon.complete ? '' : ' · incomplete'}`
       : 'not run';
     const tx = entry.transactions;
+    const myWaiverNote = tx && tx.recentMyWaiverOutcomesCount > 0 ? ` (${tx.recentMyWaiverOutcomesCount} yours in 7d)` : '';
     const txText = tx
-      ? `last key ${esc(tx.lastTransactionKey || '—')} · ${tx.recentMyMovesCount} my move(s), ${tx.recentDropsCount} drop(s), ${tx.recentWaiverOutcomesCount} waiver(s)`
+      ? `last key ${esc(tx.lastTransactionKey || '—')} · ${tx.recentMyMovesCount} new my move(s), ${tx.recentDropsCount} drop(s), ${tx.recentWaiverOutcomesCount} waiver(s)${myWaiverNote}`
       : 'not scanned';
     const irText = entry.irStatus
       ? `${entry.irStatus.result}${entry.irStatus.openCount ? ` (${entry.irStatus.openCount} open)` : ''}`

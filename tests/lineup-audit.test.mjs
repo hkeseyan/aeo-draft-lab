@@ -4,6 +4,7 @@ import {
   auditMultiDayLineups,
   auditSingleDayLineup,
   lineupAuditContentHash,
+  normalizeSlotKey,
   normalizeTeamCode,
   slotAcceptsPlayer,
 } from '../lineup-audit.js';
@@ -187,6 +188,32 @@ const nflDay = auditSingleDayLineup({
 assert.equal(nflDay.complete, true);
 assert.ok(nflDay.issues.some((i) => i.code === 'injured_starter_with_replacement' && i.starter.name === 'Out RB'));
 assert.ok(nflDay.issues.some((i) => i.code === 'bye_starter_with_replacement' && i.starter.name === 'Bye WR'));
+
+// 7b. Yahoo NFL slot aliases (W/R/T -> FLEX, DEF -> DST, Q/W/R/T -> SUPERFLEX) do NOT emit false empty-slot alerts.
+assert.equal(normalizeSlotKey('W/R/T', 'nfl'), 'FLEX');
+assert.equal(normalizeSlotKey('Q/W/R/T', 'nfl'), 'SUPERFLEX');
+assert.equal(normalizeSlotKey('OP', 'nfl'), 'SUPERFLEX');
+assert.equal(normalizeSlotKey('DEF', 'nfl'), 'DST');
+assert.equal(normalizeSlotKey('UT', 'nba'), 'UTIL');
+assert.equal(normalizeSlotKey('UT', 'nhl'), 'UTIL');
+const fantasticAuctionDay = auditSingleDayLineup({
+  date: '2026-12-27',
+  roster: [
+    { player_key: 'q1', name: 'QB One', pos: 'QB', team: 'BUF', roster_slot: 'QB', injury_status: '' },
+    { player_key: 'r1', name: 'RB One', pos: 'RB', team: 'DET', roster_slot: 'RB', injury_status: '' },
+    { player_key: 'r2', name: 'RB Two', pos: 'RB', team: 'PHI', roster_slot: 'RB', injury_status: '' },
+    { player_key: 'w1', name: 'WR One', pos: 'WR', team: 'MIN', roster_slot: 'WR', injury_status: '' },
+    { player_key: 'w2', name: 'WR Two', pos: 'WR', team: 'CIN', roster_slot: 'WR', injury_status: '' },
+    { player_key: 't1', name: 'TE One', pos: 'TE', team: 'KC', roster_slot: 'TE', injury_status: '' },
+    { player_key: 'f1', name: 'Flex One', pos: 'WR', team: 'GB', roster_slot: 'W/R/T', injury_status: '' },
+    { player_key: 'f2', name: 'Flex Two', pos: 'RB', team: 'LAR', roster_slot: 'W/R/T', injury_status: '' },
+    { player_key: 'd1', name: 'Def One', pos: 'DEF', team: 'SF', roster_slot: 'DEF', injury_status: '' },
+    { player_key: 'b1', name: 'Bench TE', pos: 'TE', team: 'IND', roster_slot: 'BN', injury_status: '' },
+  ],
+  profile: { ...NFL_PROFILE, starters: { QB: 1, RB: 2, WR: 2, TE: 1, FLEX: 2, DST: 1 } },
+  currentWeek: 17,
+});
+assert.equal(fantasticAuctionDay.issues.length, 0, 'Yahoo W/R/T and DEF must satisfy profile FLEX and DST slots with zero false positives');
 
 // 8. NHL daily audit with team aliases (LA -> LAK, TB -> TBL).
 const nhlAudit = auditSingleDayLineup({

@@ -8864,6 +8864,7 @@ function applyLeagueProfile(id){
     if(el('faabWeek'))loadInSeasonState();
   }
   restoreAppNavigation();
+  if(ACTIVE_PAGE==='coverage'&&typeof loadCoveragePanel==='function')loadCoveragePanel();
   if(ACTIVE_PAGE==='season-trades')loadYahooPendingTrades();
   if(ACTIVE_PAGE==='lookup'&&typeof renderPlayerLookup==='function')renderPlayerLookup();
   loadSetup();
