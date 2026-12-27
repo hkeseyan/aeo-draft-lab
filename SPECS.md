@@ -1285,3 +1285,32 @@ quickly Yahoo updates; it never sends an alert and has no screen in the app.
 - **Where:** `injury-log.js`, saved under the `injuryLog` key, read by the admin at
   `GET /api/injury-log`. Its schedule in `wrangler.toml` must match
   `INJURY_LOG_CRON`; it runs alone, without the four-hour league refresh.
+
+## In-season coverage ledger & Yahoo settings diff (P1 Step 1, added 2026-12-26)
+
+A fail-closed per-league safety ledger implementing the canonical 5-state
+coverage contract from `docs/IN_SEASON_OPERATIONS_ROADMAP.md` (`VERIFIED_SAFE`,
+`ACTION_REQUIRED`, `PARTIAL`, `UNVERIFIED`, `ERROR`).
+
+- **Confirmed pilot leagues:** `yahoo-exhibit-10` (NBA H2H Cat),
+  `yahoo-prize-cat-3175` (NHL H2H Cat), and `fantastic-auction` (NFL).
+- **Fail-closed semantics (`coverage-ledger.js`):** failed reads yield `ERROR`;
+  missing snapshots, stale reads (>60m), FantasyPros-only fallbacks, missing
+  `roster_slot`, or unsupported platforms yield `UNVERIFIED`; live Yahoo reads
+  missing a multi-day lineup audit, transaction diff, or settings baseline
+  truthfully yield `PARTIAL` (never `VERIFIED_SAFE`). Deliberate Yahoo stuck-IR
+  remains an advisory rather than a noisy urgent alert.
+- **Per-league IL eligibility & commissioner settings change detection:**
+  `refreshLeagueSettingsSnapshot()` snapshots `league/{key}/settings` at most
+  once every 24 hours (or on demand via `refreshSettings=1`) under
+  `leagueSettingsSnapshot:<leagueId>`, extracting IL/IR slot rules, flexible IL
+  status keys, roster slots, scoring categories/modifiers, waiver/trade rules,
+  and season dates while ignoring volatile fields (`current_week`). Any
+  commissioner edit between snapshots triggers `commissioner_settings_changed`
+  (`ACTION_REQUIRED`) until reviewed and acknowledged via
+  `POST /api/inseason/coverage/ack-settings?league=<id>`.
+- **KV write protection:** `coverage:<leagueId>` is hashed (`coverageContentHash`)
+  excluding volatile poll timestamps; unchanged 4-hour refreshes skip `kv.put`.
+- **Admin routes:** `GET /api/inseason/coverage` (consolidated summary across
+  stored + pilot leagues, or single-league `?league=<id>` with optional
+  `&refreshSettings=1`) and `POST /api/inseason/coverage/ack-settings?league=<id>`.
