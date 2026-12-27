@@ -18,6 +18,10 @@ Roto projected standings now occupies its own In-season page, outside Draft Room
 
 ## Sports
 
+### Private Hashtag+ ROS / BLEND / STREAM sync (2026-12-26)
+
+Personal-only storage for daily Hashtag+ projections (`ros`, `blend7`, `blend14`, `blend30`, `stream7`, `stream14`, `stream30`) via shared parser/sanitizer `hashtag-parser.js`, Worker routes `GET`/`PUT`/`DELETE /api/nba/ros-projections`, and local Mac mini CLI `scripts/sync-hashtag-plus.mjs`. Every route requires either an active Google admin session or the dedicated `HASHTAG_SYNC_TOKEN` header (`x-sync-token`), responds with `Cache-Control: no-store` and no wildcard CORS, strips all non-stat fields before writing to KV (`nba:ros:hashtag-plus:<mode>`), and never stores Hashtag login cookies on Cloudflare Workers or in git. Clear all snapshots with `DELETE /api/nba/ros-projections?mode=all` before opening Draft Lab to other users or selling it. See `docs/HASHTAG_PLUS_SYNC.md`.
+
 ### Player-stat lookup (2026-12-26)
 
 Available under **Tools → Player lookup** for NFL, NBA, and NHL via the pure module `public/player-lookup.js` (`PlayerLookup`) and controller `public/player-lookup-ui.js`. Defaults to **Season avg (per game)** with a **Season total** toggle, accent-insensitive search by name/team/position, multi-platform position filter and eligibility tooltips (Yahoo/Fantrax/Sleeper), ADP comparison tooltips, availability filtering (respecting a loaded Yahoo snapshot when present), clickable column sorting (with lower-is-better defaults for `TO`, `GA`, `ADP`, `ECR`, `Rank`), and side-by-side comparison of up to 4 pinned players highlighting best values per row. Where NFL's embedded pool omits a `gp` column, `Proj/g` is explicitly labeled `≈ /17g pace` (`avgBasis: 'pace_17'`) rather than inventing a player-level games projection. See `docs/PLAYER_LOOKUP.md`.
