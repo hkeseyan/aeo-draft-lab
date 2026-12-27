@@ -1,0 +1,424 @@
+// Multi-day & post-acquisition lineup audit (P1 Step 3).
+// Pure module (zero I/O): checks today + next 2 days (daily NBA/NHL) or
+// current week (weekly NFL) for empty starter slots, OUT/INJ starters with
+// healthy playing bench replacements, idle starters with playing bench options,
+// newly acquired players stranded on bench, and post-transaction lineup resets.
+// Respects deliberate IL rotation (never flags healthy IL players as lineup
+// errors) and never alerts on Questionable/GTD alone.
+import { playerAvailability } from './player-status.js';
+import { sha256Hex } from './coverage-ledger.js';
+
+export const lineupAuditKey = (lg) => `lineupAudit:${lg}`;
+export const falseNegativesKey = (lg) => `falseNegatives:${lg}`;
+
+const BENCH_SLOT = 'BN';
+const RESERVE_SLOT_RE = /^(IR|IL|LTIR|NA)\+?$/i;
+
+const NBA_TEAM_ALIASES = {
+  GS: 'GSW',
+  NO: 'NOP',
+  NOR: 'NOP',
+  NY: 'NYK',
+  PHO: 'PHX',
+  SA: 'SAS',
+  UTH: 'UTA',
+  UTAH: 'UTA',
+  WSH: 'WAS',
+};
+
+const NHL_TEAM_ALIASES = {
+  LA: 'LAK',
+  NJ: 'NJD',
+  SJ: 'SJS',
+  TB: 'TBL',
+  MON: 'MTL',
+  CLB: 'CBJ',
+  ANH: 'ANA',
+  WAS: 'WSH',
+};
+
+export function normalizeTeamCode(team, sport = 'nba') {
+  const code = String(team || '').trim().toUpperCase();
+  if (!code) return '';
+  if (sport === 'nhl') return NHL_TEAM_ALIASES[code] || code;
+  if (sport === 'nba') return NBA_TEAM_ALIASES[code] || code;
+  return code;
+}
+
+function parsePositions(pos) {
+  if (Array.isArray(pos)) return pos.map((x) => String(x || '').trim().toUpperCase()).filter(Boolean);
+  return String(pos || '')
+    .toUpperCase()
+    .split(/[\s/|,]+/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+}
+
+export function slotAcceptsPlayer(slotKey, player, sport = 'nba') {
+  const slot = String(slotKey || '').trim().toUpperCase();
+  if (!slot || slot === BENCH_SLOT || RESERVE_SLOT_RE.test(slot)) return false;
+  const positions = parsePositions(player?.pos);
+  if (!positions.length) return false;
+  if (positions.includes(slot)) return true;
+
+  if (sport === 'nba') {
+    if (slot === 'G') return positions.some((p) => ['PG', 'SG', 'G'].includes(p));
+    if (slot === 'F') return positions.some((p) => ['SF', 'PF', 'F'].includes(p));
+    if (slot === 'UTIL' || slot === 'UT') return true;
+  }
+  if (sport === 'nhl') {
+    if (slot === 'F') return positions.some((p) => ['C', 'LW', 'RW', 'F'].includes(p));
+    if (slot === 'UTIL' || slot === 'UT') return positions.some((p) => p !== 'G');
+  }
+  if (sport === 'nfl') {
+    if (slot === 'DEF' || slot === 'DST') return positions.some((p) => p === 'DEF' || p === 'DST');
+    if (slot === 'FLEX' || slot === 'W/R/T') return positions.some((p) => ['RB', 'WR', 'TE'].includes(p));
+    if (slot === 'W/R') return positions.some((p) => ['RB', 'WR'].includes(p));
+    if (slot === 'W/T') return positions.some((p) => ['WR', 'TE'].includes(p));
+    if (slot === 'SUPERFLEX' || slot === 'Q/W/R/T' || slot === 'OP') {
+      return positions.some((p) => ['QB', 'RB', 'WR', 'TE'].includes(p));
+    }
+  }
+  return false;
+}
+
+export function expectedStarterCounts(profile) {
+  const starters = profile?.starters || {};
+  const counts = {};
+  for (const [k, v] of Object.entries(starters)) {
+    const key = String(k || '').trim().toUpperCase();
+    const n = Number(v);
+    if (!key || key === BENCH_SLOT || RESERVE_SLOT_RE.test(key) || !(n > 0)) continue;
+    counts[key] = n;
+  }
+  return counts;
+}
+
+function playerKeyOf(p) {
+  return String(p?.player_key || p?.provider_player_id || p?.name || '').trim();
+}
+
+function playerStatusCode(p) {
+  return String(p?.injury_status || p?.status || '').trim().toUpperCase();
+}
+
+function compactRosterRows(roster = []) {
+  return roster.map((p) => ({
+    player_key: playerKeyOf(p),
+    name: String(p.name || ''),
+    pos: String(p.pos || ''),
+    team: String(p.team || ''),
+    roster_slot: String(p.roster_slot || '').toUpperCase(),
+    injury_status: String(p.injury_status || ''),
+  }));
+}
+
+// Audit a single day's (or NFL week's) Yahoo roster against schedule, injuries,
+// recent acquisitions, and prior saved lineup for that same date.
+export function auditSingleDayLineup({
+  date,
+  roster = [],
+  playingTeams = null,
+  profile = {},
+  previousDateRoster = null,
+  recentMyMoves = [],
+  currentWeek = null,
+}) {
+  const sport = profile?.sport || 'nfl';
+  const isDaily = sport === 'nba' || sport === 'nhl';
+  const issues = [];
+  const uncertainty = [];
+
+  if (!Array.isArray(roster) || !roster.length) {
+    return {
+      date,
+      complete: false,
+      issues: [],
+      uncertainty: [`No roster rows returned for ${date}.`],
+      compactRoster: [],
+    };
+  }
+
+  const hasSlots = roster.some((p) => p.roster_slot);
+  if (!hasSlots) {
+    return {
+      date,
+      complete: false,
+      issues: [],
+      uncertainty: [`Roster for ${date} is missing lineup slots (roster_slot).`],
+      compactRoster: compactRosterRows(roster),
+    };
+  }
+
+  let scheduleResolved = true;
+  let playingSet = null;
+  if (isDaily) {
+    if (Array.isArray(playingTeams)) {
+      playingSet = new Set(playingTeams.map((t) => normalizeTeamCode(t, sport)).filter(Boolean));
+    } else {
+      scheduleResolved = false;
+      uncertainty.push(`Schedule unresolved for ${date}; cannot verify playing vs. idle starters.`);
+    }
+  }
+
+  const hasGame = (p) => {
+    if (isDaily) {
+      if (!playingSet) return null;
+      const code = normalizeTeamCode(p.team, sport);
+      if (!code) return null;
+      return playingSet.has(code);
+    }
+    if (currentWeek != null && p.bye_week != null && String(p.bye_week) !== '' && Number(p.bye_week) === Number(currentWeek)) {
+      return false;
+    }
+    return true;
+  };
+
+  const activeStarters = [];
+  const bench = [];
+  for (const p of roster) {
+    const slot = String(p.roster_slot || '').trim().toUpperCase();
+    if (!slot || RESERVE_SLOT_RE.test(slot)) continue;
+    if (slot === BENCH_SLOT) bench.push(p);
+    else activeStarters.push({ ...p, _slot: slot });
+  }
+
+  // Healthy bench players who actually have a game on `date` (for daily leagues,
+  // requires resolved schedule so we never fabricate games).
+  const healthyPlayingBench = bench.filter((p) => {
+    if (playerAvailability(playerStatusCode(p)) !== '') return false;
+    const plays = hasGame(p);
+    return plays === true;
+  });
+
+  // Track recent acquisitions/drops on my team.
+  const recentAcquiredKeys = new Set(
+    (recentMyMoves || [])
+      .filter((m) => m.direction === 'acquired')
+      .map((m) => String(m.player_key || m.name || '').toLowerCase())
+  );
+  const recentDroppedKeys = new Set(
+    (recentMyMoves || [])
+      .filter((m) => m.direction === 'dropped_or_traded')
+      .map((m) => String(m.player_key || m.name || '').toLowerCase())
+  );
+  const hasRecentMyMove = recentAcquiredKeys.size > 0 || recentDroppedKeys.size > 0;
+
+  // 1. Open legal starter slots (fewer active starters in a slot than league allows).
+  const expected = expectedStarterCounts(profile);
+  const actualCounts = {};
+  for (const s of activeStarters) actualCounts[s._slot] = (actualCounts[s._slot] || 0) + 1;
+
+  const openSlots = [];
+  for (const [slotKey, want] of Object.entries(expected)) {
+    const have = actualCounts[slotKey] || 0;
+    if (have < want) {
+      openSlots.push({ slot: slotKey, missing: want - have });
+      const candidates = healthyPlayingBench.filter((b) => slotAcceptsPlayer(slotKey, b, sport));
+      if (candidates.length) {
+        issues.push({
+          code: 'empty_starter_slot',
+          date,
+          slot: slotKey,
+          missingCount: want - have,
+          replacements: candidates.map((c) => ({ player_key: playerKeyOf(c), name: c.name, pos: c.pos, team: c.team })),
+          message: `${date}: ${want - have} empty ${slotKey} slot(s) while eligible bench player(s) play (${candidates.map((c) => c.name).join(', ')}).`,
+        });
+      }
+    }
+  }
+
+  // 2. Confirmed OUT / INJ starters (never Q / GTD alone) when an eligible healthy
+  // bench player has a game; and idle starters on daily leagues when a bench player plays.
+  const idleOrOutSlots = [];
+  for (const starter of activeStarters) {
+    const status = playerStatusCode(starter);
+    const avail = playerAvailability(status);
+    const plays = hasGame(starter);
+    const candidates = healthyPlayingBench.filter((b) => slotAcceptsPlayer(starter._slot, b, sport));
+
+    if (avail === 'out') {
+      idleOrOutSlots.push({ slot: starter._slot, starter });
+      if (candidates.length) {
+        const nbaOutSingleGame = sport === 'nba' && status === 'O';
+        issues.push({
+          code: 'injured_starter_with_replacement',
+          date,
+          slot: starter._slot,
+          starter: { player_key: playerKeyOf(starter), name: starter.name, status, team: starter.team },
+          replacements: candidates.map((c) => ({ player_key: playerKeyOf(c), name: c.name, pos: c.pos, team: c.team })),
+          nuance: nbaOutSingleGame ? 'nba_out_check_return' : null,
+          message: `${date}: ${starter.name} (${status}) is starting at ${starter._slot} while healthy bench option(s) play (${candidates.map((c) => c.name).join(', ')}).`,
+        });
+      }
+    } else if (isDaily && plays === false) {
+      idleOrOutSlots.push({ slot: starter._slot, starter });
+      if (candidates.length) {
+        issues.push({
+          code: 'idle_starter_with_playing_bench',
+          date,
+          slot: starter._slot,
+          starter: { player_key: playerKeyOf(starter), name: starter.name, team: starter.team },
+          replacements: candidates.map((c) => ({ player_key: playerKeyOf(c), name: c.name, pos: c.pos, team: c.team })),
+          message: `${date}: ${starter.name} (${starter.team || 'off'}) has no game at ${starter._slot} while eligible bench player(s) play (${candidates.map((c) => c.name).join(', ')}).`,
+        });
+      }
+    } else if (!isDaily && plays === false && candidates.length) {
+      issues.push({
+        code: 'bye_starter_with_replacement',
+        date,
+        slot: starter._slot,
+        starter: { player_key: playerKeyOf(starter), name: starter.name, bye_week: starter.bye_week },
+        replacements: candidates.map((c) => ({ player_key: playerKeyOf(c), name: c.name, pos: c.pos, team: c.team })),
+        message: `${date}: ${starter.name} is on bye at ${starter._slot} while eligible bench player(s) are active (${candidates.map((c) => c.name).join(', ')}).`,
+      });
+    }
+  }
+
+  // 3. Post-acquisition check: newly acquired player landed on bench while an open,
+  // idle, or OUT starter slot can legally start them.
+  if (recentAcquiredKeys.size > 0) {
+    for (const b of healthyPlayingBench) {
+      const id = playerKeyOf(b).toLowerCase();
+      const nm = String(b.name || '').toLowerCase();
+      if (!recentAcquiredKeys.has(id) && !recentAcquiredKeys.has(nm)) continue;
+      const openFit = openSlots.find((o) => slotAcceptsPlayer(o.slot, b, sport));
+      const idleFit = idleOrOutSlots.find((o) => slotAcceptsPlayer(o.slot, b, sport));
+      if (openFit || idleFit) {
+        const slot = openFit ? openFit.slot : idleFit.slot;
+        issues.push({
+          code: 'post_acquisition_benched',
+          date,
+          slot,
+          player: { player_key: playerKeyOf(b), name: b.name, pos: b.pos, team: b.team },
+          message: `${date}: newly acquired ${b.name} is on BN while ${slot} is open or inactive.`,
+        });
+      }
+    }
+  }
+
+  // 4. Post-transaction lineup reset check: compare against previously saved
+  // lineup for this exact date when a recent transaction happened.
+  if (hasRecentMyMove && Array.isArray(previousDateRoster) && previousDateRoster.length) {
+    const prevStarterMap = new Map();
+    for (const row of previousDateRoster) {
+      const slot = String(row.roster_slot || '').toUpperCase();
+      if (!slot || slot === BENCH_SLOT || RESERVE_SLOT_RE.test(slot)) continue;
+      prevStarterMap.set(playerKeyOf(row), { ...row, _slot: slot });
+    }
+    const demoted = [];
+    for (const b of healthyPlayingBench) {
+      const prevRow = prevStarterMap.get(playerKeyOf(b));
+      if (!prevRow) continue;
+      const openFit = openSlots.some((o) => slotAcceptsPlayer(o.slot, b, sport));
+      const idleFit = idleOrOutSlots.some((o) => slotAcceptsPlayer(o.slot, b, sport));
+      if (openFit || idleFit) {
+        demoted.push({ player_key: playerKeyOf(b), name: b.name, previousSlot: prevRow._slot });
+      }
+    }
+    if (demoted.length) {
+      issues.push({
+        code: 'post_transaction_lineup_reset',
+        date,
+        demoted,
+        message: `${date}: lineup may have reset after a transaction (${demoted.map((d) => `${d.name} moved off ${d.previousSlot}`).join(', ')}).`,
+      });
+    }
+  }
+
+  // Flag if a recently dropped player is somehow still listed in an active slot (stale/mismatch).
+  if (recentDroppedKeys.size > 0) {
+    for (const s of activeStarters) {
+      const id = playerKeyOf(s).toLowerCase();
+      const nm = String(s.name || '').toLowerCase();
+      if (recentDroppedKeys.has(id) || recentDroppedKeys.has(nm)) {
+        issues.push({
+          code: 'dropped_player_in_lineup',
+          date,
+          slot: s._slot,
+          player: { player_key: playerKeyOf(s), name: s.name },
+          message: `${date}: recently dropped player ${s.name} still appears in ${s._slot} (roster/transaction mismatch).`,
+        });
+      }
+    }
+  }
+
+  return {
+    date,
+    complete: scheduleResolved,
+    issues,
+    uncertainty,
+    compactRoster: compactRosterRows(roster),
+  };
+}
+
+// Audit multiple dates (e.g., today + next 2 days for NBA/NHL, or current week
+// for NFL) and produce the `lineupAudit` object consumed by coverage-ledger.js.
+export function auditMultiDayLineups({
+  rostersByDate = {},
+  schedulesByDate = {},
+  profile = {},
+  previousLineupsByDate = {},
+  recentMyMoves = [],
+  currentWeek = null,
+  now = Date.now(),
+}) {
+  const dates = Object.keys(rostersByDate || {}).sort();
+  if (!dates.length) {
+    return {
+      days: 0,
+      dates: [],
+      complete: false,
+      issues: [],
+      uncertainty: ['No dated rosters were fetched for lineup audit.'],
+      byDate: {},
+      lineupsByDate: {},
+      auditedAt: now,
+    };
+  }
+
+  const issues = [];
+  const uncertainty = [];
+  const byDate = {};
+  const lineupsByDate = {};
+  let complete = true;
+
+  for (const date of dates) {
+    const res = auditSingleDayLineup({
+      date,
+      roster: rostersByDate[date],
+      playingTeams: Object.prototype.hasOwnProperty.call(schedulesByDate || {}, date)
+        ? schedulesByDate[date]
+        : null,
+      profile,
+      previousDateRoster: previousLineupsByDate?.[date] || null,
+      recentMyMoves,
+      currentWeek,
+    });
+    byDate[date] = {
+      complete: res.complete,
+      issueCount: res.issues.length,
+      uncertainty: res.uncertainty,
+    };
+    lineupsByDate[date] = res.compactRoster;
+    if (!res.complete) complete = false;
+    issues.push(...res.issues);
+    uncertainty.push(...res.uncertainty);
+  }
+
+  return {
+    days: dates.length,
+    dates,
+    complete,
+    issues,
+    uncertainty,
+    byDate,
+    lineupsByDate,
+    auditedAt: now,
+  };
+}
+
+export async function lineupAuditContentHash(audit) {
+  const { auditedAt, contentHash, ...rest } = audit || {};
+  return sha256Hex(rest);
+}
