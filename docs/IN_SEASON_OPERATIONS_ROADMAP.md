@@ -1,5 +1,5 @@
 # Fantasy in-season operations — verified safety net and decision intelligence
-Status: requirements and phased implementation plan; **not deployed**. Updated 2026-11-18.
+Status: requirements and phased implementation plan; **P0 repo-side capability audit complete** (`docs/IN_SEASON_P0_CAPABILITY_AUDIT.md`), **P1+ not deployed**. Updated 2026-12-26.
 Owner: Fantasy Sports Assistant / AEO Draft Lab. Daily OS is the task index and chronological diary, not a parallel fantasy specification.
 
 ## Purpose and baseline
@@ -27,4 +27,4 @@ Store player assessment separately from league-specific urgency and market value
 **P4 — broaden:** other leagues and platforms, Fantrax weekly locks, Sleeper Lock-In research, pregame MLB/NHL monitoring, optional authorized write operations. Do not assume write support.
 
 ## Return point and cross-project handoff
-Daily OS cards: umbrella `18966ee6-6558-4414-aa69-d10d502c09ea`; data/waiver `d40cebb4-b28d-431e-8bf3-501cde35f489`; decision logic `71af14d8-54d1-422a-b35b-1fb637a7c11f`; narrated walkthroughs `da9ab86d-2bb6-46df-8647-333b23d1bb71`. Weekly sport chats in Fantasy Sports Assistant project remain the source for narrated examples; link outcomes to cards and this specification rather than re-recording transcripts. First return action: audit repo capabilities and Google Drive specs, choose pilot leagues and produce an implementation checklist; no new broad card required.
+Daily OS cards: umbrella `18966ee6-6558-4414-aa69-d10d502c09ea`; data/waiver `d40cebb4-b28d-431e-8bf3-501cde35f489`; decision logic `71af14d8-54d1-422a-b35b-1fb637a7c11f`; narrated walkthroughs `da9ab86d-2bb6-46df-8647-333b23d1bb71`. Weekly sport chats in Fantasy Sports Assistant project remain the source for narrated examples; link outcomes to cards and this specification rather than re-recording transcripts. **2026-12-26 update:** repo-side P0 capability audit and P1 narrow-pilot checklist are written in `docs/IN_SEASON_P0_CAPABILITY_AUDIT.md`. Next return action: compare the three Google Drive specs from a Drive-connected session, confirm the two pilot leagues, and start P1 Step 1 (`coverage-ledger.js`); no new broad card required.
