@@ -173,12 +173,20 @@
 
   async function loadCoverage() {
     const statusEl = document.getElementById('coverageStatus');
+    const briefingEl = document.getElementById('coverageBriefingText');
     if (statusEl) statusEl.textContent = 'Loading coverage ledger…';
     try {
-      const r = await fetch('/api/inseason/coverage', { headers: hdrs() });
-      const data = await r.json();
-      if (!r.ok) throw new Error(data?.error || `HTTP ${r.status}`);
+      const [covRes, brRes] = await Promise.all([
+        fetch('/api/inseason/coverage', { headers: hdrs() }),
+        fetch('/api/inseason/briefing', { headers: hdrs() }).catch(() => null),
+      ]);
+      const data = await covRes.json();
+      if (!covRes.ok) throw new Error(data?.error || `HTTP ${covRes.status}`);
       renderSummary(data);
+      if (briefingEl && brRes && brRes.ok) {
+        const brief = await brRes.json();
+        briefingEl.textContent = brief?.textSummary || '';
+      }
     } catch (e) {
       if (statusEl) statusEl.textContent = `Could not load coverage: ${e.message}`;
     }
@@ -248,6 +256,19 @@
   function init() {
     const refreshBtn = document.getElementById('coverageRefreshBtn');
     if (refreshBtn) refreshBtn.onclick = loadCoverage;
+    const copyBtn = document.getElementById('coverageCopyBriefingBtn');
+    if (copyBtn) {
+      copyBtn.onclick = async () => {
+        const text = document.getElementById('coverageBriefingText')?.textContent || '';
+        const st = document.getElementById('coverageCopyBriefingStatus');
+        try {
+          await navigator.clipboard.writeText(text);
+          if (st) st.textContent = 'Copied.';
+        } catch {
+          if (st) st.textContent = 'Select and copy the text below.';
+        }
+      };
+    }
   }
 
   if (document.readyState === 'loading') {

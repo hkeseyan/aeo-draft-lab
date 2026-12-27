@@ -623,6 +623,14 @@
       </div>
       <div id="coverageSummaryPills" class="row" style="margin:10px 0 6px;flex-wrap:wrap;gap:6px;align-items:center"></div>
       <p id="coverageStatus" class="small muted" style="margin:0 0 8px">Open this page to inspect your pilot leagues.</p>
+      <details id="coverageBriefingBox" style="margin:0 0 10px">
+        <summary class="small" style="cursor:pointer"><b>5-minute briefing</b> <span class="muted">(voice-ready summary across tracked leagues)</span></summary>
+        <div class="row small" style="margin:6px 0;gap:8px;align-items:center">
+          <button type="button" class="btn ghost small" id="coverageCopyBriefingBtn">Copy briefing</button>
+          <span class="muted" id="coverageCopyBriefingStatus"></span>
+        </div>
+        <pre id="coverageBriefingText" class="small" style="white-space:pre-wrap;background:rgba(128,128,128,.08);padding:10px;border-radius:6px;margin:0"></pre>
+      </details>
       <div id="coverageLeagueList"></div>
     </div>
   </section>

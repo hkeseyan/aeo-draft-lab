@@ -1345,6 +1345,20 @@ coverage contract from `docs/IN_SEASON_OPERATIONS_ROADMAP.md` (`VERIFIED_SAFE`,
 - **Admin routes:** `GET /api/inseason/coverage` (consolidated summary across
   stored + pilot leagues, or single-league `?league=<id>` with optional
   `&refreshSettings=1` and/or `&runAudit=1`),
-  `POST /api/inseason/coverage/ack-settings?league=<id>`, and
+  `POST /api/inseason/coverage/ack-settings?league=<id>`,
+  `POST /api/inseason/coverage/il-rules?league=<id>`,
+  `GET /api/inseason/briefing` (P2 5-minute consolidated briefing + voice-ready
+  `textSummary` backed by `daily-briefing.js`), and
   `GET`/`POST /api/inseason/coverage/false-negatives?league=<id>` (pilot
   false-negative log, KV `falseNegatives:<leagueId>`).
+- **Indirect IL-rule drift detection:** when `manualIlEligibleStatuses` is set
+  for a league and Yahoo returns per-player `ir_eligible_positions` flags,
+  `detectIlRuleDrift()` flags any player whose live Yahoo IL eligibility
+  contradicts the manual status list (`il_rule_drift_detected` advisory).
+- **Read-only tool API (`/api/tools/*`, Assistant Architecture P1):**
+  admin-gated JSON endpoints returning `{ tool, leagueId, provenance, data }`:
+  `GET /api/tools/league_snapshot`,
+  `POST /api/tools/standings_forecast`,
+  `GET`/`POST /api/tools/category_gaps`,
+  `GET`/`POST /api/tools/trade_partners`, and
+  `GET`/`POST /api/tools/auction_review`.
