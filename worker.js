@@ -26,6 +26,7 @@ import {
 import { diffTransactions, txnScanContentHash, txnScanKey } from './transaction-diff.js';
 import { auditMultiDayLineups, falseNegativesKey, lineupAuditContentHash, lineupAuditKey } from './lineup-audit.js';
 import { FinanceLedger } from './finance-store.js';
+import { HASHTAG_MODES, hashtagRosKey, parseNbaHashtag, validateHashtagSnapshot } from './hashtag-parser.js';
 export { FinanceLedger };
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
@@ -2092,29 +2093,6 @@ async function nbaHashtagProjections() {
   return rows;
 }
 __name(nbaHashtagProjections, "nbaHashtagProjections");
-function parseNbaHashtag(html) {
-  const parts = String(html).split(/ContentPlaceHolder1_GridView1_HyperLink1_\d+"/).slice(1);
-  const pct = (cell) => {
-    const m = nbaText(cell).match(/([\d.]+)\s*\(([\d.]+)\/([\d.]+)\)/);
-    return m ? [Number(m[2]), Number(m[3])] : [NaN, NaN];
-  };
-  return parts.map((chunk) => {
-    const nameMatch = chunk.match(/>([^<]+)<\/a>/);
-    const rest = chunk.split("</td>").slice(1).join("</td>");
-    const cells = (rest.match(/<td[^>]*>[\s\S]*?<\/td>/g) || []).map((c) => c.replace(/^<td[^>]*>|<\/td>$/g, ""));
-    if (!nameMatch || cells.length < 15) return null;
-    const gp = nbaNum(nbaText(cells[3]));
-    if (!Number.isFinite(gp) || gp <= 0) return null;
-    const [fgm, fga] = pct(cells[5]), [ftm, fta] = pct(cells[6]);
-    const per = (i) => nbaNum(nbaText(cells[i])) * gp;
-    return {
-      name: nbaText(nameMatch[1]), team: nbaText(cells[2]), pos: nbaText(cells[1]).replace(/,/g, "/"), gp,
-      min: nbaNum(nbaText(cells[4])) * gp, tpm: per(7), pts: per(8), reb: per(9), ast: per(10), stl: per(11), blk: per(12), to: per(13),
-      fgm: fgm * gp, fga: fga * gp, ftm: ftm * gp, fta: fta * gp
-    };
-  }).filter((row) => row && row.name && Number.isFinite(row.pts));
-}
-__name(parseNbaHashtag, "parseNbaHashtag");
 // CBS Sports' 2026-27 projections: one page per position (a multi-eligible player
 // is listed on several), season totals with attempts. CBS projects near-full
 // seasons, so the route flags it rate-only and the browser keeps only its per-game
@@ -2329,6 +2307,48 @@ var worker_default = {
           });
         }
         return J({ error: "method" }, 405);
+      }
+      if (path === "/api/nba/ros-projections") {
+        // Strictly private, personal-only Hashtag+ storage (never cached publicly,
+        // no wildcard CORS). Authorized by either an active Google admin session
+        // or a dedicated HASHTAG_SYNC_TOKEN header for local Mac mini sync.
+        const priv = (obj, status = 200) => Response.json(obj, { status, headers: { "Cache-Control": "no-store" } });
+        const syncTok = request.headers.get("x-sync-token") || "";
+        const syncOk = !!(env.HASHTAG_SYNC_TOKEN && syncTok && syncTok.length === env.HASHTAG_SYNC_TOKEN.length && [...syncTok].reduce((acc, ch, i) => acc | (ch.charCodeAt(0) ^ env.HASHTAG_SYNC_TOKEN.charCodeAt(i)), 0) === 0);
+        const adminOk = !!(me && me.admin && !me.accountsOff);
+        if (!syncOk && !adminOk) return priv({ error: "admin or sync token required" }, 403);
+        if (request.method === "PUT") {
+          let body = null;
+          try { body = await request.json(); } catch { return priv({ error: "Invalid JSON body." }, 400); }
+          const { snapshot, error } = validateHashtagSnapshot(body);
+          if (error) return priv({ error }, 400);
+          await kv.put(hashtagRosKey(snapshot.mode), JSON.stringify(snapshot));
+          return priv({ ok: true, mode: snapshot.mode, source: snapshot.source, count: snapshot.count, sourceUpdatedAt: snapshot.sourceUpdatedAt, updatedAt: snapshot.updatedAt });
+        }
+        if (request.method === "GET") {
+          const mode = (url.searchParams.get("mode") || "").toLowerCase().trim();
+          if (mode) {
+            if (!HASHTAG_MODES.includes(mode)) return priv({ error: `Invalid mode. Use one of: ${HASHTAG_MODES.join(", ")}.` }, 400);
+            const snap = await kv.get(hashtagRosKey(mode), { type: "json" });
+            return snap ? priv(snap) : priv({ error: "No snapshot stored for mode " + mode }, 404);
+          }
+          const modes = await Promise.all(HASHTAG_MODES.map(async (m) => {
+            const snap = await kv.get(hashtagRosKey(m), { type: "json" });
+            return snap ? { mode: m, present: true, source: snap.source, count: snap.count, sourceUpdatedAt: snap.sourceUpdatedAt, updatedAt: snap.updatedAt } : { mode: m, present: false };
+          }));
+          return priv({ modes });
+        }
+        if (request.method === "DELETE") {
+          const mode = (url.searchParams.get("mode") || "").toLowerCase().trim();
+          if (mode === "all") {
+            await Promise.all(HASHTAG_MODES.map((m) => kv.delete(hashtagRosKey(m))));
+            return priv({ ok: true, deleted: HASHTAG_MODES });
+          }
+          if (!HASHTAG_MODES.includes(mode)) return priv({ error: `Pass ?mode=all or one of: ${HASHTAG_MODES.join(", ")}.` }, 400);
+          await kv.delete(hashtagRosKey(mode));
+          return priv({ ok: true, deleted: [mode] });
+        }
+        return priv({ error: "method" }, 405);
       }
       if (!me) return J({ error: "sign-in required" }, 401);
       const requireAdmin = /* @__PURE__ */ __name(() => me.admin ? null : J({ error: "admin only" }, 403), "requireAdmin");
