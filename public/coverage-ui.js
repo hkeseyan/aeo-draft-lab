@@ -1,0 +1,261 @@
+// Readable admin panel for In-season -> Safety & Coverage.
+// Displays the 5-state coverage summary across pilot leagues (and any other
+// tracked leagues), grouped lineup swaps, advisories, uncertainty notes,
+// commissioner settings changes with one-click Acknowledge, and inline manual
+// IL-eligibility confirmation for leagues where Yahoo omits flexible-IL rules.
+(function (root) {
+  'use strict';
+
+  const esc = (s) =>
+    String(s ?? '').replace(/[&<>"']/g, (c) =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])
+    );
+
+  const STATUS_META = {
+    VERIFIED_SAFE: { label: 'Verified safe', bg: '#166534', fg: '#dcfce7' },
+    ACTION_REQUIRED: { label: 'Action required', bg: '#9a3412', fg: '#ffedd5' },
+    PARTIAL: { label: 'Partial', bg: '#854d0e', fg: '#fef9c3' },
+    UNVERIFIED: { label: 'Unverified', bg: '#374151', fg: '#f3f4f6' },
+    ERROR: { label: 'Error', bg: '#991b1b', fg: '#fee2e2' },
+  };
+
+  function statusBadge(status) {
+    const m = STATUS_META[status] || { label: status || 'Unknown', bg: '#374151', fg: '#f3f4f6' };
+    return `<span style="display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;background:${m.bg};color:${m.fg}">${esc(m.label)}</span>`;
+  }
+
+  function fmtTime(ms) {
+    if (!ms) return 'never';
+    try {
+      return new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/Los_Angeles',
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+        timeZoneName: 'short',
+      }).format(new Date(ms));
+    } catch {
+      return new Date(ms).toISOString();
+    }
+  }
+
+  function hdrs(json = false) {
+    const base = typeof tokenHdr === 'function' ? tokenHdr() : {};
+    return json ? { ...base, 'Content-Type': 'application/json' } : base;
+  }
+
+  function renderLeagueCard(entry) {
+    const horizon = entry.lineupHorizonChecked;
+    const horizonText = horizon?.days
+      ? `${horizon.days}d (${horizon.dates[0]}–${horizon.dates[horizon.dates.length - 1]})${horizon.complete ? '' : ' · incomplete'}`
+      : 'not run';
+    const tx = entry.transactions;
+    const txText = tx
+      ? `last key ${esc(tx.lastTransactionKey || '—')} · ${tx.recentMyMovesCount} my move(s), ${tx.recentDropsCount} drop(s), ${tx.recentWaiverOutcomesCount} waiver(s)`
+      : 'not scanned';
+    const irText = entry.irStatus
+      ? `${entry.irStatus.result}${entry.irStatus.openCount ? ` (${entry.irStatus.openCount} open)` : ''}`
+      : 'not checked';
+
+    const ilSlots = (entry.settings?.ilSlots || []).map((s) => `${s.count}× ${s.position}`).join(', ') || 'none reported';
+    const yahooIlKeys = Object.keys(entry.settings?.ilEligibility || {});
+    const manualIl = entry.settings?.manualIlEligibleStatuses || '';
+    const manualNote = entry.settings?.manualIlNote || '';
+    const ilDisplay = yahooIlKeys.length
+      ? yahooIlKeys.map((k) => `${k}: ${JSON.stringify(entry.settings.ilEligibility[k])}`).join('; ')
+      : manualIl
+        ? `${manualIl} (manual${manualNote ? ` — ${manualNote}` : ''})`
+        : 'not exposed by Yahoo API';
+
+    const issuesHtml = (entry.issues || []).length
+      ? `<div style="margin-top:8px"><b class="small">Action items (${entry.issues.length})</b><ul class="small" style="margin:4px 0 0 18px;padding:0">${entry.issues
+          .map((i) => `<li style="margin-bottom:4px">${esc(i.message)}</li>`)
+          .join('')}</ul></div>`
+      : '';
+
+    const advHtml = (entry.advisories || []).length
+      ? `<div style="margin-top:8px"><b class="small muted">Advisories</b><ul class="small muted" style="margin:4px 0 0 18px;padding:0">${entry.advisories
+          .map((a) => `<li>${esc(a.message)}</li>`)
+          .join('')}</ul></div>`
+      : '';
+
+    const uncHtml = (entry.uncertainty || []).length
+      ? `<div style="margin-top:8px"><b class="small muted">Gaps / uncertainty</b><ul class="small muted" style="margin:4px 0 0 18px;padding:0">${entry.uncertainty
+          .map((u) => `<li>${esc(u)}</li>`)
+          .join('')}</ul></div>`
+      : '';
+
+    const ackBtn =
+      (entry.settings?.unacknowledgedChangeCount || 0) > 0
+        ? `<button type="button" class="btn ghost small" data-cov-ack="${esc(entry.leagueId)}">Acknowledge setting change (${entry.settings.unacknowledgedChangeCount})</button>`
+        : '';
+
+    const rules = entry.settings?.rules || {};
+    const ruleSummary = [
+      rules.max_weekly_adds ? `Adds/wk: ${rules.max_weekly_adds}` : '',
+      rules.waiver_type ? `Waivers: ${rules.waiver_type}${rules.waiver_time ? ` (${rules.waiver_time}d)` : ''}` : '',
+      rules.uses_faab === '1' ? 'FAAB' : '',
+      rules.trade_end_date ? `Trade deadline: ${rules.trade_end_date}` : '',
+      rules.trade_ratify_type ? `Trade review: ${rules.trade_ratify_type}` : '',
+    ].filter(Boolean).join(' · ');
+
+    return `<div class="card" style="margin:10px 0;padding:12px 14px" data-cov-card="${esc(entry.leagueId)}">
+      <div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <div>
+          <b>${esc(entry.leagueName || entry.leagueId)}</b>
+          ${entry.pilot ? '<span class="tag" style="margin-left:6px">Pilot</span>' : ''}
+          <span class="small muted" style="margin-left:6px">${esc(String(entry.sport || '').toUpperCase())} · ${esc(entry.format || '')} · ${esc(entry.platform || '')}</span>
+        </div>
+        <div class="row" style="gap:6px;align-items:center;flex-wrap:wrap">
+          ${statusBadge(entry.status)}
+          <button type="button" class="btn ghost small" data-cov-check="${esc(entry.leagueId)}">Run live check</button>
+          ${ackBtn}
+        </div>
+      </div>
+      <div class="small muted" style="margin-top:6px;display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:4px 14px">
+        <div><b>Roster sync:</b> ${esc(fmtTime(entry.lastSuccessfulReadAt))} (${esc(entry.evidence?.rosterSource || 'none')})</div>
+        <div><b>Lineup horizon:</b> ${esc(horizonText)}</div>
+        <div><b>Transactions:</b> ${txText}</div>
+        <div><b>IR check:</b> ${esc(irText)}</div>
+      </div>
+      ${issuesHtml}
+      ${advHtml}
+      ${uncHtml}
+      <details class="small" style="margin-top:8px">
+        <summary class="muted">IL rules &amp; settings baseline${ruleSummary ? ` — ${esc(ruleSummary)}` : ''}</summary>
+        <div style="margin-top:6px">
+          <div><b>Yahoo IL/IR slots:</b> ${esc(ilSlots)}</div>
+          <div><b>IL eligibility statuses:</b> ${esc(ilDisplay)}</div>
+          <div class="row" style="margin-top:6px;gap:6px;flex-wrap:wrap;align-items:center">
+            <input type="text" data-cov-il-statuses="${esc(entry.leagueId)}" value="${esc(manualIl)}" placeholder="e.g. INJ, OFS, O" style="width:160px">
+            <input type="text" data-cov-il-note="${esc(entry.leagueId)}" value="${esc(manualNote)}" placeholder="Optional note (e.g. confirmed Dec 27)" style="min-width:200px;flex:1">
+            <button type="button" class="btn ghost small" data-cov-il-save="${esc(entry.leagueId)}">Save IL rule</button>
+          </div>
+          ${(entry.settings?.recentChanges || []).length
+            ? `<div style="margin-top:8px"><b>Recent commissioner changes</b><ul style="margin:4px 0 0 18px">${entry.settings.recentChanges
+                .slice(0, 5)
+                .map((c) => `<li>${esc(fmtTime(c.detectedAt))}: <code>${esc(c.area)}.${esc(c.field)}</code> ${esc(JSON.stringify(c.before))} → ${esc(JSON.stringify(c.after))}</li>`)
+                .join('')}</ul></div>`
+            : ''}
+        </div>
+      </details>
+    </div>`;
+  }
+
+  function renderSummary(data) {
+    const statusEl = document.getElementById('coverageStatus');
+    const summaryEl = document.getElementById('coverageSummaryPills');
+    const listEl = document.getElementById('coverageLeagueList');
+    if (!statusEl || !summaryEl || !listEl) return;
+
+    const c = data?.counts || {};
+    summaryEl.innerHTML = Object.keys(STATUS_META)
+      .map((key) => `${statusBadge(key)} <span class="small" style="margin-right:10px"><b>${c[key] || 0}</b></span>`)
+      .join('');
+    statusEl.textContent = `Updated ${fmtTime(data?.generatedAt)} · ${data?.pilotCount || 0} pilot league(s), ${data?.total || 0} total tracked.`;
+
+    const leagues = Array.isArray(data?.leagues) ? data.leagues : [];
+    listEl.innerHTML = leagues.length
+      ? leagues.map(renderLeagueCard).join('')
+      : '<p class="small muted">No leagues tracked yet.</p>';
+
+    listEl.querySelectorAll('[data-cov-check]').forEach((btn) => {
+      btn.onclick = () => runLeagueCheck(btn.dataset.covCheck, btn);
+    });
+    listEl.querySelectorAll('[data-cov-ack]').forEach((btn) => {
+      btn.onclick = () => acknowledgeSettings(btn.dataset.covAck, btn);
+    });
+    listEl.querySelectorAll('[data-cov-il-save]').forEach((btn) => {
+      btn.onclick = () => saveManualIlRules(btn.dataset.covIlSave, btn);
+    });
+  }
+
+  async function loadCoverage() {
+    const statusEl = document.getElementById('coverageStatus');
+    if (statusEl) statusEl.textContent = 'Loading coverage ledger…';
+    try {
+      const r = await fetch('/api/inseason/coverage', { headers: hdrs() });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data?.error || `HTTP ${r.status}`);
+      renderSummary(data);
+    } catch (e) {
+      if (statusEl) statusEl.textContent = `Could not load coverage: ${e.message}`;
+    }
+  }
+
+  async function runLeagueCheck(leagueId, btn) {
+    const statusEl = document.getElementById('coverageStatus');
+    if (btn) { btn.disabled = true; btn.textContent = 'Checking…'; }
+    if (statusEl) statusEl.textContent = `Running live check for ${leagueId}…`;
+    try {
+      const r = await fetch(
+        `/api/inseason/coverage?league=${encodeURIComponent(leagueId)}&refreshSettings=1&runAudit=1`,
+        { headers: hdrs() }
+      );
+      const data = await r.json();
+      if (!r.ok) throw new Error(data?.error || `HTTP ${r.status}`);
+      await loadCoverage();
+    } catch (e) {
+      if (statusEl) statusEl.textContent = `Live check failed for ${leagueId}: ${e.message}`;
+      if (btn) { btn.disabled = false; btn.textContent = 'Run live check'; }
+    }
+  }
+
+  async function acknowledgeSettings(leagueId, btn) {
+    const statusEl = document.getElementById('coverageStatus');
+    if (btn) btn.disabled = true;
+    try {
+      const r = await fetch(
+        `/api/inseason/coverage/ack-settings?league=${encodeURIComponent(leagueId)}`,
+        { method: 'POST', headers: hdrs(true) }
+      );
+      const data = await r.json();
+      if (!r.ok) throw new Error(data?.error || `HTTP ${r.status}`);
+      await loadCoverage();
+    } catch (e) {
+      if (statusEl) statusEl.textContent = `Acknowledge failed: ${e.message}`;
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function saveManualIlRules(leagueId, btn) {
+    const statusEl = document.getElementById('coverageStatus');
+    const stInput = document.querySelector(`[data-cov-il-statuses="${CSS.escape(leagueId)}"]`);
+    const noteInput = document.querySelector(`[data-cov-il-note="${CSS.escape(leagueId)}"]`);
+    if (btn) btn.disabled = true;
+    try {
+      const r = await fetch(
+        `/api/inseason/coverage/il-rules?league=${encodeURIComponent(leagueId)}`,
+        {
+          method: 'POST',
+          headers: hdrs(true),
+          body: JSON.stringify({
+            statuses: stInput ? stInput.value.trim() : '',
+            note: noteInput ? noteInput.value.trim() : '',
+          }),
+        }
+      );
+      const data = await r.json();
+      if (!r.ok) throw new Error(data?.error || `HTTP ${r.status}`);
+      await loadCoverage();
+    } catch (e) {
+      if (statusEl) statusEl.textContent = `Save IL rule failed: ${e.message}`;
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function init() {
+    const refreshBtn = document.getElementById('coverageRefreshBtn');
+    if (refreshBtn) refreshBtn.onclick = loadCoverage;
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+
+  root.loadCoveragePanel = loadCoverage;
+  root.CoverageUI = { loadCoverage, renderSummary, renderLeagueCard };
+})(typeof globalThis === 'object' ? globalThis : this);

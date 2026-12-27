@@ -236,6 +236,7 @@
     </nav>
     <nav id="pageNav" aria-label="In-season pages">
       <button type="button" data-view="inseason">Waiver Lab</button>
+      <button type="button" data-view="coverage">Safety &amp; Coverage</button>
       <button type="button" data-view="season-trades">Trade Lab</button>
       <button type="button" data-view="roto">Roto standings</button>
       <button type="button" data-view="report">League report</button>
@@ -614,6 +615,17 @@
   </section>
 
   <!-- IN-SEASON / FAAB -->
+  <section class="view" id="view-coverage" aria-label="Safety and coverage ledger">
+    <div class="card">
+      <div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <h2 style="margin:0">Safety &amp; Coverage</h2>
+        <button type="button" class="btn ghost small" id="coverageRefreshBtn">Refresh</button>
+      </div>
+      <div id="coverageSummaryPills" class="row" style="margin:10px 0 6px;flex-wrap:wrap;gap:6px;align-items:center"></div>
+      <p id="coverageStatus" class="small muted" style="margin:0 0 8px">Open this page to inspect your pilot leagues.</p>
+      <div id="coverageLeagueList"></div>
+    </div>
+  </section>
   <section class="view" id="view-inseason">
     <div class="card">
       <h2>In-season Waiver Lab</h2>
@@ -1029,6 +1041,7 @@
 <script src="/trade-partners.js"></script>
 <script src="/player-lookup.js"></script>
 <script src="/player-lookup-ui.js"></script>
+<script src="/coverage-ui.js"></script>
 <script>
 // ---------- LEAGUE CONFIG ----------
 // LEAGUE / mySlot are set per active league profile by applyLeagueProfile() (see LEAGUES registry + INIT below).
@@ -3500,7 +3513,7 @@ async function loadMe(){
 }
 // Tabs only an admin should ever see: league administration and anything that
 // edits shared league structure rather than your own draft prep.
-const ADMIN_ONLY_VIEWS = ['commish','leagues','data'];
+const ADMIN_ONLY_VIEWS = ['commish','leagues','data','coverage'];
 function canSave(){ return !GUEST_MODE && (ME.admin || ME.signedIn); }
 function roomOnly(){ return GUEST_MODE || (ME.accountsEnabled && !ME.signedIn); }
 function applyAccessUI(){
@@ -8076,6 +8089,7 @@ function applyRankerVisibility(){ renderAppNavigation(); }
 const APP_AREAS={inseason:'In-season',draft:'Draft',commissioner:'Commissioner',tools:'Tools'};
 const APP_PAGES={
   inseason:{area:'inseason',label:'Waiver Lab'},
+  coverage:{area:'inseason',label:'Safety & Coverage'},
   'season-trades':{area:'inseason',label:'Trade Lab'},
   roto:{area:'inseason',label:'Roto standings'},
   report:{area:'inseason',label:'League report'},
@@ -8156,6 +8170,7 @@ function showAppPage(view,{historyMode='push',load=true}={}){
     if(view==='leagues')renderLeaguesTab();
     if(view==='commish')renderCommish();
     if(view==='inseason')loadInSeasonState();
+    if(view==='coverage'&&typeof loadCoveragePanel==='function')loadCoveragePanel();
     if(view==='season-trades')loadYahooPendingTrades();
     if(view==='ranker')loadRanker();
     if(view==='lookup'&&typeof renderPlayerLookup==='function')renderPlayerLookup();

@@ -97,7 +97,32 @@ const brokenDay = auditSingleDayLineup({
 assert.ok(brokenDay.issues.some((i) => i.code === 'empty_starter_slot' && i.slot === 'PG'));
 const outIssue = brokenDay.issues.find((i) => i.code === 'injured_starter_with_replacement');
 assert.ok(outIssue && outIssue.nuance === 'nba_out_check_return');
-assert.ok(brokenDay.issues.some((i) => i.code === 'idle_starter_with_playing_bench' && i.slot === 'G'));
+const idleIssues = brokenDay.issues.filter((i) => i.code === 'idle_starter_with_playing_bench');
+assert.equal(idleIssues.length, 1, 'idle starters are grouped into one concise issue per date');
+assert.equal(idleIssues[0].slot, 'G');
+assert.equal(idleIssues[0].benchPlayers.length, 1);
+assert.equal(idleIssues[0].idleStarters.length, 1);
+
+// 3b. Multiple idle starters (Exhibit 10 Dec 28 shape: 2 playing BN vs 6 idle starters) emit ONE grouped issue.
+const sixIdleDay = auditSingleDayLineup({
+  date: '2026-12-28',
+  roster: [
+    { player_key: 's1', name: 'Jake LaRavia', pos: 'SF', team: 'LAL', roster_slot: 'SF', injury_status: '' },
+    { player_key: 's2', name: 'Naz Reid', pos: 'PF', team: 'CHA', roster_slot: 'PF', injury_status: '' },
+    { player_key: 's3', name: 'Donovan Clingan', pos: 'C', team: 'POR', roster_slot: 'C', injury_status: '' },
+    { player_key: 's4', name: 'Nikola Vučević', pos: 'C', team: 'ORL', roster_slot: 'UTIL', injury_status: '' },
+    { player_key: 'b1', name: 'Jayson Tatum', pos: 'SF/PF', team: 'BOS', roster_slot: 'BN', injury_status: '' },
+    { player_key: 'b2', name: 'Derik Queen', pos: 'PF/C', team: 'NOP', roster_slot: 'BN', injury_status: '' },
+  ],
+  playingTeams: ['BOS', 'NOP'],
+  profile: { ...NBA_PROFILE, starters: { SF: 1, PF: 1, C: 1, UTIL: 1 } },
+});
+const grouped = sixIdleDay.issues.filter((i) => i.code === 'idle_starter_with_playing_bench');
+assert.equal(grouped.length, 1, '6 idle vs 2 playing bench collapses to ONE glanceable entry');
+assert.equal(grouped[0].benchPlayers.length, 2);
+assert.equal(grouped[0].idleStarters.length, 4);
+assert.match(grouped[0].message, /2 playing bench player\(s\)/);
+assert.match(grouped[0].message, /Nikola Vučević/);
 
 // 4. OUT starter with NO healthy playing bench replacement -> stay quiet (no alert).
 const noBenchOption = auditSingleDayLineup({

@@ -37,7 +37,7 @@ var CORS = {
   "Access-Control-Allow-Methods": "GET,POST,PUT,DELETE,OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type,x-auth-token"
 };
-var J = /* @__PURE__ */ __name((obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json", ...CORS } }), "J");
+var J = /* @__PURE__ */ __name((obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json; charset=utf-8", ...CORS } }), "J");
 function authed(request, env) {
   if (!env.AUTH_TOKEN) return true;
   return request.headers.get("x-auth-token") === env.AUTH_TOKEN;
@@ -3342,6 +3342,30 @@ var worker_default = {
         const existing = await kv.get(settingsSnapshotKey(lg), { type: "json" });
         if (!existing) return J({ error: "No league settings snapshot recorded for this league." }, 404);
         const updated = { ...existing, unacknowledgedChanges: [], acknowledgedAt: Date.now() };
+        await kv.put(settingsSnapshotKey(lg), JSON.stringify(updated));
+        const profile = await kv.get(leagueProfileKey(lg), { type: "json" }) || { id: lg, name: lg, platform: "yahoo" };
+        const snapshot = await kv.get(leagueSnapshotKey(lg), { type: "json" });
+        const irState = await kv.get(irCheckKey(lg), { type: "json" });
+        const txnScan = await kv.get(txnScanKey(lg), { type: "json" });
+        const lineupAudit = await kv.get(lineupAuditKey(lg), { type: "json" });
+        const { entry } = await updateCoverageLedger(kv, profile, { snapshot, irState, settingsRecord: updated, transactionScan: txnScan, lineupAudit });
+        return J({ ok: true, coverage: entry });
+      }
+      if (path === "/api/inseason/coverage/il-rules") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "POST") return J({ error: "method" }, 405);
+        let b;
+        try { b = await request.json(); } catch { return J({ error: "bad json" }, 400); }
+        const statuses = String(b?.statuses || "").trim();
+        const note = String(b?.note || "").trim();
+        const existing = await kv.get(settingsSnapshotKey(lg), { type: "json" }) || { leagueId: lg, checkedAt: null, hash: null, summary: null, unacknowledgedChanges: [], changeHistory: [] };
+        const updated = {
+          ...existing,
+          manualIlEligibleStatuses: statuses,
+          manualIlNote: note,
+          manualIlUpdatedAt: Date.now()
+        };
         await kv.put(settingsSnapshotKey(lg), JSON.stringify(updated));
         const profile = await kv.get(leagueProfileKey(lg), { type: "json" }) || { id: lg, name: lg, platform: "yahoo" };
         const snapshot = await kv.get(leagueSnapshotKey(lg), { type: "json" });
