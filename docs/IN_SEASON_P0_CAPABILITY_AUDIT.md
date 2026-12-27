@@ -70,14 +70,18 @@ P0 in `docs/IN_SEASON_OPERATIONS_ROADMAP.md` calls for comparing three historica
 Target scope from roadmap: **1 Yahoo NFL waiver league + 1 Yahoo NHL or NBA league**, safety verification first (no automated claims/lineup writes; no noisy emails until alert rules are agreed by voice).
 
 ### Step 0 — User decisions before coding P1
-- [ ] **Confirm pilot leagues:** pick 1 Yahoo NFL waiver league (e.g., Fantastic Auction `835427`, already used for the Week 17 waiver trial, or next season's primary NFL league) and 1 Yahoo NHL/NBA league (e.g., Yahoo NHL `135526` or Game of Zones NBA `98050`).
+- [x] **Confirm pilot leagues (2026-12-26):**
+  - **NBA:** Exhibit 10 (`yahoo-exhibit-10`, Yahoo `478.l.69840`, 12-team 9-cat H2H, daily lineups, 2 IL)
+  - **NHL:** Yahoo Prize H2H-Cat `3175` (`yahoo-prize-cat-3175`, Yahoo `3175`, 12-team H2H Categories, daily lineups, 2 IR)
+  - **NFL:** Fantastic Auction (`fantastic-auction`, Yahoo `835427`, 14-team keeper auction, FAAB, 2 IR)
 - [ ] **Confirm baseline measurement:** log one week of actual manual check time per pilot league so the >=50% mandatory-time-reduction target can be measured honestly.
 - [ ] **Compare Google Drive specs** (`fantasy-daily-briefing-protocol.md`, `fantasy-valuation-engine-handoff-2026-09-07.md`, Sections 14+) in a Drive-connected session to verify no existing requirement is missed.
+- [ ] **Verify Yahoo flexible-IL settings JSON live (new 2026-12-26 requirement):** inspect a live `league/478.l.69840/settings` response (Exhibit 10) to confirm the exact JSON key Yahoo uses for per-league commissioner-configured IL status eligibility, and check whether Yahoo's API exposes a commissioner settings-change log endpoint or requires diffing cached `settings` snapshots.
 
-### Step 1 — Per-league Coverage Ledger (pure module + KV)
-- [ ] Create pure module `coverage-ledger.js` implementing the canonical 5-state contract (`VERIFIED_SAFE`, `ACTION_REQUIRED`, `PARTIAL`, `UNVERIFIED`, `ERROR`) with fields: `leagueId`, `platform`, `sport`, `format`, `source`, `lastSuccessfulReadAt`, `lastTransactionScanAt`, `lineupHorizonChecked`, `locks`, `issues[]`, `uncertainty[]`, `evidence`.
-- [ ] Enforce fail-closed transitions: failed Yahoo read, expired OAuth token, missing `roster_slot`, missing game schedule, or fallback-only roster **never** yields `VERIFIED_SAFE` (yields `ERROR`, `UNVERIFIED`, or `PARTIAL` with explicit reason).
-- [ ] Store per-league ledger in KV (`coverage:<leagueId>`) using content-hash diffing (skip `kv.put` when unchanged, protecting the 1,000 writes/day budget) and expose admin-only `GET /api/inseason/coverage` (single league or all pilot leagues).
+### Step 1 — Per-league Coverage Ledger (pure module + KV) — **Built (2026-12-26)**
+- [x] Create pure module `coverage-ledger.js` implementing the canonical 5-state contract (`VERIFIED_SAFE`, `ACTION_REQUIRED`, `PARTIAL`, `UNVERIFIED`, `ERROR`) with fields: `leagueId`, `platform`, `sport`, `format`, `source`, `lastSuccessfulReadAt`, `lastTransactionScanAt`, `lineupHorizonChecked`, `locks`, `settings` (including per-league IL/IR eligibility & commissioner change diffs), `issues[]`, `advisories[]`, `uncertainty[]`, `evidence`.
+- [x] Enforce fail-closed transitions: failed Yahoo read, expired OAuth token, missing `roster_slot`, stale >60m read, or fallback-only roster **never** yields `VERIFIED_SAFE` (yields `ERROR`, `UNVERIFIED`, or `PARTIAL` with explicit reason).
+- [x] Store per-league ledger in KV (`coverage:<leagueId>`) using SHA-256 content-hash diffing (skip `kv.put` when unchanged, protecting the 1,000 writes/day budget), snapshot/diff Yahoo `league/{key}/settings` at most once per 24h (`leagueSettingsSnapshot:<leagueId>`), and expose admin-only `GET /api/inseason/coverage` (+ `?refreshSettings=1` and `POST /api/inseason/coverage/ack-settings`).
 
 ### Step 2 — Transaction Diff (Yahoo read-only)
 - [ ] Generalize `yahooTransactionRows()` in `worker.js` beyond NFL `saveFootballCopy` so pilot leagues read `league/{key}/transactions;types=add,drop,trade,commish;count=50`.
