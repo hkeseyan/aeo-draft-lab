@@ -383,14 +383,17 @@ export function buildCoverageEntry({
 
   // Settings baseline / flexible IL verification.
   const hasIrSlots = (profile?.irSlots || 0) > 0 || (settingsRecord?.summary?.ilSlots?.length || 0) > 0;
+  const manualIlStatuses = String(settingsRecord?.manualIlEligibleStatuses || '').trim();
+  const manualIlNote = String(settingsRecord?.manualIlNote || '').trim();
+  const hasYahooIlRules = Object.keys(settingsRecord?.summary?.ilEligibility || {}).length > 0;
   if (platform === 'yahoo' && !settingsRecord?.summary) {
     uncertainty.push(
       hasIrSlots
         ? 'Yahoo league settings not yet snapshotted (per-league IL/IR eligibility and commissioner setting baseline unverified).'
         : 'Yahoo league settings baseline not yet snapshotted for commissioner change detection.'
     );
-  } else if (platform === 'yahoo' && hasIrSlots && sport === 'nba' && !Object.keys(settingsRecord?.summary?.ilEligibility || {}).length) {
-    uncertainty.push('Yahoo league settings did not expose an explicit flexible-IL status list; relying on per-player Yahoo IR eligibility flags.');
+  } else if (platform === 'yahoo' && hasIrSlots && sport === 'nba' && !hasYahooIlRules && !manualIlStatuses) {
+    uncertainty.push('Yahoo league settings did not expose an explicit flexible-IL status list; record it manually on Safety & Coverage or rely on per-player Yahoo IR eligibility flags.');
   }
 
   if (snapshot?.poolPotentiallyTruncated) {
@@ -444,15 +447,18 @@ export function buildCoverageEntry({
           checkedAt: irState.checkedAt || null,
         }
       : null,
-    settings: settingsRecord?.summary
+    settings: settingsRecord?.summary || manualIlStatuses
       ? {
-          checkedAt: settingsRecord.checkedAt || null,
-          hash: settingsRecord.hash || null,
-          ilSlots: settingsRecord.summary.ilSlots || [],
-          ilEligibility: settingsRecord.summary.ilEligibility || {},
-          rules: settingsRecord.summary.rules || {},
+          checkedAt: settingsRecord?.checkedAt || null,
+          hash: settingsRecord?.hash || null,
+          ilSlots: settingsRecord?.summary?.ilSlots || [],
+          ilEligibility: settingsRecord?.summary?.ilEligibility || {},
+          manualIlEligibleStatuses: manualIlStatuses || null,
+          manualIlNote: manualIlNote || null,
+          manualIlUpdatedAt: settingsRecord?.manualIlUpdatedAt || null,
+          rules: settingsRecord?.summary?.rules || {},
           unacknowledgedChangeCount: unackedSettingsChanges.length,
-          recentChanges: (settingsRecord.changeHistory || []).slice(0, 10),
+          recentChanges: (settingsRecord?.changeHistory || []).slice(0, 10),
         }
       : null,
     transactions: transactionScan

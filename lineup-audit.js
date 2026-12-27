@@ -230,7 +230,11 @@ export function auditSingleDayLineup({
 
   // 2. Confirmed OUT / INJ starters (never Q / GTD alone) when an eligible healthy
   // bench player has a game; and idle starters on daily leagues when a bench player plays.
+  // Idle starters are grouped into ONE concise issue per date so a bench of 2 playing
+  // players against 6 off starters stays glanceable instead of 6 duplicate alerts.
   const idleOrOutSlots = [];
+  const idleStarterMatches = [];
+  const idleBenchMap = new Map();
   for (const starter of activeStarters) {
     const status = playerStatusCode(starter);
     const avail = playerAvailability(status);
@@ -254,14 +258,18 @@ export function auditSingleDayLineup({
     } else if (isDaily && plays === false) {
       idleOrOutSlots.push({ slot: starter._slot, starter });
       if (candidates.length) {
-        issues.push({
-          code: 'idle_starter_with_playing_bench',
-          date,
+        idleStarterMatches.push({
           slot: starter._slot,
-          starter: { player_key: playerKeyOf(starter), name: starter.name, team: starter.team },
-          replacements: candidates.map((c) => ({ player_key: playerKeyOf(c), name: c.name, pos: c.pos, team: c.team })),
-          message: `${date}: ${starter.name} (${starter.team || 'off'}) has no game at ${starter._slot} while eligible bench player(s) play (${candidates.map((c) => c.name).join(', ')}).`,
+          player_key: playerKeyOf(starter),
+          name: starter.name,
+          team: starter.team,
         });
+        for (const c of candidates) {
+          const ck = playerKeyOf(c);
+          if (!idleBenchMap.has(ck)) {
+            idleBenchMap.set(ck, { player_key: ck, name: c.name, pos: c.pos, team: c.team });
+          }
+        }
       }
     } else if (!isDaily && plays === false && candidates.length) {
       issues.push({
@@ -273,6 +281,19 @@ export function auditSingleDayLineup({
         message: `${date}: ${starter.name} is on bye at ${starter._slot} while eligible bench player(s) are active (${candidates.map((c) => c.name).join(', ')}).`,
       });
     }
+  }
+  if (idleStarterMatches.length && idleBenchMap.size) {
+    const benchPlayers = [...idleBenchMap.values()].sort((a, b) => a.name.localeCompare(b.name));
+    const benchNames = benchPlayers.map((b) => `${b.name}${b.team ? ` (${b.team})` : ''}`).join(', ');
+    const starterList = idleStarterMatches.map((s) => `${s.slot} ${s.name}${s.team ? ` (${s.team})` : ''}`).join(', ');
+    issues.push({
+      code: 'idle_starter_with_playing_bench',
+      date,
+      slot: idleStarterMatches.length === 1 ? idleStarterMatches[0].slot : null,
+      benchPlayers,
+      idleStarters: idleStarterMatches,
+      message: `${date}: ${benchPlayers.length} playing bench player(s) (${benchNames}) can replace idle starter(s): ${starterList}.`,
+    });
   }
 
   // 3. Post-acquisition check: newly acquired player landed on bench while an open,

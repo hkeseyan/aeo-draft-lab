@@ -294,9 +294,24 @@ try {
     env
   );
   assert.equal(ackRes.status, 200);
+  assert.match(ackRes.headers.get('content-type') || '', /charset=utf-8/i, 'JSON responses declare UTF-8 charset');
   const acked = await ackRes.json();
   assert.equal(acked.coverage.status, COVERAGE_STATUS.PARTIAL);
   assert.equal(acked.coverage.settings.unacknowledgedChangeCount, 0);
+
+  // Manual start-of-season IL rules clear flexible-IL uncertainty honestly.
+  const ilRes = await worker.fetch(
+    new Request('https://example.test/api/inseason/coverage/il-rules?league=yahoo-exhibit-10', {
+      method: 'POST',
+      headers: { 'x-auth-token': 'secret', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ statuses: 'INJ, OFS, O', note: 'Checked on Yahoo settings page' }),
+    }),
+    env
+  );
+  assert.equal(ilRes.status, 200);
+  const ilSaved = await ilRes.json();
+  assert.equal(ilSaved.coverage.settings.manualIlEligibleStatuses, 'INJ, OFS, O');
+  assert.equal(ilSaved.coverage.settings.manualIlNote, 'Checked on Yahoo settings page');
 
   // Repeated GET without refreshSettings reads stored coverage entry with 0 extra KV writes.
   const putsBefore = kv.puts;
