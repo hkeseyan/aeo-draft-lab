@@ -116,6 +116,10 @@ export function normalizeFantraxDraft(draftResults = {}, leagueInfo = {}, player
       const raw = draftResults && draftResults.draftType ? String(draftResults.draftType).toLowerCase() : null;
       return raw === 'straight' ? 'linear' : raw;
     })(),
+    reversalRound: (() => {
+      const r = draftResults && draftResults.reversalRound != null ? Number(draftResults.reversalRound) : (draftResults && draftResults.thirdRoundReversal ? 3 : 0);
+      return Number.isInteger(r) && r >= 2 ? r : 0;
+    })(),
     status: draftResults && draftResults.draftState ? String(draftResults.draftState).toLowerCase() : null,
     teams,
     results,

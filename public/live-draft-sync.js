@@ -135,22 +135,54 @@
   //   snapshot.pickOwners  [{pick,teamKey}]                 (Yahoo: the whole order, if it lists unmade picks)
   // existing: pickOwnerOverride {overall:slot}; syncOwned: Set of overalls this sync created.
   // made: Set of overalls already drafted (their owner comes from the pick itself, see reconcileSnake).
-  // Returns {set:[{overall,slot}], clear:[overall], conflicts:[overall], pendingManual:[overall], unmapped:[], suspicious:bool, known:bool}.
-  function ownershipPlan(snapshot,{ownerSlot,teamNames,meSlot,overall,slotForOverall,existing={},syncOwned=new Set(),made=new Set()}={}){
+  // Round direction with optional reversal (e.g. reversalRound=3 for 3RR:
+  // r1 forward, r2 reverse, r3 reverse, r4 forward, ...).
+  function isForwardRound(r,reversalRound){
+    const odd=r%2===1;
+    return (reversalRound>=2&&r>=reversalRound)?!odd:odd;
+  }
+  function overallFor(r,s,teams,draftType,reversalRound){
+    if(draftType==='linear')return (r-1)*teams+s;
+    return (r-1)*teams+(isForwardRound(r,reversalRound)?s:(teams-s+1));
+  }
+  function slotForOverallFor(ov,teams,draftType,reversalRound){
+    const r=Math.ceil(ov/teams),idx=ov-(r-1)*teams;
+    if(draftType==='linear')return {round:r,slot:idx};
+    return {round:r,slot:isForwardRound(r,reversalRound)?idx:(teams-idx+1)};
+  }
+
+  // Returns {set:[{overall,slot}], clear:[overall], conflicts:[overall], pendingManual:[overall], unmapped:[], suspicious:bool, known:bool, detectedReversalRound:number|null}.
+  function ownershipPlan(snapshot,{ownerSlot,teamNames,meSlot,overall,slotForOverall,teams:teamCount,draftType,reversalRound=0,existing={},syncOwned=new Set(),made=new Set()}={}){
     const {map,unmapped}=buildTeamSlotMap(snapshot.teams,{ownerSlot,teamNames,meSlot});
     const desired=new Map();   // overall -> slot the source says holds it
     let fullOrder=false;
-    for(const t of snapshot.tradedPicks||[]){
-      if(t.originalSlot==null||map[t.ownerKey]==null)continue;
-      desired.set(overall(t.round,t.originalSlot),map[t.ownerKey]);
-    }
+    const explicitRev=(snapshot.reversalRound>=2)?snapshot.reversalRound:(reversalRound>=2?reversalRound:0);
+    const canModelRev=teamCount>0&&draftType!=='linear';
+    const ovWith=rev=>(r,s)=>canModelRev?overallFor(r,s,teamCount,draftType||'snake',rev):overall(r,s);
+    const slotWith=rev=>ov=>canModelRev?slotForOverallFor(ov,teamCount,draftType||'snake',rev):slotForOverall(ov);
     if(Array.isArray(snapshot.pickOwners)&&snapshot.pickOwners.length){
       fullOrder=true;
       for(const o of snapshot.pickOwners){if(map[o.teamKey]!=null)desired.set(o.pick,map[o.teamKey]);}
     }
+    // For full orders (e.g. Yahoo) with no explicit reversalRound, compare standard snake vs 3RR
+    // across open picks (rounds 3+ dominate, so 3RR won't trip the mismatch guard).
+    let chosenRev=explicitRev,detectedReversalRound=null;
+    const openEntries=[...desired].filter(([ov])=>!made.has(ov));
+    if(fullOrder&&canModelRev&&!explicitRev&&openEntries.length){
+      const diffCount=rev=>openEntries.filter(([ov,s])=>slotWith(rev)(ov).slot!==s).length;
+      const hasR3=openEntries.some(([ov])=>Math.ceil(ov/teamCount)>=3);
+      if(hasR3&&diffCount(3)<diffCount(0)){chosenRev=3;detectedReversalRound=3;}
+      else detectedReversalRound=0;
+    }
+    const ovFn=ovWith(chosenRev), slotFn=slotWith(chosenRev);
+    for(const t of snapshot.tradedPicks||[]){
+      if(t.originalSlot==null||map[t.ownerKey]==null)continue;
+      desired.set(ovFn(t.round,t.originalSlot),map[t.ownerKey]);
+    }
     const known=desired.size>0||(snapshot.tradedPicks||[]).length>0;
-    const differing=[...desired].filter(([ov,s])=>!made.has(ov)&&slotForOverall(ov).slot!==s);
-    const open=[...desired].filter(([ov])=>!made.has(ov)).length;
+    const openAll=[...desired].filter(([ov])=>!made.has(ov));
+    const differing=openAll.filter(([ov,s])=>slotFn(ov).slot!==s);
+    const open=openAll.length;
     // A full order that disagrees with ours on many picks almost certainly means the two draft orders
     // differ (slots mis-mapped), not that a third of the picks were traded. Don't rewrite ownership on that.
     const suspicious=fullOrder&&open>=6&&differing.length/open>0.35;
@@ -158,7 +190,7 @@
     if(!suspicious){
       for(const [ov,slot] of desired){
         if(made.has(ov))continue;
-        const base=slotForOverall(ov).slot;
+        const base=slotFn(ov).slot;
         const cur=existing[ov];
         if(slot===base){
           if(syncOwned.has(ov))clear.push(ov);
@@ -176,12 +208,12 @@
         for(const ovStr of Object.keys(existing)){
           const ov=+ovStr;
           if(made.has(ov)||syncOwned.has(ov)||desired.has(ov))continue;
-          if(existing[ov]!=null&&existing[ov]!==slotForOverall(ov).slot)pendingManual.push(ov);
+          if(existing[ov]!=null&&existing[ov]!==slotFn(ov).slot)pendingManual.push(ov);
         }
       }
     }
-    return {set,clear,conflicts,pendingManual,unmapped,suspicious,known};
+    return {set,clear,conflicts,pendingManual,unmapped,suspicious,known,detectedReversalRound};
   }
 
-  root.LiveDraftSync={buildTeamSlotMap,reconcile,reconcileSnake,ownershipPlan};
+  root.LiveDraftSync={buildTeamSlotMap,reconcile,reconcileSnake,ownershipPlan,isForwardRound,overallFor,slotForOverallFor};
 })(typeof globalThis==='object'?globalThis:this);

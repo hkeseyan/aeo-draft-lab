@@ -45,7 +45,8 @@ assert.deepEqual(rec.adds.map(a=>[a.overall,a.slot,a.orderSlot,a.keeper]),[[1,1,
 const store={
   'league:fx-test':{id:'fx-test',platform:'fantrax',sport:'nhl',draftType:'snake',fantraxLeagueId:'abc123'},
   'league:fx-nokey':{id:'fx-nokey',platform:'fantrax',sport:'nhl',draftType:'snake',fantraxLeagueId:'missing'},
-  'league:fx-auc':{id:'fx-auc',platform:'fantrax',sport:'nhl',draftType:'snake',fantraxLeagueId:'auc1'},
+  'league:fx-auc':{id:'fx-auc',platform:'fantrax',sport:'nhl',draftType:'auction',fantraxLeagueId:'auc1'},
+  'league:fx-bad':{id:'fx-bad',platform:'fantrax',sport:'nhl',draftType:'snake',fantraxLeagueId:'bad1'},
 };
 const kv={
   get:async(k,opts)=>{const v=store[k];return v==null?null:(opts?.type==='json'?v:JSON.stringify(v));},
@@ -58,7 +59,8 @@ globalThis.fetch=async(url)=>{
   const u=String(url);
   assert.match(u,/[?&]apiKey=fx-secret(&|$)/,'must attach apiKey: '+u);
   if(u.includes('getDraftResults')){
-    if(u.includes('auc1'))return {ok:true,status:200,json:async()=>({draftType:'AUCTION',draftPicks:[]})};
+    if(u.includes('auc1'))return {ok:true,status:200,json:async()=>({draftType:'AUCTION',draftOrder:['tA'],draftPicks:[{round:1,pick:1,teamId:'tA',playerId:'p1',bid:37}]})};
+    if(u.includes('bad1'))return {ok:true,status:200,json:async()=>({draftType:'UNKNOWN_MODE',draftPicks:[]})};
     return {ok:true,status:200,json:async()=>draftResults};
   }
   if(u.includes('getLeagueInfo'))return {ok:true,status:200,json:async()=>leagueInfo};
@@ -78,9 +80,17 @@ assert.deepEqual(body.tradedPicks,[]); // getDraftPicks 404 did not fail the pol
 res=await worker.fetch(new Request('https://x.test/api/fantrax/live-draft?league=fx-test'),env,{});
 assert.equal(res.status,200);
 assert.equal(playerIdFetches,1);
-// Unsupported draft type fails cleanly.
+// Auction draft now succeeds and exposes bid as cost.
 res=await worker.fetch(new Request('https://x.test/api/fantrax/live-draft?league=fx-auc'),env,{});
+assert.equal(res.status,200);
+const aucBody=await res.json();
+assert.equal(aucBody.draftType,'auction');
+assert.equal(aucBody.results[0].cost,37);
+// Unsupported draft type still fails cleanly.
+res=await worker.fetch(new Request('https://x.test/api/fantrax/live-draft?league=fx-bad'),env,{});
 assert.equal(res.status,400);
+// thirdRoundReversal maps to reversalRound: 3.
+assert.equal(normalizeFantraxDraft({draftType:'SNAKE',thirdRoundReversal:true,draftPicks:[]},leagueInfo,playerIds,null).reversalRound,3);
 // Missing key fails locally before calling Fantrax.
 res=await worker.fetch(new Request('https://x.test/api/fantrax/live-draft?league=fx-nokey'),{MOCKS:kv},{});
 assert.equal(res.status,400);

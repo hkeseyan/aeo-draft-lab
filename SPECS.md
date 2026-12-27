@@ -12,11 +12,15 @@ incomplete, not final.
 
 ## Management areas and navigation (2026-11-07)
 
-Navigation has four top-level areas with contextual pages underneath: **In-season** (Waiver Lab, Trade Lab, Roto standings, H2H matchups, applicable Add Radar); **Draft** (Draft Room, Teams & Keepers, Draft Trades, Mocks, Strategy Lab); **Commissioner** (Leagues, Members & dues, Data); **Tools** (Overview and the existing NFL Player Ranker). Trade Lab and H2H calculations are marked planned. Draft Trades remains the keeper/draft roster/pick editing tool; it is distinct from in-season trade analysis. Tools Overview provides explicit access to the NFL ranker while its additional-sport/community evolution remains future work.
+Navigation has four top-level areas with contextual pages underneath: **In-season** (Waiver Lab, Trade Lab, Roto standings, H2H matchups, applicable Add Radar); **Draft** (Draft Room, Teams & Keepers, Draft Trades, Mocks, Strategy Lab); **Commissioner** (Leagues, Members & dues, Data); **Tools** (Overview, Player lookup across NFL/NBA/NHL, and the existing NFL Player Ranker). Trade Lab and H2H calculations are marked planned. Draft Trades remains the keeper/draft roster/pick editing tool; it is distinct from in-season trade analysis. Tools Overview provides explicit access to the NFL ranker while its additional-sport/community evolution remains future work.
 
 Roto projected standings now occupies its own In-season page, outside Draft Room, with the existing saved roster/GP/coverage state and an expandable category-priority control. Fresh signed-in visits start in In-season (Roto for roto leagues, Waiver Lab otherwise); guests keep Draft Room only. The browser remembers the selected area and per-league pages, retains the current area across league changes and chooses an applicable fallback there. League/page links and back/forward navigation are supported. Existing admin-only pages and removal of private guest DOM are preserved. Navigation changes never rewrite fantasy or projection state. See `docs/NAVIGATION.md`.
 
 ## Sports
+
+### Player-stat lookup (2026-12-26)
+
+Available under **Tools → Player lookup** for NFL, NBA, and NHL via the pure module `public/player-lookup.js` (`PlayerLookup`) and controller `public/player-lookup-ui.js`. Defaults to **Season avg (per game)** with a **Season total** toggle, accent-insensitive search by name/team/position, multi-platform position filter and eligibility tooltips (Yahoo/Fantrax/Sleeper), ADP comparison tooltips, availability filtering (respecting a loaded Yahoo snapshot when present), clickable column sorting (with lower-is-better defaults for `TO`, `GA`, `ADP`, `ECR`, `Rank`), and side-by-side comparison of up to 4 pinned players highlighting best values per row. Where NFL's embedded pool omits a `gp` column, `Proj/g` is explicitly labeled `≈ /17g pace` (`avgBasis: 'pace_17'`) rather than inventing a player-level games projection. See `docs/PLAYER_LOOKUP.md`.
 
 ### Roto projected standings (2026-10-31)
 
@@ -748,12 +752,14 @@ one-off answers:
   built and tested, but **not yet wired into any UI**.
 
 The page also shows a sortable copy of the Roto standings table itself.
-Still open: porting `rotoForecastInput()` (the roster→RotoForecast-input
-assembly, today callable only from `public/index.html`'s global page
-state) so it's server/tool-callable rather than browser-only — a
-prerequisite for exposing any of this through the MCP assistant bridge.
-See `FEEDBACK.md`'s 2026-11-29 entry for the fuller architecture plan
-(`docs/ASSISTANT_ARCHITECTURE.md`).
+**Server-side shared modules (P0 complete, 2026-12-26):** the embedded
+NBA/NHL player pools (`public/player-pools.js`), pure sport packs and
+category definitions (`public/sport-config.js`), and dependency-injected
+roto input assembly (`public/roto-input.js`) are shared by both the
+browser UI and `worker.js` via `roto-server.js` (`loadSportPool()`,
+`buildServerRotoInput()`, `projectServerRoto()`). That completes P0 of
+`docs/ASSISTANT_ARCHITECTURE.md` and unblocks P1 (exposing these engines
+over `/api/tools/*` and the MCP assistant bridge).
 
 ### Add Radar
 Only shown for sports whose pack sets `addRadar` and has a schedule source (hockey
@@ -1166,8 +1172,9 @@ finish), not in the overall layout.
 
 ### Deliberately out of scope
 
-- Live-draft sync with ESPN/MFL (Yahoo auction + snake/linear, Sleeper
-  snake/linear, and Fantrax snake/linear now have an admin-only live-draft
+- Live-draft sync with ESPN/MFL (Yahoo, Sleeper, and Fantrax (auction + snake/linear, with
+  3rd-round reversal support via `reversalRound` / full-order detection) now
+  have an admin-only live-draft
   polling MVP via `/api/{yahoo,sleeper,fantrax}/live-draft`, `sleeper-draft.js`,
   `fantrax-draft.js`, and `public/live-draft-sync.js`; live responses are not
   yet verified against active drafts; Fantrax single-league keys are live in KV per PR #134, though `getDraftResults`/`getDraftPicks` shapes are not yet live-verified). Note:
@@ -1286,3 +1293,32 @@ quickly Yahoo updates; it never sends an alert and has no screen in the app.
 - **Where:** `injury-log.js`, saved under the `injuryLog` key, read by the admin at
   `GET /api/injury-log`. Its schedule in `wrangler.toml` must match
   `INJURY_LOG_CRON`; it runs alone, without the four-hour league refresh.
+
+## In-season coverage ledger & Yahoo settings diff (P1 Step 1, added 2026-12-26)
+
+A fail-closed per-league safety ledger implementing the canonical 5-state
+coverage contract from `docs/IN_SEASON_OPERATIONS_ROADMAP.md` (`VERIFIED_SAFE`,
+`ACTION_REQUIRED`, `PARTIAL`, `UNVERIFIED`, `ERROR`).
+
+- **Confirmed pilot leagues:** `yahoo-exhibit-10` (NBA H2H Cat),
+  `yahoo-prize-cat-3175` (NHL H2H Cat), and `fantastic-auction` (NFL).
+- **Fail-closed semantics (`coverage-ledger.js`):** failed reads yield `ERROR`;
+  missing snapshots, stale reads (>60m), FantasyPros-only fallbacks, missing
+  `roster_slot`, or unsupported platforms yield `UNVERIFIED`; live Yahoo reads
+  missing a multi-day lineup audit, transaction diff, or settings baseline
+  truthfully yield `PARTIAL` (never `VERIFIED_SAFE`). Deliberate Yahoo stuck-IR
+  remains an advisory rather than a noisy urgent alert.
+- **Per-league IL eligibility & commissioner settings change detection:**
+  `refreshLeagueSettingsSnapshot()` snapshots `league/{key}/settings` at most
+  once every 24 hours (or on demand via `refreshSettings=1`) under
+  `leagueSettingsSnapshot:<leagueId>`, extracting IL/IR slot rules, flexible IL
+  status keys, roster slots, scoring categories/modifiers, waiver/trade rules,
+  and season dates while ignoring volatile fields (`current_week`). Any
+  commissioner edit between snapshots triggers `commissioner_settings_changed`
+  (`ACTION_REQUIRED`) until reviewed and acknowledged via
+  `POST /api/inseason/coverage/ack-settings?league=<id>`.
+- **KV write protection:** `coverage:<leagueId>` is hashed (`coverageContentHash`)
+  excluding volatile poll timestamps; unchanged 4-hour refreshes skip `kv.put`.
+- **Admin routes:** `GET /api/inseason/coverage` (consolidated summary across
+  stored + pilot leagues, or single-league `?league=<id>` with optional
+  `&refreshSettings=1`) and `POST /api/inseason/coverage/ack-settings?league=<id>`.

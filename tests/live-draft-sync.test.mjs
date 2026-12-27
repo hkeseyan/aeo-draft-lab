@@ -114,3 +114,31 @@ console.log('live-draft-sync ok');
   assert.equal(p.known,false);assert.equal(p.set.length+p.clear.length,0);assert.deepEqual(p.pendingManual,[]);
   console.log('live-draft-sync traded picks ok');
 }
+
+// ---- 3rd-round reversal (3RR) ----
+{
+  const N=4;
+  // r1: 1,2,3,4 | r2: 4,3,2,1 | r3: 4,3,2,1 | r4: 1,2,3,4
+  assert.equal(L.overallFor(1,1,N,'snake',3),1);
+  assert.equal(L.overallFor(2,4,N,'snake',3),5);
+  assert.equal(L.overallFor(3,4,N,'snake',3),9);
+  assert.equal(L.overallFor(3,1,N,'snake',3),12);
+  assert.equal(L.overallFor(4,1,N,'snake',3),13);
+  assert.deepEqual(L.slotForOverallFor(9,N,'snake',3),{round:3,slot:4});
+  assert.deepEqual(L.slotForOverallFor(13,N,'snake',3),{round:4,slot:1});
+  const teams=[{key:'t1',name:'A',slot:1},{key:'t2',name:'B',slot:2},{key:'t3',name:'C',slot:3},{key:'t4',name:'D',slot:4}];
+  const overall=(r,s)=>L.overallFor(r,s,N,'snake',0);
+  const slotForOverall=ov=>L.slotForOverallFor(ov,N,'snake',0);
+  // Yahoo-style full 3RR order across 4 rounds with 1 trade (overall 10: slot 3 -> slot 1).
+  const order=[];
+  for(let ov=1;ov<=16;ov++)order.push({pick:ov,teamKey:'t'+L.slotForOverallFor(ov,N,'snake',3).slot});
+  order[9].teamKey='t1';
+  const p=L.ownershipPlan({teams,pickOwners:order},{ownerSlot:{},teamNames:{},overall,slotForOverall,teams:N,draftType:'snake'});
+  assert.equal(p.detectedReversalRound,3);
+  assert.equal(p.suspicious,false);
+  assert.deepEqual(p.set,[{overall:10,slot:1}]);
+  // Sleeper-style round-level traded pick with explicit reversalRound=3 places round 3 slot 4 at overall 9 (not 12).
+  const sp=L.ownershipPlan({teams,reversalRound:3,tradedPicks:[{round:3,originalSlot:4,ownerKey:'t1'}]},{ownerSlot:{},teamNames:{},overall,slotForOverall,teams:N,draftType:'snake'});
+  assert.deepEqual(sp.set,[{overall:9,slot:1}]);
+  console.log('live-draft-sync 3rr ok');
+}

@@ -33,6 +33,8 @@ export function normalizeSleeperDraft(draft, picks, rosters = [], users = [], tr
       slottedPlayerIds.add(String(p.player_id));
       const m = p.metadata || {};
       const name = [m.first_name, m.last_name].filter(Boolean).join(' ').trim();
+      const rawAmt = m.amount != null && m.amount !== '' ? m.amount : (p.amount != null && p.amount !== '' ? p.amount : null);
+      const cost = rawAmt != null && Number.isFinite(Number(rawAmt)) ? Number(rawAmt) : null;
       return {
         pick: Number(p.pick_no),
         round: Number(p.round) || null,
@@ -43,7 +45,7 @@ export function normalizeSleeperDraft(draft, picks, rosters = [], users = [], tr
         teamKey: p.roster_id != null && p.roster_id !== '' ? String(p.roster_id) : '',
         playerKey: String(p.player_id),
         keeper: !!p.is_keeper,
-        cost: null,
+        cost,
       };
     })
     .sort((a, b) => a.pick - b.pick);
@@ -82,11 +84,14 @@ export function normalizeSleeperDraft(draft, picks, rosters = [], users = [], tr
       originalSlot: slotByRoster.get(String(t.roster_id)) ?? null,
       ownerKey: String(t.owner_id),
     }));
+  const revRaw = draft && draft.settings ? Number(draft.settings.reversal_round) : 0;
+  const reversalRound = Number.isInteger(revRaw) && revRaw >= 2 ? revRaw : 0;
   return {
     source: 'Sleeper live draft',
     fetchedAt: new Date().toISOString(),
     draftId: draft ? String(draft.draft_id) : null,
     draftType: draft ? draft.type : null,
+    reversalRound,
     status: draft ? draft.status : null,
     teams,
     results,

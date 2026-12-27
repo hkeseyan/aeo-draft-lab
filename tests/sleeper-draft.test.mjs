@@ -36,3 +36,21 @@ assert.deepEqual(r.adds.map(a=>[a.overall,a.slot,a.orderSlot,a.keeper]),[[1,1,1,
 assert.deepEqual(r.unslottedKeepers,[{playerId:5,name:'Pre Kept',team:2,round:null,synced:true}]);
 assert.equal(r.unmapped.length,0);
 console.log('sleeper-draft ok');
+
+// ---- Sleeper auction + reversal_round ----
+{
+  const aucDraft={draft_id:'da',type:'auction',status:'drafting',season:'2026',slot_to_roster_id:{1:10,2:3}};
+  const aucPicks=[
+    {pick_no:1,round:1,roster_id:10,player_id:'p1',is_keeper:false,metadata:{first_name:'Ace',last_name:'Back',position:'RB',amount:'42'}},
+    {pick_no:2,round:1,roster_id:3,player_id:'p2',is_keeper:true,metadata:{first_name:'Bo',last_name:'Wide',position:'WR',amount:'15'}},
+  ];
+  const aSnap=normalizeSleeperDraft(aucDraft,aucPicks,rosters,users,[]);
+  assert.equal(aSnap.draftType,'auction');
+  assert.deepEqual(aSnap.results.map(x=>[x.name,x.cost,x.keeper]),[['Ace Back',42,false],['Bo Wide',15,true]]);
+  const ar=L.reconcile(aSnap,{current:[],findPlayer:n=>players[n]||null,isKeeper:()=>false});
+  assert.deepEqual(ar.adds.map(x=>[x.playerId,x.owner,x.price]),[[1,1,42]]);
+  assert.deepEqual(ar.keepers,[{playerId:2,name:'Bo Wide',team:2,round:15,synced:true}]);
+  const revDraft={...draft,settings:{reversal_round:3}};
+  assert.equal(normalizeSleeperDraft(revDraft,picks,rosters,users,traded).reversalRound,3);
+  console.log('sleeper-draft auction/3rr ok');
+}

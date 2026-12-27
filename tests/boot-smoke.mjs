@@ -16,11 +16,13 @@ const SCHED = {
 };
 
 let html = fs.readFileSync('public/index.html', 'utf8');
-// index.html pulls one external script (/auction-values.js). jsdom won't fetch it,
-// so inline it here — otherwise the league profiles that reference its constants
-// throw before LEAGUES_DEFAULT is ever defined.
-html = html.replace(/<script src="\/auction-values\.js"><\/script>/,
-  '<script>' + fs.readFileSync('public/auction-values.js', 'utf8') + '</script>');
+// index.html pulls external scripts (/auction-values.js, /player-pools.js, /sport-config.js).
+// jsdom won't fetch them, so inline them here — otherwise the league profiles and helpers
+// that reference their constants throw before LEAGUES_DEFAULT is ever defined.
+for (const file of ['auction-values', 'player-pools', 'sport-config']) {
+  html = html.replace(`<script src="/${file}.js"></script>`,
+    () => '<script>' + fs.readFileSync(`public/${file}.js`, 'utf8') + '</script>');
+}
 const errors = [];
 const store = {};
 const rankingEvents = [];
@@ -999,12 +1001,17 @@ await ev('loadRanker()');
 ok &= check('ranker renders a binary matchup', () => w.document.getElementById('rankerLeft').textContent && w.document.getElementById('rankerRight').textContent, v => !!v);
 ok &= check('ranker displays available player headshots', () => w.document.querySelectorAll('.ranker-headshot').length, v => v > 0);
 ok &= check('ranker labels contexts with quick visual cues', () => [...w.document.getElementById('rankerDecision').options].map(x=>x.textContent).join('|'), v => v.includes('⭐') && v.includes('🔁'));
+ok &= check('ranker exposes compact format settings', () => w.document.getElementById('rankerSampling').textContent, v => v.includes('65% same-position target') && v.includes('1QB'));
+ok &= check('ranker uses same-position candidates for its target share', 'rankerRightPool({id:"a",pos:"RB"},[{id:"a",pos:"RB"},{id:"b",pos:"RB"},{id:"c",pos:"WR"}],0).map(p=>p.id).join(",")', 'b');
+ok &= check('ranker preserves cross-position calibration candidates', 'rankerRightPool({id:"a",pos:"RB"},[{id:"a",pos:"RB"},{id:"b",pos:"RB"},{id:"c",pos:"WR"}],.99).map(p=>p.id).join(",")', 'b,c');
+w.document.getElementById('rankerSuperflex').checked = true;
+w.document.getElementById('rankerTePremium').checked = true;
 w.document.getElementById('rankerDecision').value = 'trade';
 w.document.getElementById('rankerTimeframe').value = 'long_term';
 w.document.getElementById('rankerWindow').value = 'rebuilding';
 w.document.getElementById('rankerFormat').value = 'dynasty';
 await ev('rankerChoose("left")');
-ok &= check('ranker persists a comparison event with scenario context', () => JSON.stringify(rankingEvents[0]?.context), '{"decision":"trade","timeframe":"long_term","teamWindow":"rebuilding","format":"dynasty"}');
+ok &= check('ranker persists a comparison event with scenario context', () => JSON.stringify(rankingEvents[0]?.context), v => {const c=JSON.parse(v||'{}');return c.decision==='trade'&&c.timeframe==='long_term'&&c.teamWindow==='rebuilding'&&c.format==='dynasty'&&c.superflex==='on'&&c.tePremium==='on'&&['same_position','cross_position'].includes(c.matchupType);});
 ok &= check('ranker derives a one-dimensional board', () => w.document.querySelectorAll('#rankerBoard tr').length, v => v >= 2);
 await ev('undoRanker()');
 ok &= check('ranker can undo its latest comparison', () => ev('RANKER_EVENTS.length'), 0);

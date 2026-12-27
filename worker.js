@@ -9,6 +9,22 @@ import { INJURY_LOG_CRON, INJURY_LOG_KEY, INJURY_LOG_SPORTS, isInjuryLogTime, ne
 import { buildFootballCopy } from './football-copies.js';
 import { playerAvailability } from './player-status.js';
 import { handleDraftLabMcp, readMcpReturn, clearMcpReturnCookie } from './draft-lab-mcp.js';
+import { PlayerPools, SportConfig, loadSportPool, buildServerRotoInput, projectServerRoto } from './roto-server.js';
+import {
+  COVERAGE_STATUS,
+  DEFAULT_SETTINGS_REFRESH_MS,
+  PILOT_LEAGUES,
+  buildCoverageEntry,
+  coverageContentHash,
+  coverageKey,
+  diffLeagueSettings,
+  extractYahooSettingsSummary,
+  settingsSnapshotKey,
+  sha256Hex,
+  summarizeCoverage
+} from './coverage-ledger.js';
+import { FinanceLedger } from './finance-store.js';
+export { FinanceLedger };
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 
@@ -142,11 +158,15 @@ function rankingContext(raw) {
   // Context is deliberately recorded with every event even though the first board
   // is one-dimensional. Future views can filter/re-weight the same raw events
   // without guessing what a past choice meant.
+  const matchupType = value("matchupType", "cross_position");
   return {
     decision: value("decision", "overall"),
     timeframe: value("timeframe", "season"),
     teamWindow: value("teamWindow", "neutral"),
-    format: value("format", "generic")
+    format: value("format", "generic"),
+    superflex: value("superflex", "off") === "on" ? "on" : "off",
+    tePremium: value("tePremium", "off") === "on" ? "on" : "off",
+    matchupType: matchupType === "same_position" || matchupType === "cross_position" ? matchupType : "cross_position"
   };
 }
 __name(rankingContext, "rankingContext");
@@ -1679,6 +1699,63 @@ async function runIrCheck(kv, profile, snapshot, failure) {
   return state;
 }
 __name(runIrCheck, "runIrCheck");
+async function refreshLeagueSettingsSnapshot(env, kv, originUrl, profile, { force = false, now = Date.now() } = {}) {
+  const existing = await kv.get(settingsSnapshotKey(profile.id), { type: "json" });
+  if (!force && existing && existing.checkedAt && now - existing.checkedAt < DEFAULT_SETTINGS_REFRESH_MS) {
+    return existing;
+  }
+  const token = await getYahooAccessToken(env, kv, originUrl);
+  if (!token) return existing || null;
+  const key = await resolveYahooLeagueKey(token, profile);
+  if (!/^\d+\.l\.\d+$/.test(key || "")) return existing || null;
+  const raw = await yahooJson(token, `league/${key}/settings`);
+  const summary = extractYahooSettingsSummary(raw);
+  const hash = await sha256Hex(summary);
+  const changes = existing?.summary ? diffLeagueSettings(existing.summary, summary, now) : [];
+  if (existing && existing.hash === hash && !changes.length) {
+    // Only refresh checkedAt once the 24h window expires, avoiding unnecessary
+    // KV writes on every 4-hour cron.
+    const touched = { ...existing, checkedAt: now };
+    await kv.put(settingsSnapshotKey(profile.id), JSON.stringify(touched));
+    return touched;
+  }
+  const nextRecord = {
+    leagueId: profile.id,
+    yahooLeagueKey: key,
+    checkedAt: now,
+    updatedAt: now,
+    hash,
+    summary,
+    unacknowledgedChanges: [...changes, ...(existing?.unacknowledgedChanges || [])].slice(0, 25),
+    changeHistory: [...changes, ...(existing?.changeHistory || [])].slice(0, 25)
+  };
+  await kv.put(settingsSnapshotKey(profile.id), JSON.stringify(nextRecord));
+  if (changes.length) {
+    console.log({ event: "league_settings_changed", leagueId: profile.id, count: changes.length });
+  }
+  return nextRecord;
+}
+__name(refreshLeagueSettingsSnapshot, "refreshLeagueSettingsSnapshot");
+async function updateCoverageLedger(kv, profile, { snapshot = null, irState = null, settingsRecord = null, failure = "", now = Date.now() } = {}) {
+  const previous = await kv.get(coverageKey(profile.id), { type: "json" });
+  const entry = buildCoverageEntry({
+    profile,
+    snapshot,
+    irState,
+    settingsRecord,
+    previousEntry: previous,
+    now,
+    failure
+  });
+  const contentHash = await coverageContentHash(entry);
+  if (previous && previous.contentHash === contentHash) {
+    return { entry: previous, written: false };
+  }
+  const stored = { ...entry, contentHash };
+  await kv.put(coverageKey(profile.id), JSON.stringify(stored));
+  return { entry: stored, written: true };
+}
+__name(updateCoverageLedger, "updateCoverageLedger");
 function yahooTransactionRows(raw) {
   return collectYahooEntityNodes(raw, "transaction").map((node) => {
     // Players hang off the same node, so read the transaction's own fields from
@@ -1749,10 +1826,24 @@ async function runScheduledLeagueRefresh(env) {
         failure = e.message;
         console.error({ event: "scheduled_league_refresh_failed", leagueId: profile.id, error: e.message });
       }
+      let irState = null;
       try {
-        await runIrCheck(kv, profile, snapshot, failure);
+        irState = await runIrCheck(kv, profile, snapshot, failure);
       } catch (e) {
         console.error({ event: "ir_check_failed", leagueId: profile.id, error: e.message });
+      }
+      let settingsRecord = await kv.get(settingsSnapshotKey(profile.id), { type: "json" });
+      if ((profile.platform === "yahoo" || profile.yahooLeagueId || profile.yahooLeagueKey) && (PILOT_LEAGUES.includes(profile.id) || !settingsRecord)) {
+        try {
+          settingsRecord = await refreshLeagueSettingsSnapshot(env, kv, originUrl, profile);
+        } catch (e) {
+          console.error({ event: "league_settings_refresh_failed", leagueId: profile.id, error: e.message });
+        }
+      }
+      try {
+        await updateCoverageLedger(kv, profile, { snapshot, irState, settingsRecord, failure });
+      } catch (e) {
+        console.error({ event: "coverage_ledger_failed", leagueId: profile.id, error: e.message });
       }
       if (snapshot && (profile.sport || "nfl") === "nfl") {
         try {
@@ -2138,6 +2229,17 @@ var worker_default = {
       }
       if (!me) return J({ error: "sign-in required" }, 401);
       const requireAdmin = /* @__PURE__ */ __name(() => me.admin ? null : J({ error: "admin only" }, 403), "requireAdmin");
+      if (path === "/api/finance" || path === "/api/finance/history") {
+        if (!me.admin || me.accountsOff) return Response.json({ error: "Administrator sign-in required." }, {
+          status: 403, headers: { "Cache-Control": "no-store" }
+        });
+        if (request.method === "POST" && (request.headers.get("origin") !== url.origin ||
+            !/^application\/json(?:;|$)/i.test(request.headers.get("content-type") || ""))) {
+          return Response.json({ error: "Submit changes from Draft Lab." }, { status: 403 });
+        }
+        if (!env.FINANCE_LEDGER) return Response.json({ error: "Finance storage is unavailable." }, { status: 503 });
+        return env.FINANCE_LEDGER.get(env.FINANCE_LEDGER.idFromName(me.id)).fetch(request);
+      }
       if (path === "/api/users") {
         const denied = requireAdmin();
         if (denied) return denied;
@@ -3032,6 +3134,62 @@ var worker_default = {
         const snapshot = await kv.get(leagueSnapshotKey(lg), { type: "json" });
         return snapshot ? J(snapshot) : J({ error: "no league snapshot yet" }, 404);
       }
+      if (path === "/api/inseason/coverage") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        const requestedLeague = url.searchParams.get("league");
+        const refreshSettings = url.searchParams.get("refreshSettings") === "1";
+        if (requestedLeague) {
+          const targetId = leagueId(url);
+          const profile = await kv.get(leagueProfileKey(targetId), { type: "json" }) || { id: targetId, name: targetId, platform: "yahoo" };
+          let settingsRecord = await kv.get(settingsSnapshotKey(targetId), { type: "json" });
+          if (refreshSettings && (profile.platform === "yahoo" || profile.yahooLeagueId || profile.yahooLeagueKey)) {
+            try {
+              settingsRecord = await refreshLeagueSettingsSnapshot(env, kv, url, profile, { force: true });
+            } catch (e) {
+              return J({ error: "Yahoo settings refresh failed: " + e.message }, 502);
+            }
+          }
+          const stored = await kv.get(coverageKey(targetId), { type: "json" });
+          if (stored && !refreshSettings) return J(stored);
+          const snapshot = await kv.get(leagueSnapshotKey(targetId), { type: "json" });
+          const irState = await kv.get(irCheckKey(targetId), { type: "json" });
+          const { entry } = await updateCoverageLedger(kv, profile, { snapshot, irState, settingsRecord });
+          return J(entry);
+        }
+        const covList = await kv.list({ prefix: "coverage:" });
+        const entriesById = new Map();
+        for (const k of covList.keys) {
+          const rec = await kv.get(k.name, { type: "json" });
+          if (rec && rec.leagueId) entriesById.set(rec.leagueId, rec);
+        }
+        // Always include the confirmed P1 pilot leagues, even before their first
+        // refresh completes, so an unconfigured/unsynced pilot is honestly UNVERIFIED.
+        for (const pid of PILOT_LEAGUES) {
+          if (entriesById.has(pid)) continue;
+          const profile = await kv.get(leagueProfileKey(pid), { type: "json" }) || { id: pid, name: pid, platform: "yahoo" };
+          const snapshot = await kv.get(leagueSnapshotKey(pid), { type: "json" });
+          const irState = await kv.get(irCheckKey(pid), { type: "json" });
+          const settingsRecord = await kv.get(settingsSnapshotKey(pid), { type: "json" });
+          entriesById.set(pid, buildCoverageEntry({ profile, snapshot, irState, settingsRecord }));
+        }
+        return J(summarizeCoverage([...entriesById.values()]));
+      }
+      if (path === "/api/inseason/coverage/ack-settings") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "POST") return J({ error: "method" }, 405);
+        const existing = await kv.get(settingsSnapshotKey(lg), { type: "json" });
+        if (!existing) return J({ error: "No league settings snapshot recorded for this league." }, 404);
+        const updated = { ...existing, unacknowledgedChanges: [], acknowledgedAt: Date.now() };
+        await kv.put(settingsSnapshotKey(lg), JSON.stringify(updated));
+        const profile = await kv.get(leagueProfileKey(lg), { type: "json" }) || { id: lg, name: lg, platform: "yahoo" };
+        const snapshot = await kv.get(leagueSnapshotKey(lg), { type: "json" });
+        const irState = await kv.get(irCheckKey(lg), { type: "json" });
+        const { entry } = await updateCoverageLedger(kv, profile, { snapshot, irState, settingsRecord: updated });
+        return J({ ok: true, coverage: entry });
+      }
       if (path === "/api/inseason/calibration") {
         const custom = await savedCalibrationRows(kv, lg);
         if (request.method === "GET") return J({ version: FAAB_CALIBRATION_VERSION, baseline: FAAB_CALIBRATION_SEED.map((row) => normalizeCalibrationRow(row, "baseline")), custom, baselineCount: FAAB_CALIBRATION_SEED.length, customCount: custom.length });
@@ -3402,7 +3560,7 @@ var worker_default = {
           const chosen = chooseSleeperDraft(drafts, profile.sleeperDraftId);
           if (!chosen) return J({ error: "No Sleeper draft found for this league yet." }, 404);
           const [draft, picks, rosters, users, traded] = await Promise.all([get(`/draft/${chosen.draft_id}`), get(`/draft/${chosen.draft_id}/picks`), get(`/league/${leagueId}/rosters`), get(`/league/${leagueId}/users`), get(`/draft/${chosen.draft_id}/traded_picks`)]);
-          if (draft.type && draft.type !== "snake" && draft.type !== "linear") return J({ error: `Sleeper ${draft.type} drafts are not supported by live sync yet.` }, 400);
+          if (draft.type && draft.type !== "snake" && draft.type !== "linear" && draft.type !== "auction") return J({ error: `Sleeper ${draft.type} drafts are not supported by live sync yet.` }, 400);
           let playersById = null;
           // Only touch Sleeper's ~5MB /players/<sport> endpoint when an unslotted keeper needs a name.
           if (needsSleeperPlayerLookup(rosters, picks)) {
@@ -3457,7 +3615,7 @@ var worker_default = {
           const errOf = (x) => x && x.error && (x.error.message || x.error.code);
           if (errOf(draftResults)) return J({ error: "Fantrax: " + errOf(draftResults) }, 502);
           const dtype = draftResults && draftResults.draftType ? String(draftResults.draftType).toLowerCase() : "";
-          if (dtype && dtype !== "snake" && dtype !== "linear") return J({ error: `Fantrax ${draftResults.draftType} drafts are not supported by live sync yet.` }, 400);
+          if (dtype && dtype !== "snake" && dtype !== "linear" && dtype !== "auction") return J({ error: `Fantrax ${draftResults.draftType} drafts are not supported by live sync yet.` }, 400);
           let playerIds = null;
           try {
             playerIds = await kv.get(idsCacheKey, { type: "json" });
@@ -3615,10 +3773,15 @@ var worker_default = {
   }
 };
 export {
+  PlayerPools,
+  SportConfig,
   analyzeFaab,
+  buildServerRotoInput,
   fantasyProsLeagueKey,
+  loadSportPool,
   normalizeFantasyProsMatchup,
   parseCsvObjects,
+  projectServerRoto,
   worker_default as default
 };
 //# sourceMappingURL=worker.js.map
