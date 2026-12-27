@@ -103,14 +103,7 @@ function injuryGamesLikelyMissed(p){
 }
 function rotoForecastEnabled(){return isCategoryLeague()&&LEAGUE.scoringMode==='roto';}
 function rotoForecastCategories(){
-  const cfg=nhlCategoryConfig();
-  return cfg.skater.concat(cfg.goalie).map(key=>{
-    const d=catDef(key),c={key,label:d.label,stat:d.key,lowerBetter:!!d.lowerBetter,group:SPORT.id==='nba'?'player':cfg.goalie.includes(key)?'goalie':'skater'};
-    if(d.makes)c.ratio={numerator:d.makes,denominator:d.attempts};
-    if(key==='SV%')c.ratio={numerator:'sv',denominator:'_shotsAgainst'};
-    if(key==='GAA')c.ratio={numerator:'_gaaNumerator',denominator:'_gaaExposure'};
-    return c;
-  });
+  return SportConfig.rotoCategories(SPORT.id, LEAGUE);
 }
 // Shared by the Lineup Budget player-row builder above and the waiver test
 // below: a player's raw per-game stats scaled to a requested number of
@@ -118,15 +111,7 @@ function rotoForecastCategories(){
 // (SV%, GAA) need. gp is passed in rather than recomputed so both callers
 // scale against the same denominator they already have on hand.
 function rotoScaledStats(p,games,gp){
-  const st={...(p.st||{})};
-  if(SPORT.id==='nhl'&&nhlCatGroup(p)==='goalie'){
-    st._shotsAgainst=(+st.sv||0)+(+st.ga||0);
-    // The embedded goalie prior lacks minutes; retain its games-weighted
-    // GAA rather than averaging individual rates or using shooting volume.
-    st._gaaExposure=gp;st._gaaNumerator=nhlGoalieGaa(p)*gp;
-  }
-  Object.keys(st).forEach(k=>{st[k]=gp>0?Number(st[k])*games/gp:0;});
-  return st;
+  return SportConfig.scaledStats(SPORT.id, p, games, gp);
 }
 // Waiver testing: which pool players are actually available to add, given
 // the roster source currently in play. A Yahoo-synced snapshot's real
@@ -166,10 +151,7 @@ function rotoForecastInput(){
     statGames,
     categories:rotoForecastCategories(),
     scaledStats:rotoScaledStats,
-    eligibleSlots:(p,row,slots)=>{
-      const positions=row.pos?row.pos.split(/[\/,]/).map(x=>x.trim().toUpperCase()):null;
-      return slots.filter(s=>positions?(positions.includes(s.key)||(slotGroup(s.key)||[]).some(pos=>positions.includes(pos))):playerFillsPos(p,s.key)).map(s=>s.key);
-    },
+    eligibleSlots:(p,row,slots)=>SportConfig.eligibleSlotsFor(SPORT.id,p,row,slots,LEAGUE.platform),
     group:p=>SPORT.id==='nba'?'player':nhlCatGroup(p),
     priority:p=>100/Math.sqrt(p.myRank||p.ecr||p.adp||999),
     scheduleDates:teamScheduleDates,
