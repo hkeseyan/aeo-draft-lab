@@ -245,9 +245,10 @@ export async function sha256Hex(value) {
 // Hash a coverage entry excluding volatile poll timestamps so unchanged 4-hour
 // refreshes skip KV writes cleanly (preserving the 1,000 writes/day budget).
 export async function coverageContentHash(entry) {
-  const { checkedAt, contentHash, settings, ...rest } = entry || {};
+  const { checkedAt, contentHash, lastTransactionScanAt, settings, transactions, ...rest } = entry || {};
   const stableSettings = settings ? { ...settings, checkedAt: undefined } : null;
-  return sha256Hex(stableSortObject({ ...rest, settings: stableSettings }));
+  const stableTransactions = transactions ? { ...transactions, scannedAt: undefined } : null;
+  return sha256Hex(stableSortObject({ ...rest, settings: stableSettings, transactions: stableTransactions }));
 }
 
 export function buildCoverageEntry({
@@ -352,18 +353,32 @@ export function buildCoverageEntry({
       issues.push({ code: item.code || 'lineup_issue', severity: 'action', message: item.message, detail: item });
     }
   }
+  if (lineupAudit?.uncertainty?.length) {
+    for (const u of lineupAudit.uncertainty) {
+      if (u && !uncertainty.includes(u)) uncertainty.push(u);
+    }
+  }
   if (!lineupHorizonChecked.days || !lineupHorizonChecked.complete) {
-    uncertainty.push(
-      lineupHorizonChecked.days
-        ? `Lineup audit checked ${lineupHorizonChecked.days} day(s) with incomplete schedule or roster data.`
-        : 'Multi-day lineup audit has not run for this league yet.'
-    );
+    const fallbackNote = lineupHorizonChecked.days
+      ? `Lineup audit checked ${lineupHorizonChecked.days} day(s) with incomplete schedule or roster data.`
+      : 'Multi-day lineup audit has not run for this league yet.';
+    if (!uncertainty.includes(fallbackNote)) uncertainty.push(fallbackNote);
   }
 
-  // Transaction scan status (when P1 Step 2 supplies it).
+  // Transaction scan status (P1 Step 2).
   const lastTransactionScanAt = transactionScan?.scannedAt || null;
   if (!lastTransactionScanAt) {
     uncertainty.push('Transaction diff scan has not run for this league yet.');
+  }
+  const commishActions = Array.isArray(transactionScan?.recentCommishActions)
+    ? transactionScan.recentCommishActions
+    : [];
+  if (commishActions.length) {
+    advisories.push({
+      code: 'commish_transactions_seen',
+      message: `${commishActions.length} recent commissioner transaction(s) recorded in league history.`,
+      count: commishActions.length,
+    });
   }
 
   // Settings baseline / flexible IL verification.
@@ -437,6 +452,17 @@ export function buildCoverageEntry({
           ilEligibility: settingsRecord.summary.ilEligibility || {},
           unacknowledgedChangeCount: unackedSettingsChanges.length,
           recentChanges: (settingsRecord.changeHistory || []).slice(0, 10),
+        }
+      : null,
+    transactions: transactionScan
+      ? {
+          scannedAt: transactionScan.scannedAt || null,
+          lastTransactionKey: transactionScan.lastTransactionKey || null,
+          lastMyRosterChangeAt: transactionScan.lastMyRosterChangeAt || null,
+          recentMyMovesCount: (transactionScan.recentMyMoves || []).length,
+          recentDropsCount: (transactionScan.recentDrops || []).length,
+          recentWaiverOutcomesCount: (transactionScan.recentWaiverOutcomes || []).length,
+          recentCommishActionsCount: commishActions.length,
         }
       : null,
     issues,

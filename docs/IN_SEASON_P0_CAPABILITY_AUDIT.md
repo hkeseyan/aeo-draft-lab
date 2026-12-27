@@ -83,26 +83,16 @@ Target scope from roadmap: **1 Yahoo NFL waiver league + 1 Yahoo NHL or NBA leag
 - [x] Enforce fail-closed transitions: failed Yahoo read, expired OAuth token, missing `roster_slot`, stale >60m read, or fallback-only roster **never** yields `VERIFIED_SAFE` (yields `ERROR`, `UNVERIFIED`, or `PARTIAL` with explicit reason).
 - [x] Store per-league ledger in KV (`coverage:<leagueId>`) using SHA-256 content-hash diffing (skip `kv.put` when unchanged, protecting the 1,000 writes/day budget), snapshot/diff Yahoo `league/{key}/settings` at most once per 24h (`leagueSettingsSnapshot:<leagueId>`), and expose admin-only `GET /api/inseason/coverage` (+ `?refreshSettings=1` and `POST /api/inseason/coverage/ack-settings`).
 
-### Step 2 — Transaction Diff (Yahoo read-only)
-- [ ] Generalize `yahooTransactionRows()` in `worker.js` beyond NFL `saveFootballCopy` so pilot leagues read `league/{key}/transactions;types=add,drop,trade,commish;count=50`.
-- [ ] Build pure `diffTransactions(prevSeenKeys, currentTxns, myTeamKey)` returning: (a) newly acquired/dropped players on my team, (b) newly dropped league-wide players (for watchlist), (c) processed waiver/FAAB outcomes (`faab_bid`, winner), and (d) whether my roster changed since the last lineup check (`requiresLineupReaudit: true`).
-- [ ] Persist minimal watermark (`lastTransactionKey` / `lastTransactionScanAt`) per pilot league.
+### Step 2 — Transaction Diff (Yahoo read-only) — **Built (2026-12-26)**
+- [x] Generalized `yahooTransactionRows()` in `worker.js` via `runTransactionScan()` for pilot/opted-in Yahoo leagues (`league/{key}/transactions;types=add,drop,trade,commish;count=50`).
+- [x] Built pure `transaction-diff.js` (`diffTransactions()`) returning newly acquired/dropped players on my team (`myMoves`), newly dropped league-wide players (`newlyDropped`), processed waiver/FAAB outcomes (`waiverOutcomes`), commissioner overrides (`commishActions`), and `requiresLineupReaudit`.
+- [x] Persists minimal watermark + content hash under `txnScan:<leagueId>` (skipping `kv.put` when unchanged).
 
-### Step 3 — Multi-Day & Post-Acquisition Lineup Audit (Yahoo NHL/NBA + NFL)
-- [ ] Add Yahoo dated roster read helper `yahooRosterForDate(token, teamKey, dateStr)` (`team/{key}/roster;date=YYYY-MM-DD`) for today + next 2 days (3-day horizon) on daily leagues (NHL/NBA) and current scoring week on NFL.
-- [ ] Build pure `auditLineup(rosterByDate, scheduleByDate, leagueProfile, { recentTransactionAt, previousLineups })` checking:
-  - Open legal starter slots where a healthy/eligible benched player has a scheduled game that day.
-  - Active starters with confirmed `OUT`/`INJ`/`OFS`/`IR` status (using `player-status.js`) when an eligible healthy replacement sits on the bench (respecting basketball `O`/rest uncertainty and never alerting on `Q` alone).
-  - Post-acquisition stale/reset lineup detection: newly acquired player sitting on bench while a starter slot is open, or future-day lineup unexpectedly reverting after a transaction.
-  - Stuck-IR status cross-referenced from `ir-alerts.js` (flagged as informational/pickup-cost context rather than standalone urgent alert unless adds/lineups are blocked).
-- [ ] Record exact `lineupHorizonChecked` (dates verified + whether each day had resolved schedule data) into the coverage ledger.
+### Step 3 — Multi-Day & Post-Acquisition Lineup Audit (Yahoo NHL/NBA + NFL) — **Built (2026-12-26)**
+- [x] Added Yahoo dated roster reader `yahooRosterForDate()` (`team/{key}/roster;date=YYYY-MM-DD`) in `worker.js`, auditing today + next 2 days (3-day horizon) on daily leagues (NBA/NHL) using `fetchGameSchedule` (`cdn.nba.com` / `api-web.nhle.com`, zero ESPN calls) and current scoring week on NFL.
+- [x] Built pure `lineup-audit.js` (`auditSingleDayLineup()` / `auditMultiDayLineups()`) checking open legal starter slots (`empty_starter_slot`), confirmed `OUT`/`INJ` starters with healthy playing bench replacements (`injured_starter_with_replacement`, respecting NBA `O` nuance and never alerting on `Q`/`GTD` alone), idle daily starters (`idle_starter_with_playing_bench`), bye-week NFL starters (`bye_starter_with_replacement`), post-acquisition bench stranding (`post_acquisition_benched`), post-transaction lineup resets (`post_transaction_lineup_reset`), and dropped-player lineup mismatches (`dropped_player_in_lineup`), while keeping deliberate IL stashes quiet.
+- [x] Records exact `lineupHorizonChecked` (`days`, `dates`, `complete`) into `coverage:<leagueId>` with content-hash KV write skipping (`lineupAudit:<leagueId>`).
 
-### Step 4 — Verification, Edge-Case Tests & False-Negative Log
-- [ ] Unit + Worker integration tests (`tests/coverage-ledger.test.mjs`) covering all mandatory P1 negative cases:
-  1. Missing Yahoo OAuth / 401 / 403 permission error → `ERROR` (never `VERIFIED_SAFE`).
-  2. Stale snapshot (>60m) or FantasyPros-only fallback → `UNVERIFIED` / `PARTIAL`.
-  3. Newly acquired player landing on bench with an open legal slot → `ACTION_REQUIRED`.
-  4. Waived/dropped player still referenced in prior saved lineup or reset future-day lineup → `ACTION_REQUIRED`.
-  5. Healthy player deliberately kept in IR with no pending pickup → surfaced as context, does not spam false-positive urgent alerts.
-  6. Unresolved team schedule on a future date → `PARTIAL` with explicit uncertainty note (never treated as zero games).
-- [ ] Add a lightweight `falseNegativeLog` review workflow (or log entries on the pilot card) during the first 1–2 live weeks so any missed lineup/waiver issue is captured and turned into a regression test before P2 briefings begin.
+### Step 4 — Verification, Edge-Case Tests & False-Negative Log — **Built (2026-12-26)**
+- [x] Unit + Worker integration tests (`tests/coverage-ledger.test.mjs`, `tests/transaction-diff.test.mjs`, `tests/lineup-audit.test.mjs`) covering all mandatory negative cases: missing OAuth/sync errors (`ERROR`), stale >60m / FP-only fallback (`UNVERIFIED`), newly acquired player on bench, waived/dropped player or reset future-day lineup (`ACTION_REQUIRED`), deliberate healthy IL stash (advisory only), unresolved schedule on future date (`PARTIAL`), and green 3-day `VERIFIED_SAFE` + KV write skipping.
+- [x] Added admin-only false-negative log routes (`GET`/`POST /api/inseason/coverage/false-negatives?league=<id>`, KV `falseNegatives:<leagueId>`) for tracking any missed live issues during pilot weeks.

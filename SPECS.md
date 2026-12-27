@@ -1317,8 +1317,28 @@ coverage contract from `docs/IN_SEASON_OPERATIONS_ROADMAP.md` (`VERIFIED_SAFE`,
   commissioner edit between snapshots triggers `commissioner_settings_changed`
   (`ACTION_REQUIRED`) until reviewed and acknowledged via
   `POST /api/inseason/coverage/ack-settings?league=<id>`.
-- **KV write protection:** `coverage:<leagueId>` is hashed (`coverageContentHash`)
-  excluding volatile poll timestamps; unchanged 4-hour refreshes skip `kv.put`.
+- **KV write protection:** `coverage:<leagueId>`, `txnScan:<leagueId>`, and
+  `lineupAudit:<leagueId>` are content-hashed excluding volatile poll
+  timestamps; unchanged 4-hour refreshes skip `kv.put`.
+- **Cross-sport transaction diff (`transaction-diff.js`, P1 Step 2):**
+  `runTransactionScan()` polls Yahoo `add,drop,trade,commish` transactions for
+  pilot/opted-in leagues, establishes a quiet baseline on first run, and on
+  subsequent runs tracks my roster moves (`requiresLineupReaudit`), league-wide
+  newly dropped players, FAAB/waiver outcomes, and commissioner transactions.
+- **Multi-day & post-acquisition lineup audit (`lineup-audit.js`, P1 Step 3):**
+  `runLineupAudit()` fetches Yahoo dated rosters (`team/{key}/roster;date=...`)
+  for today + next 2 days on daily NBA/NHL leagues (using `cdn.nba.com` /
+  `api-web.nhle.com` rolling schedules via `fetchGameSchedule`, zero ESPN calls)
+  and current week on NFL. Detects empty starter slots, confirmed `OUT`/`INJ`
+  starters with healthy playing bench replacements (never `Q`/`GTD` alone),
+  idle daily starters, bye-week NFL starters, newly acquired players stranded
+  on `BN`, post-transaction lineup resets against previously saved future
+  lineups, and dropped players still listed in active slots—while keeping
+  deliberate healthy IL stashes quiet. Fails closed (`PARTIAL`) if any date's
+  schedule is unresolved.
 - **Admin routes:** `GET /api/inseason/coverage` (consolidated summary across
   stored + pilot leagues, or single-league `?league=<id>` with optional
-  `&refreshSettings=1`) and `POST /api/inseason/coverage/ack-settings?league=<id>`.
+  `&refreshSettings=1` and/or `&runAudit=1`),
+  `POST /api/inseason/coverage/ack-settings?league=<id>`, and
+  `GET`/`POST /api/inseason/coverage/false-negatives?league=<id>` (pilot
+  false-negative log, KV `falseNegatives:<leagueId>`).
