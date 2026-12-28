@@ -411,6 +411,11 @@ export function buildCoverageEntry({
       issues.push({ code: item.code || 'lineup_issue', severity: 'action', message: item.message, detail: item });
     }
   }
+  if (lineupAudit?.advisories?.length) {
+    for (const item of lineupAudit.advisories) {
+      advisories.push({ code: item.code || 'lineup_advisory', message: item.message, detail: item });
+    }
+  }
   if (lineupAudit?.uncertainty?.length) {
     for (const u of lineupAudit.uncertainty) {
       if (u && !uncertainty.includes(u)) uncertainty.push(u);
@@ -477,7 +482,7 @@ export function buildCoverageEntry({
   }
   if (readState === 'ok' && platform === 'yahoo' && (!availFresh?.current || availableSource !== 'yahoo')) {
     uncertainty.push('Available-player pool was not freshly read from Yahoo.');
-  } else if (readState === 'ok' && platform === 'sleeper') {
+  } else if (readState === 'ok' && platform === 'sleeper' && (!availFresh?.current || availableSource !== 'sleeper_trending')) {
     uncertainty.push('Free-agent pool not scanned for Sleeper (roster, lineups, and transactions verified).');
   }
 

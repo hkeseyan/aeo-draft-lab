@@ -215,6 +215,63 @@ const fantasticAuctionDay = auditSingleDayLineup({
 });
 assert.equal(fantasticAuctionDay.issues.length, 0, 'Yahoo W/R/T and DEF must satisfy profile FLEX and DST slots with zero false positives');
 
+// 7c. Live platform settingsRosterPositions overrides stale profile.starters (yahoo-prize-h2h-1661894 real bug: profile FLEX:2 vs Yahoo W/R/T:1).
+const yahoo1661894Day = auditSingleDayLineup({
+  date: '2026-12-28',
+  roster: [
+    { player_key: 'q1', name: 'QB', pos: 'QB', team: 'BUF', roster_slot: 'QB', injury_status: '' },
+    { player_key: 'r1', name: 'RB1', pos: 'RB', team: 'DET', roster_slot: 'RB', injury_status: '' },
+    { player_key: 'r2', name: 'RB2', pos: 'RB', team: 'PHI', roster_slot: 'RB', injury_status: '' },
+    { player_key: 'w1', name: 'WR1', pos: 'WR', team: 'MIN', roster_slot: 'WR', injury_status: '' },
+    { player_key: 'w2', name: 'WR2', pos: 'WR', team: 'CIN', roster_slot: 'WR', injury_status: '' },
+    { player_key: 't1', name: 'TE', pos: 'TE', team: 'KC', roster_slot: 'TE', injury_status: '' },
+    { player_key: 'f1', name: 'Ashton Jeanty', pos: 'RB', team: 'LV', roster_slot: 'W/R/T', injury_status: '' },
+    { player_key: 'k1', name: 'K', pos: 'K', team: 'BAL', roster_slot: 'K', injury_status: '' },
+    { player_key: 'd1', name: 'DEF', pos: 'DEF', team: 'SF', roster_slot: 'DEF', injury_status: '' },
+    { player_key: 'b1', name: 'Kyren Williams', pos: 'RB', team: 'LAR', roster_slot: 'BN', injury_status: '' },
+  ],
+  profile: { ...NFL_PROFILE, starters: { QB: 1, RB: 2, WR: 2, TE: 1, FLEX: 2, K: 1, DST: 1 } },
+  settingsRosterPositions: [
+    { position: 'QB', count: 1, isStarting: true },
+    { position: 'RB', count: 2, isStarting: true },
+    { position: 'WR', count: 2, isStarting: true },
+    { position: 'TE', count: 1, isStarting: true },
+    { position: 'W/R/T', count: 1, isStarting: true },
+    { position: 'K', count: 1, isStarting: true },
+    { position: 'DEF', count: 1, isStarting: true },
+    { position: 'BN', count: 6, isStarting: false },
+  ],
+  currentWeek: 17,
+});
+assert.equal(yahoo1661894Day.issues.length, 0, 'live Yahoo settings W/R/T:1 must override stale profile FLEX:2');
+
+// 7d. Games-cap roto and H2H efficiencyMode downgrade idle-starter swaps to quiet advisories (still flagging injured starters).
+const rotoIdleDay = auditSingleDayLineup({
+  date: '2026-12-28',
+  roster: [
+    { player_key: 's1', name: 'Idle Guard', pos: 'PG', team: 'MIA', roster_slot: 'PG', injury_status: '' },
+    { player_key: 'b1', name: 'Playing Bench Guard', pos: 'PG', team: 'BOS', roster_slot: 'BN', injury_status: '' },
+  ],
+  playingTeams: ['BOS'],
+  profile: { ...NBA_PROFILE, scoringMode: 'roto', starters: { PG: 1 } },
+});
+assert.equal(rotoIdleDay.issues.length, 0, 'games-cap roto must not treat idle bench swaps as ACTION_REQUIRED');
+assert.equal(rotoIdleDay.advisories.length, 1);
+assert.match(rotoIdleDay.advisories[0].message, /\[games-cap roto\]/);
+
+const effModeDay = auditSingleDayLineup({
+  date: '2026-12-28',
+  roster: [
+    { player_key: 's1', name: 'Idle Guard', pos: 'PG', team: 'MIA', roster_slot: 'PG', injury_status: '' },
+    { player_key: 'b1', name: 'Playing Bench Guard', pos: 'PG', team: 'BOS', roster_slot: 'BN', injury_status: '' },
+  ],
+  playingTeams: ['BOS'],
+  profile: { ...NBA_PROFILE, starters: { PG: 1 } },
+  lineupMode: { efficiencyMode: true },
+});
+assert.equal(effModeDay.issues.length, 0);
+assert.match(effModeDay.advisories[0].message, /\[efficiency mode\]/);
+
 // 8. NHL daily audit with team aliases (LA -> LAK, TB -> TBL).
 const nhlAudit = auditSingleDayLineup({
   date: '2026-12-27',

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import worker from '../worker.js';
 import {
+  buildSleeperAvailablePool,
   extractSleeperSettingsSummary,
   normalizeSleeperRosterSnapshot,
   normalizeSleeperTransactions,
@@ -101,7 +102,17 @@ assert.equal(txns.length, 1);
 assert.equal(txns[0].faab_bid, 7);
 assert.equal(txns[0].players.length, 2);
 
-// 6. Worker route integration: ?runAudit=1 syncs Sleeper honestly as PARTIAL (FA pool unscanned), never falsely VERIFIED_SAFE.
+// 5b. Sleeper trending pool subtracts rostered players across all teams.
+const poolRes = buildSleeperAvailablePool({
+  trendingAdds: [{ player_id: 'p6', count: 500 }, { player_id: 'p99', count: 300 }],
+  trendingDrops: [{ player_id: 'p99', count: 100 }, { player_id: 'p100', count: 80 }],
+  rosters,
+  playersById: { ...playersById, 'p99': { full_name: 'Free Agent WR', position: 'WR', team: 'MIA' }, 'p100': { full_name: 'Dropped RB', position: 'RB', team: 'NYJ' } },
+});
+assert.deepEqual(poolRes.available.map((p) => p.player_key), ['p99', 'p100'], 'rostered p6 excluded and p99 deduplicated');
+
+// 6. Worker route integration: ?runAudit=1 reaches VERIFIED_SAFE when trending succeeds,
+// and stays honest PARTIAL when trending endpoints fail.
 function makeKv(initial = {}) {
   const store = new Map(Object.entries(initial).map(([k, v]) => [k, JSON.stringify(v)]));
   return {
@@ -118,6 +129,7 @@ function makeKv(initial = {}) {
   };
 }
 
+let trendingFails = false;
 const origFetch = globalThis.fetch;
 globalThis.fetch = async (url) => {
   const u = String(url);
@@ -125,12 +137,13 @@ globalThis.fetch = async (url) => {
   if (u.endsWith('/v1/league/1400256257905987584')) return new Response(JSON.stringify(league), { status: 200 });
   if (u.endsWith('/v1/league/1400256257905987584/users')) return new Response(JSON.stringify(users), { status: 200 });
   if (u.endsWith('/v1/league/1400256257905987584/rosters')) return new Response(JSON.stringify(rosters), { status: 200 });
+  if (u.includes('/trending/')) return trendingFails ? new Response('err', { status: 503 }) : new Response(JSON.stringify([{ player_id: 'p99', count: 100 }]), { status: 200 });
   if (u.includes('/transactions/')) return new Response(JSON.stringify([]), { status: 200 });
   throw new Error('Unexpected fetch: ' + u);
 };
 try {
   const kv = makeKv({
-    'sleeper:players:cache': playersById,
+    'sleeper:players:cache': { ...playersById, 'p99': { full_name: 'Free Agent WR', position: 'WR', team: 'MIA' } },
     'sleeper:players:ts': String(Date.now()),
     'league:peak-d23-dynasty-25': { id: 'peak-d23-dynasty-25', name: 'Peak D23 [Dynasty] $25 ', sport: 'nfl', sleeperLeagueId: '1400256257905987584', meOwner: 'kyos' },
   });
@@ -143,9 +156,20 @@ try {
   assert.equal(res.status, 200);
   const entry = await res.json();
   assert.equal(entry.platform, 'sleeper');
-  assert.equal(entry.status, COVERAGE_STATUS.PARTIAL);
+  assert.equal(entry.status, COVERAGE_STATUS.VERIFIED_SAFE);
   assert.equal(entry.issues.length, 0);
-  assert.ok(entry.uncertainty.some((u) => /Free-agent pool not scanned for Sleeper/i.test(u)));
+  assert.equal(entry.evidence.availableSource, 'sleeper_trending');
+
+  trendingFails = true;
+  const res2 = await worker.fetch(
+    new Request('https://example.test/api/inseason/coverage?league=peak-d23-dynasty-25&runAudit=1', {
+      headers: { 'x-auth-token': 'secret' },
+    }),
+    { MOCKS: kv, AUTH_TOKEN: 'secret' }
+  );
+  const entry2 = await res2.json();
+  assert.equal(entry2.status, COVERAGE_STATUS.PARTIAL);
+  assert.ok(entry2.uncertainty.some((u) => /Free-agent pool not scanned for Sleeper/i.test(u)));
 } finally {
   globalThis.fetch = origFetch;
 }

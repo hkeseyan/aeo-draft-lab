@@ -1804,6 +1804,9 @@ async function runLineupAudit(env, kv, originUrl, profile, snapshot, txnScanStat
   if (!snapshot?.sourceStatus?.yahoo?.ok || !snapshot?.myTeam?.key) {
     return { audit: existing || null, written: false };
   }
+  const settingsRecord = await kv.get(settingsSnapshotKey(profile.id), { type: "json" });
+  const sourceCfg = await kv.get(leagueSourceConfigKey(profile.id), { type: "json" }) || {};
+  const lineupMode = sourceCfg.lineupMode || null;
   const sport = profile.sport || "nfl";
   const today = localDate(new Date(now));
   const rostersByDate = {};
@@ -1879,6 +1882,8 @@ async function runLineupAudit(env, kv, originUrl, profile, snapshot, txnScanStat
     profile,
     previousLineupsByDate: existing?.lineupsByDate || {},
     recentMyMoves,
+    settingsRosterPositions: settingsRecord?.summary?.rosterPositions || null,
+    lineupMode,
     now
   });
   const contentHash = await lineupAuditContentHash(audit);
@@ -1910,17 +1915,21 @@ async function syncSleeperInseason(kv, profile, { now = Date.now(), forceSetting
   const sid = String(profile?.sleeperLeagueId || "").trim();
   if (!sid) return { snapshot: null, settingsRecord: null, txnScan: null, lineupAudit: null, failure: "Missing sleeperLeagueId." };
   const sport = profile?.sport || "nfl";
-  const [stateRes, leagueRes, usersRes, rostersRes] = await Promise.all([
+  const [stateRes, leagueRes, usersRes, rostersRes, addTrendRes, dropTrendRes] = await Promise.all([
     fetch(`https://api.sleeper.app/v1/state/${encodeURIComponent(sport)}`),
     fetch(`https://api.sleeper.app/v1/league/${encodeURIComponent(sid)}`),
     fetch(`https://api.sleeper.app/v1/league/${encodeURIComponent(sid)}/users`),
-    fetch(`https://api.sleeper.app/v1/league/${encodeURIComponent(sid)}/rosters`)
+    fetch(`https://api.sleeper.app/v1/league/${encodeURIComponent(sid)}/rosters`),
+    fetch(`https://api.sleeper.app/v1/players/${encodeURIComponent(sport)}/trending/add?lookback_hours=24&limit=50`).catch(() => null),
+    fetch(`https://api.sleeper.app/v1/players/${encodeURIComponent(sport)}/trending/drop?lookback_hours=24&limit=50`).catch(() => null)
   ]);
   if (!leagueRes.ok) throw new Error(`Sleeper league HTTP ${leagueRes.status}`);
   const league = await leagueRes.json();
   const users = usersRes.ok ? await usersRes.json() : [];
   const rosters = rostersRes.ok ? await rostersRes.json() : [];
   const state = stateRes.ok ? await stateRes.json() : null;
+  const trendingAdds = addTrendRes && addTrendRes.ok ? await addTrendRes.json().catch(() => null) : null;
+  const trendingDrops = dropTrendRes && dropTrendRes.ok ? await dropTrendRes.json().catch(() => null) : null;
   const playersById = await loadSleeperPlayersCached(kv, sport);
 
   const snapshot = normalizeSleeperRosterSnapshot({
@@ -1930,6 +1939,8 @@ async function syncSleeperInseason(kv, profile, { now = Date.now(), forceSetting
     rosters,
     playersById,
     meOwner: profile.meOwner || "",
+    trendingAdds,
+    trendingDrops,
     now
   });
   await kv.put(leagueSnapshotKey(profile.id), JSON.stringify(snapshot));
@@ -1987,6 +1998,7 @@ async function syncSleeperInseason(kv, profile, { now = Date.now(), forceSetting
       ? Math.floor((lineupAudit.auditedAt - 60 * 1000) / 1000)
       : Math.floor((now - 24 * 60 * 60 * 1000) / 1000);
     const recentMyMoves = (txnScan?.recentMyMoves || []).filter((m) => !m.timestamp || m.timestamp >= cutoffTs);
+    const sourceCfg = await kv.get(leagueSourceConfigKey(profile.id), { type: "json" }) || {};
     const audit = auditMultiDayLineups({
       rostersByDate: { [today]: snapshot.roster },
       schedulesByDate: {},
@@ -1994,6 +2006,8 @@ async function syncSleeperInseason(kv, profile, { now = Date.now(), forceSetting
       previousLineupsByDate: lineupAudit?.lineupsByDate || {},
       recentMyMoves,
       currentWeek: week,
+      settingsRosterPositions: settingsRecord?.summary?.rosterPositions || null,
+      lineupMode: sourceCfg.lineupMode || null,
       now
     });
     const auditHash = await lineupAuditContentHash(audit);
@@ -2297,7 +2311,12 @@ async function runScheduledLeagueRefresh(env) {
     if (profile.platform === "yahoo" && profile.draftType === "auction" && (profile.yahooLeagueKey || profile.yahooLeagueId)) {
       try {
         const payload = await yahooDraftResultsSnapshot(env, kv, originUrl, profile);
-        await kv.put(auctionResultsKey(profile.id), JSON.stringify(payload));
+        const { fetchedAt, syncedAt, updatedAt, ...stable } = payload || {};
+        const hash = await sha256Hex(stable);
+        const prev = await kv.get(auctionResultsKey(profile.id), { type: "json" });
+        if (!prev || prev._contentHash !== hash) {
+          await kv.put(auctionResultsKey(profile.id), JSON.stringify({ ...payload, _contentHash: hash }));
+        }
       } catch (e) {
         console.error({ event: "scheduled_auction_results_failed", leagueId: profile.id, error: e.message });
       }
@@ -2307,7 +2326,12 @@ async function runScheduledLeagueRefresh(env) {
     if (profile.platform === "yahoo" && profile.scoringMode === "roto" && (profile.yahooLeagueKey || profile.yahooLeagueId)) {
       try {
         const payload = await yahooRotoCurrentSnapshot(env, kv, originUrl, profile);
-        await kv.put(rotoCurrentKey(profile.id), JSON.stringify(payload));
+        const { fetchedAt, syncedAt, updatedAt, ...stable } = payload || {};
+        const hash = await sha256Hex(stable);
+        const prev = await kv.get(rotoCurrentKey(profile.id), { type: "json" });
+        if (!prev || prev._contentHash !== hash) {
+          await kv.put(rotoCurrentKey(profile.id), JSON.stringify({ ...payload, _contentHash: hash }));
+        }
       } catch (e) {
         console.error({ event: "scheduled_roto_current_failed", leagueId: profile.id, error: e.message });
       }
@@ -3903,6 +3927,23 @@ var worker_default = {
         const lineupAudit = await kv.get(lineupAuditKey(lg), { type: "json" });
         const { entry } = await updateCoverageLedger(kv, profile, { snapshot, irState, settingsRecord: updated, transactionScan: txnScan, lineupAudit });
         return J({ ok: true, coverage: entry });
+      }
+      if (path === "/api/inseason/coverage/lineup-mode") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "POST") return J({ error: "method" }, 405);
+        let b;
+        try { b = await request.json(); } catch { return J({ error: "bad json" }, 400); }
+        const existingCfg = await kv.get(leagueSourceConfigKey(lg), { type: "json" }) || {};
+        const lineupMode = {
+          ignoreIdleSwaps: b?.ignoreIdleSwaps === true,
+          efficiencyMode: b?.efficiencyMode === true,
+          note: String(b?.note || "").trim(),
+          updatedAt: Date.now()
+        };
+        const updatedCfg = { ...existingCfg, lineupMode };
+        await kv.put(leagueSourceConfigKey(lg), JSON.stringify(updatedCfg));
+        return J({ ok: true, leagueId: lg, lineupMode });
       }
       if (path === "/api/inseason/coverage/il-rules") {
         const denied = requireAdmin();
