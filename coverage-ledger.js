@@ -322,7 +322,8 @@ export function buildCoverageEntry({
 }) {
   const leagueId = profile?.id || previousEntry?.leagueId || 'unknown';
   const leagueName = profile?.name || previousEntry?.leagueName || leagueId;
-  const platform = profile?.platform || (profile?.yahooLeagueId || profile?.yahooLeagueKey ? 'yahoo' : 'unknown');
+  const platform = profile?.platform
+    || (profile?.yahooLeagueId || profile?.yahooLeagueKey ? 'yahoo' : (profile?.sleeperLeagueId ? 'sleeper' : 'unknown'));
   const sport = profile?.sport || 'nfl';
   const format = [profile?.scoringMode || profile?.scoringLabel || '', profile?.leagueType || ''].filter(Boolean).join(' / ') || 'standard';
   const pilot = PILOT_LEAGUES.includes(leagueId);
@@ -331,12 +332,12 @@ export function buildCoverageEntry({
   const advisories = [];
   const uncertainty = [];
 
-  const yahooStatus = snapshot?.sourceStatus?.yahoo || null;
+  const providerStatus = snapshot?.sourceStatus?.[platform] || snapshot?.sourceStatus?.yahoo || null;
   const rosterFresh = snapshot?.freshness?.roster || null;
   const availFresh = snapshot?.freshness?.available || null;
   const rosterSource = snapshot?.coverage?.roster || 'none';
   const availableSource = snapshot?.coverage?.available || 'none';
-  const rosterSyncedAt = rosterFresh?.syncedAt || yahooStatus?.syncedAt || null;
+  const rosterSyncedAt = rosterFresh?.syncedAt || providerStatus?.syncedAt || null;
   const availableSyncedAt = availFresh?.syncedAt || null;
 
   // Settings & commissioner change tracking.
@@ -359,26 +360,26 @@ export function buildCoverageEntry({
   if (failure) {
     readState = 'error';
     readReason = failure;
-  } else if (platform !== 'yahoo') {
+  } else if (platform !== 'yahoo' && platform !== 'sleeper') {
     readState = 'unverified';
     readReason = `Live in-season coverage reads are not built for ${platform} yet.`;
   } else if (!snapshot) {
     readState = 'unverified';
     readReason = 'No league snapshot has been synced yet.';
-  } else if (yahooStatus && !yahooStatus.ok) {
+  } else if (providerStatus && !providerStatus.ok) {
     readState = 'error';
-    readReason = yahooStatus.error || 'Yahoo read failed.';
-  } else if (!rosterFresh?.current || rosterSource !== 'yahoo') {
+    readReason = providerStatus.error || `${platform === 'sleeper' ? 'Sleeper' : 'Yahoo'} read failed.`;
+  } else if (!rosterFresh?.current || rosterSource !== platform) {
     readState = 'unverified';
     readReason = rosterSource === 'saved' || rosterSource === 'fantasypros'
-      ? `Roster came from ${rosterSource} fallback, not a live Yahoo read.`
-      : 'Yahoo did not return a current roster.';
+      ? `Roster came from ${rosterSource} fallback, not a live ${platform === 'sleeper' ? 'Sleeper' : 'Yahoo'} read.`
+      : `${platform === 'sleeper' ? 'Sleeper' : 'Yahoo'} did not return a current roster.`;
   } else if (!rosterSyncedAt || now - rosterSyncedAt > maxAgeMs) {
     readState = 'unverified';
-    readReason = 'Last live Yahoo roster read is older than the freshness window.';
+    readReason = `Last live ${platform === 'sleeper' ? 'Sleeper' : 'Yahoo'} roster read is older than the freshness window.`;
   } else if (!Array.isArray(snapshot.roster) || !snapshot.roster.some((p) => p.roster_slot)) {
     readState = 'unverified';
-    readReason = 'Yahoo roster response did not include lineup slots (roster_slot).';
+    readReason = `${platform === 'sleeper' ? 'Sleeper' : 'Yahoo'} roster response did not include lineup slots (roster_slot).`;
   }
 
   // IR check context (deliberate Yahoo stuck-IR stays advisory unless actionable).
@@ -474,8 +475,10 @@ export function buildCoverageEntry({
   if (snapshot?.poolPotentiallyTruncated) {
     uncertainty.push('Available-player pool hit the Yahoo query limit and may be truncated.');
   }
-  if (readState === 'ok' && (!availFresh?.current || availableSource !== 'yahoo')) {
+  if (readState === 'ok' && platform === 'yahoo' && (!availFresh?.current || availableSource !== 'yahoo')) {
     uncertainty.push('Available-player pool was not freshly read from Yahoo.');
+  } else if (readState === 'ok' && platform === 'sleeper') {
+    uncertainty.push('Free-agent pool not scanned for Sleeper (roster, lineups, and transactions verified).');
   }
 
   // Determine canonical 5-state status (strictly fail-closed).
@@ -506,7 +509,7 @@ export function buildCoverageEntry({
     format,
     pilot,
     status,
-    source: platform === 'yahoo' ? 'yahoo' : platform,
+    source: platform,
     lastSuccessfulReadAt,
     lastTransactionScanAt,
     lineupHorizonChecked,

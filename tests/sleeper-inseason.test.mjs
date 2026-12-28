@@ -1,0 +1,153 @@
+import assert from 'node:assert/strict';
+import worker from '../worker.js';
+import {
+  extractSleeperSettingsSummary,
+  normalizeSleeperRosterSnapshot,
+  normalizeSleeperTransactions,
+  starterCountsFromSleeper,
+} from '../sleeper-inseason.js';
+import { COVERAGE_STATUS } from '../coverage-ledger.js';
+import { auditSingleDayLineup, normalizeSlotKey } from '../lineup-audit.js';
+
+const NOW = Date.parse('2026-12-28T08:00:00Z');
+
+// 1. Sleeper slot normalization (SUPER_FLEX -> SUPERFLEX, REC_FLEX -> FLEX, TAXI ignored).
+assert.equal(normalizeSlotKey('SUPER_FLEX', 'nfl'), 'SUPERFLEX');
+assert.equal(normalizeSlotKey('REC_FLEX', 'nfl'), 'FLEX');
+
+const league = {
+  league_id: '1400256257905987584',
+  name: 'Peak D23 [Dynasty] $25 ',
+  season: '2026',
+  status: 'post_season',
+  total_rosters: 12,
+  sport: 'nfl',
+  roster_positions: ['QB', 'RB', 'WR', 'FLEX', 'SUPER_FLEX', 'BN', 'IR', 'TAXI'],
+  settings: { leg: 16, type: 2, waiver_type: 2, waiver_budget: 100, reserve_slots: 1, taxi_slots: 1 },
+  scoring_settings: { rec: 1 },
+};
+assert.deepEqual(starterCountsFromSleeper(league.roster_positions), { QB: 1, RB: 1, WR: 1, FLEX: 1, SUPERFLEX: 1 });
+const settings = extractSleeperSettingsSummary(league);
+assert.equal(settings.ilSlots[0].count, 1);
+assert.equal(settings.rules.status, 'post_season');
+
+const playersById = {
+  'p1': { full_name: 'Josh Allen', position: 'QB', team: 'BUF', injury_status: '' },
+  'p2': { full_name: 'Bijan Robinson', position: 'RB', team: 'ATL', injury_status: '' },
+  'p3': { full_name: 'CeeDee Lamb', position: 'WR', team: 'DAL', injury_status: '' },
+  'p4': { full_name: 'Trey McBride', position: 'TE', team: 'ARI', injury_status: '' },
+  'p5': { full_name: 'Lamar Jackson', position: 'QB', team: 'BAL', injury_status: '' },
+  'p6': { full_name: 'Bench WR', position: 'WR', team: 'KC', injury_status: '' },
+  'p7': { full_name: 'IR RB', position: 'RB', team: 'SF', injury_status: 'IR' },
+  'p8': { full_name: 'Taxi Rookie', position: 'WR', team: 'GB', injury_status: '' },
+};
+const users = [
+  { user_id: 'u1', display_name: 'kyos' },
+  { user_id: 'u2', display_name: 'EAS103' },
+];
+const rosters = [
+  {
+    roster_id: 7,
+    owner_id: 'u1',
+    starters: ['p1', 'p2', 'p3', 'p4', 'p5'],
+    reserve: ['p7'],
+    taxi: ['p8'],
+    players: ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8'],
+  },
+];
+
+// 2. Clean roster normalization + zero false positives against Sleeper SUPER_FLEX / TAXI.
+const snap = normalizeSleeperRosterSnapshot({ leagueId: 'peak-d23-dynasty-25', league, users, rosters, playersById, meOwner: 'kyos', now: NOW });
+assert.equal(snap.sourceStatus.sleeper.ok, true);
+assert.equal(snap.myTeam.key, '7');
+assert.equal(snap.roster.find((p) => p.player_key === 'p8').roster_slot, 'TAXI');
+const auditClean = auditSingleDayLineup({
+  date: '2026-12-28',
+  roster: snap.roster,
+  profile: { sport: 'nfl', starters: snap.starterCounts },
+  currentWeek: 16,
+});
+assert.equal(auditClean.issues.length, 0, 'Sleeper SUPER_FLEX, IR, and TAXI must produce zero false positives');
+
+// 3. Unmatched meOwner fails closed.
+const badOwner = normalizeSleeperRosterSnapshot({ leagueId: 'peak-d23-dynasty-25', league, users, rosters, playersById, meOwner: 'nobody', now: NOW });
+assert.equal(badOwner.sourceStatus.sleeper.ok, false);
+assert.equal(badOwner.coverage.roster, 'none');
+
+// 4. Empty starter slot ("0") is caught cleanly.
+const emptyStarterSnap = normalizeSleeperRosterSnapshot({
+  leagueId: 'peak-d23-dynasty-25',
+  league,
+  users,
+  rosters: [{ ...rosters[0], starters: ['p1', 'p2', '0', 'p4', 'p5'] }],
+  playersById,
+  meOwner: 'kyos',
+  now: NOW,
+});
+const auditEmpty = auditSingleDayLineup({
+  date: '2026-12-28',
+  roster: emptyStarterSnap.roster,
+  profile: { sport: 'nfl', starters: emptyStarterSnap.starterCounts },
+  currentWeek: 16,
+});
+assert.ok(auditEmpty.issues.some((i) => i.code === 'empty_starter_slot' && i.slot === 'WR'));
+
+// 5. Sleeper transaction normalization handles waivers, FAAB bids, drops, and skips incomplete claims.
+const txns = normalizeSleeperTransactions([
+  { transaction_id: '100', type: 'waiver', status: 'complete', status_updated: NOW, settings: { waiver_bid: 7 }, adds: { p6: 7 }, drops: { p8: 7 } },
+  { transaction_id: '101', type: 'waiver', status: 'failed', status_updated: NOW, adds: { p6: 7 } },
+], playersById);
+assert.equal(txns.length, 1);
+assert.equal(txns[0].faab_bid, 7);
+assert.equal(txns[0].players.length, 2);
+
+// 6. Worker route integration: ?runAudit=1 syncs Sleeper honestly as PARTIAL (FA pool unscanned), never falsely VERIFIED_SAFE.
+function makeKv(initial = {}) {
+  const store = new Map(Object.entries(initial).map(([k, v]) => [k, JSON.stringify(v)]));
+  return {
+    async get(k, opts) {
+      if (!store.has(k)) return null;
+      const raw = store.get(k);
+      return opts?.type === 'json' ? JSON.parse(raw) : raw;
+    },
+    async put(k, v) { store.set(k, v); },
+    async delete(k) { store.delete(k); },
+    async list({ prefix = '' } = {}) {
+      return { keys: [...store.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })) };
+    },
+  };
+}
+
+const origFetch = globalThis.fetch;
+globalThis.fetch = async (url) => {
+  const u = String(url);
+  if (u.endsWith('/v1/state/nfl')) return new Response(JSON.stringify({ season: '2026', week: 16 }), { status: 200 });
+  if (u.endsWith('/v1/league/1400256257905987584')) return new Response(JSON.stringify(league), { status: 200 });
+  if (u.endsWith('/v1/league/1400256257905987584/users')) return new Response(JSON.stringify(users), { status: 200 });
+  if (u.endsWith('/v1/league/1400256257905987584/rosters')) return new Response(JSON.stringify(rosters), { status: 200 });
+  if (u.includes('/transactions/')) return new Response(JSON.stringify([]), { status: 200 });
+  throw new Error('Unexpected fetch: ' + u);
+};
+try {
+  const kv = makeKv({
+    'sleeper:players:cache': playersById,
+    'sleeper:players:ts': String(Date.now()),
+    'league:peak-d23-dynasty-25': { id: 'peak-d23-dynasty-25', name: 'Peak D23 [Dynasty] $25 ', sport: 'nfl', sleeperLeagueId: '1400256257905987584', meOwner: 'kyos' },
+  });
+  const res = await worker.fetch(
+    new Request('https://example.test/api/inseason/coverage?league=peak-d23-dynasty-25&runAudit=1', {
+      headers: { 'x-auth-token': 'secret' },
+    }),
+    { MOCKS: kv, AUTH_TOKEN: 'secret' }
+  );
+  assert.equal(res.status, 200);
+  const entry = await res.json();
+  assert.equal(entry.platform, 'sleeper');
+  assert.equal(entry.status, COVERAGE_STATUS.PARTIAL);
+  assert.equal(entry.issues.length, 0);
+  assert.ok(entry.uncertainty.some((u) => /Free-agent pool not scanned for Sleeper/i.test(u)));
+} finally {
+  globalThis.fetch = origFetch;
+}
+
+console.log('Sleeper in-season sync: slot normalization, TAXI/SUPER_FLEX/IR handling, fail-closed owner matching, transaction diff normalization, and coverage route passed.');
