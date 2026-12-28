@@ -12,7 +12,7 @@ export const lineupAuditKey = (lg) => `lineupAudit:${lg}`;
 export const falseNegativesKey = (lg) => `falseNegatives:${lg}`;
 
 const BENCH_SLOT = 'BN';
-const RESERVE_SLOT_RE = /^(IR|IL|LTIR|NA)\+?$/i;
+const RESERVE_SLOT_RE = /^(IR|IL|LTIR|NA|TAXI)\+?$/i;
 
 const NBA_TEAM_ALIASES = {
   GS: 'GSW',
@@ -73,9 +73,10 @@ export function slotAcceptsPlayer(slotKey, player, sport = 'nba') {
   if (sport === 'nfl') {
     if (slot === 'DEF' || slot === 'DST') return positions.some((p) => p === 'DEF' || p === 'DST');
     if (slot === 'FLEX' || slot === 'W/R/T') return positions.some((p) => ['RB', 'WR', 'TE'].includes(p));
+    if (slot === 'REC_FLEX') return positions.some((p) => ['WR', 'TE'].includes(p));
     if (slot === 'W/R') return positions.some((p) => ['RB', 'WR'].includes(p));
     if (slot === 'W/T') return positions.some((p) => ['WR', 'TE'].includes(p));
-    if (slot === 'SUPERFLEX' || slot === 'Q/W/R/T' || slot === 'OP') {
+    if (slot === 'SUPERFLEX' || slot === 'SUPER_FLEX' || slot === 'Q/W/R/T' || slot === 'OP') {
       return positions.some((p) => ['QB', 'RB', 'WR', 'TE'].includes(p));
     }
   }
@@ -86,8 +87,8 @@ export function normalizeSlotKey(slotKey, sport = 'nba') {
   const slot = String(slotKey || '').trim().toUpperCase();
   if (!slot) return '';
   if (sport === 'nfl') {
-    if (slot === 'W/R/T') return 'FLEX';
-    if (slot === 'Q/W/R/T' || slot === 'OP') return 'SUPERFLEX';
+    if (slot === 'W/R/T' || slot === 'REC_FLEX') return 'FLEX';
+    if (slot === 'Q/W/R/T' || slot === 'OP' || slot === 'SUPER_FLEX') return 'SUPERFLEX';
     if (slot === 'DEF') return 'DST';
   }
   if (sport === 'nba' || sport === 'nhl') {

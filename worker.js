@@ -3,6 +3,7 @@ import { advanceNbaSeasonRefresh, currentNbaSeason, fetchGameSchedule, manualGam
 import { buildYahooHockeyWaiverExport } from './yahoo-hockey-export.js';
 import { normalizeYahooPendingTrades } from './yahoo-pending-trades.js';
 import { chooseSleeperDraft, needsSleeperPlayerLookup, normalizeSleeperDraft } from './sleeper-draft.js';
+import { extractSleeperSettingsSummary, normalizeSleeperRosterSnapshot, normalizeSleeperTransactions } from './sleeper-inseason.js';
 import { normalizeFantraxDraft } from './fantrax-draft.js';
 import { IR_SLOTS, nextIrState } from './ir-alerts.js';
 import { INJURY_LOG_CRON, INJURY_LOG_KEY, INJURY_LOG_SPORTS, isInjuryLogTime, nextInjuryLog } from './injury-log.js';
@@ -1889,6 +1890,124 @@ async function runLineupAudit(env, kv, originUrl, profile, snapshot, txnScanStat
   return { audit: stored, written: true };
 }
 __name(runLineupAudit, "runLineupAudit");
+async function loadSleeperPlayersCached(kv, sport = "nfl") {
+  const cacheKey = sport === "nfl" ? "sleeper:players:cache" : `sleeper:players:${sport}:cache`;
+  const tsKey = sport === "nfl" ? "sleeper:players:ts" : `sleeper:players:${sport}:ts`;
+  let players = await kv.get(cacheKey, { type: "json" });
+  const cachedAt = await kv.get(tsKey);
+  const stale = !cachedAt || Date.now() - Number(cachedAt) > 24 * 60 * 60 * 1e3;
+  if (!players || stale) {
+    const r = await fetch(`https://api.sleeper.app/v1/players/${encodeURIComponent(sport)}`);
+    if (!r.ok) throw new Error(`Sleeper players HTTP ${r.status}`);
+    players = await r.json();
+    await kv.put(cacheKey, JSON.stringify(players));
+    await kv.put(tsKey, String(Date.now()));
+  }
+  return players;
+}
+__name(loadSleeperPlayersCached, "loadSleeperPlayersCached");
+async function syncSleeperInseason(kv, profile, { now = Date.now(), forceSettings = false } = {}) {
+  const sid = String(profile?.sleeperLeagueId || "").trim();
+  if (!sid) return { snapshot: null, settingsRecord: null, txnScan: null, lineupAudit: null, failure: "Missing sleeperLeagueId." };
+  const sport = profile?.sport || "nfl";
+  const [stateRes, leagueRes, usersRes, rostersRes] = await Promise.all([
+    fetch(`https://api.sleeper.app/v1/state/${encodeURIComponent(sport)}`),
+    fetch(`https://api.sleeper.app/v1/league/${encodeURIComponent(sid)}`),
+    fetch(`https://api.sleeper.app/v1/league/${encodeURIComponent(sid)}/users`),
+    fetch(`https://api.sleeper.app/v1/league/${encodeURIComponent(sid)}/rosters`)
+  ]);
+  if (!leagueRes.ok) throw new Error(`Sleeper league HTTP ${leagueRes.status}`);
+  const league = await leagueRes.json();
+  const users = usersRes.ok ? await usersRes.json() : [];
+  const rosters = rostersRes.ok ? await rostersRes.json() : [];
+  const state = stateRes.ok ? await stateRes.json() : null;
+  const playersById = await loadSleeperPlayersCached(kv, sport);
+
+  const snapshot = normalizeSleeperRosterSnapshot({
+    leagueId: profile.id,
+    league,
+    users,
+    rosters,
+    playersById,
+    meOwner: profile.meOwner || "",
+    now
+  });
+  await kv.put(leagueSnapshotKey(profile.id), JSON.stringify(snapshot));
+
+  // Settings baseline & commissioner change diff (24h TTL unless forced).
+  let settingsRecord = await kv.get(settingsSnapshotKey(profile.id), { type: "json" });
+  const settingsStale = forceSettings || !settingsRecord?.checkedAt || now - settingsRecord.checkedAt > DEFAULT_SETTINGS_REFRESH_MS;
+  if (settingsStale) {
+    const summary = extractSleeperSettingsSummary(league);
+    const hash = await sha256Hex(summary);
+    const prevSummary = settingsRecord?.summary || null;
+    const changes = prevSummary && settingsRecord?.hash !== hash ? diffLeagueSettings(prevSummary, summary, now) : [];
+    settingsRecord = {
+      leagueId: profile.id,
+      checkedAt: now,
+      hash,
+      summary,
+      unacknowledgedChanges: [...changes, ...(settingsRecord?.unacknowledgedChanges || [])].slice(0, 50),
+      changeHistory: [...changes, ...(settingsRecord?.changeHistory || [])].slice(0, 50),
+      manualIlEligibleStatuses: settingsRecord?.manualIlEligibleStatuses || "",
+      manualIlNote: settingsRecord?.manualIlNote || "",
+      manualIlUpdatedAt: settingsRecord?.manualIlUpdatedAt || null
+    };
+    await kv.put(settingsSnapshotKey(profile.id), JSON.stringify(settingsRecord));
+  }
+
+  // Transactions (current week + previous week) through shared diffTransactions().
+  const week = Number(state?.week || league?.settings?.leg || 1);
+  const weeks = week > 1 ? [week, week - 1] : [week];
+  const rawTxns = [];
+  for (const w of weeks) {
+    const r = await fetch(`https://api.sleeper.app/v1/league/${encodeURIComponent(sid)}/transactions/${w}`);
+    if (r.ok) {
+      const list = await r.json();
+      if (Array.isArray(list)) rawTxns.push(...list);
+    }
+  }
+  const normalizedTxns = normalizeSleeperTransactions(rawTxns, playersById);
+  const existingTxn = await kv.get(txnScanKey(profile.id), { type: "json" });
+  const { nextState: nextTxn } = diffTransactions(existingTxn, normalizedTxns, snapshot.myTeam?.key || "", now);
+  const txnHash = await txnScanContentHash(nextTxn);
+  let txnScan = existingTxn;
+  if (!existingTxn || existingTxn.contentHash !== txnHash) {
+    txnScan = { ...nextTxn, contentHash: txnHash };
+    await kv.put(txnScanKey(profile.id), JSON.stringify(txnScan));
+  } else {
+    txnScan = { ...existingTxn, scannedAt: now };
+  }
+
+  // Weekly NFL lineup audit using live Sleeper roster_positions (not stale imported placeholders).
+  let lineupAudit = await kv.get(lineupAuditKey(profile.id), { type: "json" });
+  if (snapshot.sourceStatus?.sleeper?.ok && snapshot.myTeam?.key) {
+    const today = localDate(new Date(now));
+    const cutoffTs = lineupAudit?.auditedAt
+      ? Math.floor((lineupAudit.auditedAt - 60 * 1000) / 1000)
+      : Math.floor((now - 24 * 60 * 60 * 1000) / 1000);
+    const recentMyMoves = (txnScan?.recentMyMoves || []).filter((m) => !m.timestamp || m.timestamp >= cutoffTs);
+    const audit = auditMultiDayLineups({
+      rostersByDate: { [today]: snapshot.roster },
+      schedulesByDate: {},
+      profile: { ...profile, platform: "sleeper", starters: snapshot.starterCounts || profile.starters },
+      previousLineupsByDate: lineupAudit?.lineupsByDate || {},
+      recentMyMoves,
+      currentWeek: week,
+      now
+    });
+    const auditHash = await lineupAuditContentHash(audit);
+    if (!lineupAudit || lineupAudit.contentHash !== auditHash) {
+      lineupAudit = { ...audit, contentHash: auditHash };
+      await kv.put(lineupAuditKey(profile.id), JSON.stringify(lineupAudit));
+    } else {
+      lineupAudit = { ...lineupAudit, auditedAt: now };
+    }
+  }
+
+  return { snapshot, settingsRecord, txnScan, lineupAudit, failure: snapshot.sourceStatus?.sleeper?.ok ? "" : (snapshot.sourceStatus?.sleeper?.error || "") };
+}
+__name(syncSleeperInseason, "syncSleeperInseason");
 function yahooTransactionRows(raw) {
   return collectYahooEntityNodes(raw, "transaction").map((node) => {
     // Players hang off the same node, so read the transaction's own fields from
@@ -2103,6 +2222,23 @@ async function runScheduledLeagueRefresh(env) {
   const originUrl = new URL(env.PUBLIC_ORIGIN || "https://aeo-draft-lab.hkeseyan.workers.dev");
   for (const profile of profiles) {
     const config = await kv.get(leagueSourceConfigKey(profile.id), { type: "json" }) || {};
+    const isSleeper = profile.platform === "sleeper" || !!profile.sleeperLeagueId;
+    const isPilotOrAudited = PILOT_LEAGUES.includes(profile.id) || config.lineupAuditEnabled === true;
+    if (isSleeper && config.enabled !== false && isPilotOrAudited) {
+      let snapshot = null, settingsRecord = null, txnScan = null, lineupAudit = null, failure = "";
+      try {
+        ({ snapshot, settingsRecord, txnScan, lineupAudit, failure } = await syncSleeperInseason(kv, profile));
+      } catch (e) {
+        failure = e.message;
+        console.error({ event: "sleeper_inseason_refresh_failed", leagueId: profile.id, error: e.message });
+      }
+      try {
+        await updateCoverageLedger(kv, { ...profile, platform: "sleeper" }, { snapshot, irState: null, settingsRecord, transactionScan: txnScan, lineupAudit, failure });
+      } catch (e) {
+        console.error({ event: "coverage_ledger_failed", leagueId: profile.id, error: e.message });
+      }
+      continue;
+    }
     if (config.enabled !== false && (config.fantasyProsLeagueKey || profile.yahooLeagueId || profile.yahooLeagueKey || profile.leagueType === "guillotine")) {
       let snapshot = null, failure = "";
       try {
@@ -3691,6 +3827,16 @@ var worker_default = {
         if (requestedLeague) {
           const targetId = leagueId(url);
           const profile = await kv.get(leagueProfileKey(targetId), { type: "json" }) || { id: targetId, name: targetId, platform: "yahoo" };
+          const isSleeper = profile.platform === "sleeper" || !!profile.sleeperLeagueId;
+          if (isSleeper && (refreshSettings || runAudit)) {
+            try {
+              const res = await syncSleeperInseason(kv, profile, { forceSettings: refreshSettings });
+              const { entry } = await updateCoverageLedger(kv, { ...profile, platform: "sleeper" }, { snapshot: res.snapshot, irState: null, settingsRecord: res.settingsRecord, transactionScan: res.txnScan, lineupAudit: res.lineupAudit, failure: res.failure });
+              return J(entry);
+            } catch (e) {
+              return J({ error: "Sleeper in-season sync failed: " + e.message }, 502);
+            }
+          }
           let settingsRecord = await kv.get(settingsSnapshotKey(targetId), { type: "json" });
           if (refreshSettings && (profile.platform === "yahoo" || profile.yahooLeagueId || profile.yahooLeagueKey)) {
             try {
