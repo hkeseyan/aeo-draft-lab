@@ -97,9 +97,37 @@ export function normalizeSlotKey(slotKey, sport = 'nba') {
   return slot;
 }
 
-export function expectedStarterCounts(profile) {
-  const starters = profile?.starters || {};
+// Extract live starting slot counts from a platform settings snapshot (Yahoo
+// rosterPositions array or Sleeper map). Preferring live settings prevents
+// stale imported profile.starters (e.g. FLEX:2 when Yahoo has W/R/T:1) from
+// generating false empty-slot alerts.
+export function starterCountsFromSettings(rosterPositions, sport = 'nfl') {
+  if (!rosterPositions) return null;
+  const counts = {};
+  if (Array.isArray(rosterPositions)) {
+    for (const rp of rosterPositions) {
+      if (!rp || rp.isStarting === false) continue;
+      const key = normalizeSlotKey(rp.position, sport);
+      const n = Number(rp.count);
+      if (!key || key === BENCH_SLOT || RESERVE_SLOT_RE.test(key) || !(n > 0)) continue;
+      counts[key] = (counts[key] || 0) + n;
+    }
+  } else if (typeof rosterPositions === 'object') {
+    for (const [k, v] of Object.entries(rosterPositions)) {
+      const key = normalizeSlotKey(k, sport);
+      const n = Number(v);
+      if (!key || key === BENCH_SLOT || RESERVE_SLOT_RE.test(key) || !(n > 0)) continue;
+      counts[key] = (counts[key] || 0) + n;
+    }
+  }
+  return Object.keys(counts).length ? counts : null;
+}
+
+export function expectedStarterCounts(profile, settingsRosterPositions = null) {
   const sport = profile?.sport || 'nba';
+  const fromSettings = starterCountsFromSettings(settingsRosterPositions, sport);
+  if (fromSettings) return fromSettings;
+  const starters = profile?.starters || {};
   const counts = {};
   for (const [k, v] of Object.entries(starters)) {
     const key = normalizeSlotKey(k, sport);
@@ -139,10 +167,16 @@ export function auditSingleDayLineup({
   previousDateRoster = null,
   recentMyMoves = [],
   currentWeek = null,
+  settingsRosterPositions = null,
+  lineupMode = null,
 }) {
   const sport = profile?.sport || 'nfl';
   const isDaily = sport === 'nba' || sport === 'nhl';
+  const isRotoGamesCap = profile?.scoringMode === 'roto' || profile?.gamesCap != null || profile?.ignoreIdleSwaps === true || lineupMode?.ignoreIdleSwaps === true;
+  const efficiencyMode = lineupMode?.efficiencyMode === true || profile?.efficiencyMode === true;
+  const suppressIdleAction = isRotoGamesCap || efficiencyMode;
   const issues = [];
+  const advisories = [];
   const uncertainty = [];
 
   if (!Array.isArray(roster) || !roster.length) {
@@ -150,6 +184,7 @@ export function auditSingleDayLineup({
       date,
       complete: false,
       issues: [],
+      advisories: [],
       uncertainty: [`No roster rows returned for ${date}.`],
       compactRoster: [],
     };
@@ -161,6 +196,7 @@ export function auditSingleDayLineup({
       date,
       complete: false,
       issues: [],
+      advisories: [],
       uncertainty: [`Roster for ${date} is missing lineup slots (roster_slot).`],
       compactRoster: compactRosterRows(roster),
     };
@@ -223,7 +259,7 @@ export function auditSingleDayLineup({
   // 1. Open legal starter slots (fewer active starters in a slot than league allows).
   // Normalize platform aliases (e.g. Yahoo NFL `W/R/T` <-> profile `FLEX`, `DEF` <-> `DST`,
   // `Q/W/R/T` <-> `SUPERFLEX`, NBA/NHL `UT` <-> `UTIL`) before comparing counts.
-  const expected = expectedStarterCounts(profile);
+  const expected = expectedStarterCounts(profile, settingsRosterPositions);
   const actualCounts = {};
   for (const s of activeStarters) {
     const key = normalizeSlotKey(s._slot, sport);
@@ -303,22 +339,24 @@ export function auditSingleDayLineup({
       });
     }
   }
-  // Note (2026-12-27): idle-starter swaps assume maximizing daily games played (daily H2H).
-  // Games-cap roto leagues (e.g. Game of Zones, Yahoo Public Prize Roto) and rare H2H
-  // efficiency/negative-category weeks (protecting FG%, FT%, TO) may intentionally bench
-  // active players; honor that before rolling lineup audits out to roto leagues in P4.
+  // Games-cap roto leagues (e.g. Game of Zones, Yahoo Public Prize Roto) and
+  // H2H efficiency/negative-category weeks (protecting FG%, FT%, TO) downgrade
+  // idle-starter bench swaps from ACTION_REQUIRED to a quiet advisory.
   if (idleStarterMatches.length && idleBenchMap.size) {
     const benchPlayers = [...idleBenchMap.values()].sort((a, b) => a.name.localeCompare(b.name));
     const benchNames = benchPlayers.map((b) => `${b.name}${b.team ? ` (${b.team})` : ''}`).join(', ');
     const starterList = idleStarterMatches.map((s) => `${s.slot} ${s.name}${s.team ? ` (${s.team})` : ''}`).join(', ');
-    issues.push({
+    const reasonTag = efficiencyMode ? ' [efficiency mode]' : (isRotoGamesCap ? ' [games-cap roto]' : '');
+    const entry = {
       code: 'idle_starter_with_playing_bench',
       date,
       slot: idleStarterMatches.length === 1 ? idleStarterMatches[0].slot : null,
       benchPlayers,
       idleStarters: idleStarterMatches,
-      message: `${date}: ${benchPlayers.length} playing bench player(s) (${benchNames}) can replace idle starter(s): ${starterList}.`,
-    });
+      message: `${date}: ${benchPlayers.length} playing bench player(s) (${benchNames}) can replace idle starter(s): ${starterList}.${reasonTag}`,
+    };
+    if (suppressIdleAction) advisories.push(entry);
+    else issues.push(entry);
   }
 
   // 3. Post-acquisition check: newly acquired player landed on bench while an open,
@@ -393,6 +431,7 @@ export function auditSingleDayLineup({
     date,
     complete: scheduleResolved,
     issues,
+    advisories,
     uncertainty,
     compactRoster: compactRosterRows(roster),
   };
@@ -407,6 +446,8 @@ export function auditMultiDayLineups({
   previousLineupsByDate = {},
   recentMyMoves = [],
   currentWeek = null,
+  settingsRosterPositions = null,
+  lineupMode = null,
   now = Date.now(),
 }) {
   const dates = Object.keys(rostersByDate || {}).sort();
@@ -416,6 +457,7 @@ export function auditMultiDayLineups({
       dates: [],
       complete: false,
       issues: [],
+      advisories: [],
       uncertainty: ['No dated rosters were fetched for lineup audit.'],
       byDate: {},
       lineupsByDate: {},
@@ -424,6 +466,7 @@ export function auditMultiDayLineups({
   }
 
   const issues = [];
+  const advisories = [];
   const uncertainty = [];
   const byDate = {};
   const lineupsByDate = {};
@@ -440,15 +483,19 @@ export function auditMultiDayLineups({
       previousDateRoster: previousLineupsByDate?.[date] || null,
       recentMyMoves,
       currentWeek,
+      settingsRosterPositions,
+      lineupMode,
     });
     byDate[date] = {
       complete: res.complete,
       issueCount: res.issues.length,
+      advisoryCount: res.advisories.length,
       uncertainty: res.uncertainty,
     };
     lineupsByDate[date] = res.compactRoster;
     if (!res.complete) complete = false;
     issues.push(...res.issues);
+    advisories.push(...res.advisories);
     uncertainty.push(...res.uncertainty);
   }
 
@@ -457,6 +504,7 @@ export function auditMultiDayLineups({
     dates,
     complete,
     issues,
+    advisories,
     uncertainty,
     byDate,
     lineupsByDate,

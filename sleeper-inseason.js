@@ -90,6 +90,46 @@ function matchUser(users = [], meOwner = '') {
   }) || null;
 }
 
+// Compute available trending free agents by subtracting every player rostered
+// on any team in the league from Sleeper's public trending add/drop feeds.
+export function buildSleeperAvailablePool({
+  trendingAdds = [],
+  trendingDrops = [],
+  rosters = [],
+  playersById = null,
+} = {}) {
+  const rostered = new Set();
+  for (const r of Array.isArray(rosters) ? rosters : []) {
+    for (const pid of Array.isArray(r?.players) ? r.players : []) {
+      if (pid != null && String(pid) !== '0') rostered.add(String(pid));
+    }
+    for (const pid of Array.isArray(r?.reserve) ? r.reserve : []) {
+      if (pid != null && String(pid) !== '0') rostered.add(String(pid));
+    }
+    for (const pid of Array.isArray(r?.taxi) ? r.taxi : []) {
+      if (pid != null && String(pid) !== '0') rostered.add(String(pid));
+    }
+  }
+  const seen = new Set();
+  const available = [];
+  const addItems = (items, trend) => {
+    for (const item of Array.isArray(items) ? items : []) {
+      const pid = String(item?.player_id || '');
+      if (!pid || rostered.has(pid) || seen.has(pid)) continue;
+      seen.add(pid);
+      const meta = playerMeta(playersById, pid);
+      available.push({
+        ...meta,
+        trend,
+        trend_count: Number(item?.count) || 0,
+      });
+    }
+  };
+  addItems(trendingAdds, 'add');
+  addItems(trendingDrops, 'drop');
+  return { available, rosteredCount: rostered.size };
+}
+
 export function normalizeSleeperRosterSnapshot({
   leagueId,
   league = {},
@@ -97,6 +137,8 @@ export function normalizeSleeperRosterSnapshot({
   rosters = [],
   playersById = null,
   meOwner = '',
+  trendingAdds = null,
+  trendingDrops = null,
   now = Date.now(),
 }) {
   const userById = new Map((users || []).map((u) => [String(u.user_id), u]));
@@ -167,6 +209,11 @@ export function normalizeSleeperRosterSnapshot({
   const u = userById.get(String(myRoster.owner_id)) || matchedUser || {};
   const teamName = u?.metadata?.team_name || u?.display_name || u?.username || `Roster ${myRoster.roster_id}`;
 
+  const hasTrending = Array.isArray(trendingAdds) || Array.isArray(trendingDrops);
+  const available = hasTrending
+    ? buildSleeperAvailablePool({ trendingAdds, trendingDrops, rosters, playersById }).available
+    : [];
+
   return {
     leagueId,
     leagueName: String(league?.name || leagueId).trim(),
@@ -177,12 +224,12 @@ export function normalizeSleeperRosterSnapshot({
       owner: u?.display_name || u?.username || '',
     },
     roster: rows,
-    available: [],
+    available,
     starterCounts,
-    coverage: { roster: 'sleeper', available: 'none' },
+    coverage: { roster: 'sleeper', available: hasTrending ? 'sleeper_trending' : 'none' },
     freshness: {
       roster: { current: true, source: 'sleeper', syncedAt: now },
-      available: { current: false, source: 'none', syncedAt: null },
+      available: { current: hasTrending, source: hasTrending ? 'sleeper_trending' : 'none', syncedAt: hasTrending ? now : null },
     },
     sourceStatus: {
       sleeper: {
