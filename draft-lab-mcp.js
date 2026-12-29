@@ -1,8 +1,14 @@
 // Private, read-only MCP bridge for Draft Lab's authenticated Yahoo trade data.
 // OAuth tokens are opaque, SHA-256 indexed in KV, user-bound, short-lived, scoped,
-// and never contain Yahoo credentials. ChatGPT is the only allowed OAuth client.
+// and never contain Yahoo credentials. Supports ChatGPT's static client plus
+// RFC 7591 Dynamic Client Registration for trusted loopback/MCP clients.
 const CLIENT = "https://chatgpt.com/oauth/client.json";
 const REDIRECT = "https://chatgpt.com/connector_platform_oauth_redirect";
+const TRUSTED_HTTPS_REDIRECTS = new Set([
+  REDIRECT,
+  "https://claude.ai/api/mcp/auth_callback",
+  "https://claude.com/api/mcp/auth_callback"
+]);
 const SCOPE = "trades:read";
 const ROSTER_SCOPE = "rosters:read";
 const COVERAGE_SCOPE = "coverage:read";
@@ -18,6 +24,7 @@ const JSON_HEADERS = { "Content-Type": "application/json; charset=utf-8", "Cache
 const AUTH_TTL = 120;
 const ACCESS_TTL = 3600;
 const REFRESH_TTL = 2592000;
+const CLIENT_TTL = 7776000;
 function response(value, status = 200, extra = {}) {
   return new Response(JSON.stringify(value), { status, headers: { ...JSON_HEADERS, ...extra } });
 }
@@ -62,19 +69,71 @@ function redirect(uri, cookies = []) {
 function OAuthError(name, code = 400) {
   return response({ error: name }, code);
 }
-function authorizeParameters(url, origin) {
+function isAllowedRedirectUri(uri) {
+  if (typeof uri !== "string" || !uri || uri.length > 512) return false;
+  let parsed;
+  try { parsed = new URL(uri); } catch { return false; }
+  if (parsed.hash) return false;
+  if (TRUSTED_HTTPS_REDIRECTS.has(uri)) return true;
+  if (parsed.protocol === "http:" && (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost" || parsed.hostname === "[::1]")) {
+    return true;
+  }
+  return false;
+}
+async function resolveClient(kv, clientId) {
+  if (clientId === CLIENT) return { clientId: CLIENT, clientName: "ChatGPT", redirectUris: [REDIRECT], isStatic: true };
+  if (!/^mcp_[a-f0-9]{32}$/.test(clientId)) return null;
+  const rec = await kv.get("mcp:client:" + await digest(clientId), { type: "json" });
+  if (!rec || !Array.isArray(rec.redirectUris) || !rec.redirectUris.length) return null;
+  return { clientId, clientName: String(rec.clientName || "MCP client"), redirectUris: rec.redirectUris, isStatic: false };
+}
+async function oauthRegister(req, kv) {
+  if (req.method !== "POST") return OAuthError("method_not_allowed", 405);
+  const body = await req.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) return OAuthError("invalid_client_metadata");
+  const uris = body.redirect_uris;
+  if (!Array.isArray(uris) || !uris.length || uris.length > 5 || !uris.every(isAllowedRedirectUri)) {
+    return OAuthError("invalid_redirect_uri");
+  }
+  if (body.token_endpoint_auth_method != null && body.token_endpoint_auth_method !== "none") {
+    return OAuthError("invalid_client_metadata");
+  }
+  const clientName = typeof body.client_name === "string" && body.client_name.trim()
+    ? body.client_name.trim().slice(0, 80) : "MCP client";
+  const clientId = "mcp_" + randomToken().slice(0, 32);
+  const issuedAt = Math.floor(Date.now() / 1000);
+  const redirectUris = [...new Set(uris)];
+  await kv.put("mcp:client:" + await digest(clientId),
+    JSON.stringify({ clientId, clientName, redirectUris, issuedAt }),
+    { expirationTtl: CLIENT_TTL });
+  return response({
+    client_id: clientId,
+    client_id_issued_at: issuedAt,
+    client_name: clientName,
+    redirect_uris: redirectUris,
+    grant_types: ["authorization_code", "refresh_token"],
+    response_types: ["code"],
+    token_endpoint_auth_method: "none"
+  }, 201);
+}
+async function authorizeParameters(url, origin, kv) {
   const q = url.searchParams;
   const resource = origin + "/mcp";
-  if (q.get("client_id") !== CLIENT || q.get("redirect_uri") !== REDIRECT) return null;
+  const client = await resolveClient(kv, q.get("client_id") || "");
+  if (!client) return null;
+  const redirectUri = q.get("redirect_uri") || "";
+  if (!client.redirectUris.includes(redirectUri)) return null;
   if (q.get("response_type") !== "code" || q.get("code_challenge_method") !== "S256") return null;
   const challenge = q.get("code_challenge") || "";
   if (!/^[A-Za-z0-9_-]{43,128}$/.test(challenge)) return null;
-  if (q.get("resource") !== resource) return null;
-  const scopes = (q.get("scope") || "").split(/\s+/).filter(Boolean);
+  const rawResource = q.get("resource");
+  if (rawResource ? rawResource !== resource : client.isStatic) return null;
+  const rawScope = (q.get("scope") || "").trim();
+  const scopes = rawScope ? rawScope.split(/\s+/).filter(Boolean) : (client.isStatic ? [] : SCOPES);
   if (!scopes.length || scopes.some(scope => !ALLOWED_SCOPES.has(scope)) || new Set(scopes).size !== scopes.length) return null;
   const state = q.get("state") || "";
   if (state.length > 2048) return null;
-  return { clientId: CLIENT, redirectUri: REDIRECT, resource, challenge, state, scope: scopes.join(" ") };
+  return { clientId: client.clientId, clientName: client.clientName, redirectUri, resource, challenge, state, scope: scopes.join(" ") };
 }
 function responseToClient(params, origin, additional) {
   const target = new URL(params.redirectUri);
@@ -83,9 +142,9 @@ function responseToClient(params, origin, additional) {
   target.searchParams.set("iss", origin);
   return redirect(target.toString(), [setCookie(CONSENT_COOKIE, "", 0, "Strict")]);
 }
-async function issueTokens(kv, origin, subject, scope = SCOPE) {
+async function issueTokens(kv, origin, subject, scope = SCOPE, clientId = CLIENT) {
   const accessToken = randomToken(), refreshToken = randomToken();
-  const base = { subject, clientId: CLIENT, resource: origin + "/mcp", scope };
+  const base = { subject, clientId, resource: origin + "/mcp", scope };
   await Promise.all([
     kv.put("mcp:access:" + await digest(accessToken), JSON.stringify({ ...base, expiresAt: Date.now() + ACCESS_TTL * 1000 }), { expirationTtl: ACCESS_TTL }),
     kv.put("mcp:refresh:" + await digest(refreshToken), JSON.stringify({ ...base, expiresAt: Date.now() + REFRESH_TTL * 1000 }), { expirationTtl: REFRESH_TTL })
@@ -99,28 +158,30 @@ async function oauthToken(req, kv, origin) {
   if (!form) return OAuthError("invalid_request");
   const grant = String(form.get("grant_type") || "");
   const clientId = String(form.get("client_id") || "");
-  if (clientId !== CLIENT || (form.get("resource") || "") !== origin + "/mcp") return OAuthError("invalid_client", 401);
+  const client = await resolveClient(kv, clientId);
+  const rawResource = String(form.get("resource") || "");
+  if (!client || (rawResource ? rawResource !== origin + "/mcp" : client.isStatic)) return OAuthError("invalid_client", 401);
   if (grant === "authorization_code") {
     const code = String(form.get("code") || ""), verifier = String(form.get("code_verifier") || "");
     if (!/^[a-f0-9]{64}$/.test(code) || !/^[A-Za-z0-9._~\-]{43,128}$/.test(verifier)) return OAuthError("invalid_grant");
     const key = "mcp:code:" + await digest(code);
     const rec = await kv.get(key, { type: "json" });
-    if (!rec || rec.expiresAt < Date.now() || rec.clientId !== CLIENT ||
+    if (!rec || rec.expiresAt < Date.now() || rec.clientId !== client.clientId ||
         rec.redirectUri !== form.get("redirect_uri") || rec.resource !== origin + "/mcp" ||
         rec.challenge !== await pkce(verifier)) return OAuthError("invalid_grant");
     await kv.delete(key);
-    return issueTokens(kv, origin, rec.subject, rec.scope);
+    return issueTokens(kv, origin, rec.subject, rec.scope, client.clientId);
   }
   if (grant === "refresh_token") {
     const token = String(form.get("refresh_token") || "");
     if (!/^[a-f0-9]{64}$/.test(token)) return OAuthError("invalid_grant");
     const key = "mcp:refresh:" + await digest(token);
     const rec = await kv.get(key, { type: "json" });
-    if (!rec || rec.expiresAt < Date.now() || rec.clientId !== CLIENT ||
+    if (!rec || rec.expiresAt < Date.now() || rec.clientId !== client.clientId ||
         rec.resource !== origin + "/mcp" || !rec.scope ||
         rec.scope.split(/\s+/).some(scope => !ALLOWED_SCOPES.has(scope))) return OAuthError("invalid_grant");
     await kv.delete(key);
-    return issueTokens(kv, origin, rec.subject, rec.scope);
+    return issueTokens(kv, origin, rec.subject, rec.scope, client.clientId);
   }
   return OAuthError("unsupported_grant_type");
 }
@@ -128,7 +189,7 @@ async function oauthAuthorize(req, env, kv, origin, deps) {
   if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) return html("Draft Lab Google sign-in is required for this connector.", 503);
   if (req.method === "GET") {
     const url = new URL(req.url);
-    const params = authorizeParameters(url, origin);
+    const params = await authorizeParameters(url, origin, kv);
     if (!params) return html("Unsupported OAuth client, redirect, resource, scope or PKCE request.", 400);
     const me = await deps.getUser(req);
     if (!me) {
@@ -149,10 +210,11 @@ async function oauthAuthorize(req, env, kv, origin, deps) {
       scopeAllowed(params.scope, COVERAGE_SCOPE) ? "in-season coverage status and 5-minute briefings" : "",
       scopeAllowed(params.scope, ANALYSIS_SCOPE) ? "league snapshots, category gaps, trade partners and auction reviews" : ""
     ].filter(Boolean).join(", ");
+    const clientLabel = params.clientName || "MCP client";
     return html("<!doctype html><html><head><meta charset='utf-8'><title>Authorize Draft Lab</title></head><body>" +
-      "<h2>Connect AEO Draft Lab to ChatGPT?</h2><p>Signed in as " + escapeHtml(me.email || me.name || "Draft Lab administrator") + ".</p>" +
-      "<p>This grants ChatGPT <strong>read-only access to " + escapeHtml(accessDescription) + "</strong> in connected Draft Lab leagues.</p>" +
-      "<p>ChatGPT will not receive your Yahoo credentials. Roster changes, waiver claims, and trade actions are not supported.</p>" +
+      "<h2>Connect AEO Draft Lab to " + escapeHtml(clientLabel) + "?</h2><p>Signed in as " + escapeHtml(me.email || me.name || "Draft Lab administrator") + ".</p>" +
+      "<p>This grants " + escapeHtml(clientLabel) + " <strong>read-only access to " + escapeHtml(accessDescription) + "</strong> in connected Draft Lab leagues.</p>" +
+      "<p>" + escapeHtml(clientLabel) + " will not receive your Yahoo credentials. Roster changes, waiver claims, and trade actions are not supported.</p>" +
       "<form method='post' action='/oauth/authorize'><input type='hidden' name='consent' value='" + consent + "'>" +
       "<button type='submit' name='decision' value='approve'>Authorize read-only access</button> " +
       "<button type='submit' name='decision' value='deny'>Cancel</button></form></body></html>",
@@ -185,7 +247,7 @@ async function mcpAccess(req, kv, origin) {
   const match = /^Bearer ([a-f0-9]{64})$/i.exec(req.headers.get("authorization") || "");
   if (!match) return null;
   const rec = await kv.get("mcp:access:" + await digest(match[1]), { type: "json" });
-  if (!rec || rec.expiresAt < Date.now() || rec.clientId !== CLIENT ||
+  if (!rec || rec.expiresAt < Date.now() || !rec.clientId ||
       rec.resource !== origin + "/mcp" || !rec.scope ||
       rec.scope.split(/\s+/).some(scope => !ALLOWED_SCOPES.has(scope))) return null;
   const user = await kv.get("user:" + rec.subject, { type: "json" });
@@ -326,12 +388,14 @@ export async function handleDraftLabMcp(req, env, url, deps) {
   }
   if (path === "/.well-known/oauth-authorization-server") {
     return response({ issuer: origin, authorization_endpoint: origin + "/oauth/authorize",
-      token_endpoint: origin + "/oauth/token", response_types_supported: ["code"],
+      token_endpoint: origin + "/oauth/token", registration_endpoint: origin + "/oauth/register",
+      response_types_supported: ["code"],
       grant_types_supported: ["authorization_code","refresh_token"], scopes_supported: SCOPES,
       code_challenge_methods_supported: ["S256"], token_endpoint_auth_methods_supported: ["none"],
       client_id_metadata_document_supported: true, authorization_response_iss_parameter_supported: true });
   }
   if (!kv) return response({ error: "KV unavailable" }, 503);
+  if (path === "/oauth/register") return oauthRegister(req, kv);
   if (path === "/oauth/authorize") return oauthAuthorize(req, env, kv, origin, deps);
   if (path === "/oauth/token") return oauthToken(req, kv, origin);
   if (path === "/mcp") {
