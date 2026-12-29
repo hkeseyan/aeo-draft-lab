@@ -1064,12 +1064,25 @@ ok &= check('no errors in NBA auction',()=>errors.slice(0,3).join(' | '),'');
   ok &= check('Yahoo NFL starting slots', () => JSON.stringify(got.starters), '{"QB":1,"WR":2,"RB":2,"TE":1,"FLEX":1,"SUPERFLEX":1,"K":1,"DST":1}');
   ok &= check('Yahoo NFL format', () => [got.sport, got.superflex, got.rounds, got.irSlots, got.leagueType, got.scoringLabel].join('/'), 'nfl/true/16/2/keeper/Full PPR · 6-pt pass TD');
   ok &= check('Yahoo NFL draft order comes from round one when Yahoo gives no positions', () => JSON.stringify([got.owners, got.meOwner, got.mySlot]), '[["AlphaOne","Beta b"],"AlphaOne",1]');
-  ok &= check('Yahoo NFL rosters carry rounds and full defence names', () => got.rostersRaw, 'Beta b|Seattle Seahawks|1|NONE\nAlphaOne|Justin Jefferson|1|NONE\nAlphaOne|Nobody Atall|FA|NONE');
-  ok &= check('Yahoo NFL import reports unknown players and keepers', () => w.document.getElementById('yahooStatus').textContent, v => /3 rostered players imported \(1 not in the app's player pool\)\. Yahoo marks 1 keepers/.test(v));
+  ok &= check('Yahoo NFL rosters carry rounds and full defence names', () => got.rostersRaw, 'Beta b|Seattle Seahawks|1|NONE\nAlphaOne|Justin Jefferson|1|NONE\nAlphaOne|Nobody Atall|FA|10');
+  ok &= check('Yahoo NFL import reports unknown players and keepers', () => w.document.getElementById('yahooStatus').textContent, v => /3 rostered players imported \(1 not in the app's player pool\)\. Keeper costs filled from the draft results/.test(v));
   ok &= check('Yahoo NFL board has players', 'PLAYERS.length', v => v > 300);
   ev('yahooListed=[{key:"461.l.835427",name:"Fantastic"}];yahooListedGame="nfl";renderYahooLeagueList()');
   ok &= check('a built-in football league can be opened or imported fresh',
     () => [...w.document.querySelectorAll('#yahooLeagueList button')].map(b => b.textContent).join(','), 'Open,Import a fresh copy');
+  ok &= check('keeper costs: a round earlier, and +$1 or the undrafted price at auction',
+    () => ev('[yahooKeeperCost({round:6},"WR",false,{}),yahooKeeperCost({round:1},"WR",false,{}),yahooKeeperCost(null,"WR",false,{}),yahooKeeperCost({cost:30},"WR",true,{}),yahooKeeperCost(null,"WR",true,{}),yahooKeeperCost(null,"QB",true,LEAGUES_DEFAULT["aeok-auction"].keeperRules)].join()'), '5,NONE,10,31,2,6');
+  // A renewed league before its draft is priced from last season's.
+  const asked = [];
+  w.fetch = async url => {
+    const u = String(url), json = body => ({ ok: true, json: async () => body });
+    asked.push(u);
+    if (u.includes('league-rosters')) return json({ teams: [{ id: '461.l.55.t.1', name: 'Solo', mine: true, players: [{ player_key: 'p2', name: 'Justin Jefferson', pos: 'WR', team: 'Min' }] }] });
+    return json({ results: [{ teamKey: '461.l.55.t.1', playerKey: 'p2', round: 3, pick: 5, cost: null, keeper: false }] });
+  };
+  const board = await ev('yahooNflBoard("470.l.9",[{key:"470.l.9.t.1",name:"Solo",mine:true}],1,{auction:false,rules:{},meta:{draft_status:"predraft",renew:"461_55"}})');
+  w.fetch = before;
+  ok &= check('pre-draft renewed league reads last season', () => [board.rostersRaw, board.lastSeason, asked.filter(u => u.includes('/api/yahoo/')).join()].join(' '), 'Solo|Justin Jefferson|3|2 true /api/yahoo/league-rosters?key=461.l.55,/api/yahoo/draft-results?key=461.l.55');
   ok &= check('no errors after the Yahoo NFL import', () => errors.slice(0, 3).join(' | '), '');
 }
 

@@ -7388,15 +7388,41 @@ function yahooNflProfileFromSettings(data){
   warnings.push('rankings and projections are the 2026 half-PPR pool, not rescored to this league');
   return {profile,summary:profile.name+' · '+profile.teams+' teams · '+scoringLabel+' · '+rosterText+' + '+bench+' BN + '+ir+' IR · '+profile.draftType,warnings};
 }
-// Current rosters, draft rounds and keeper flags for an imported football league.
-// Returns the teams with their draft order filled in and a rosterText builder.
-async function yahooNflBoard(key,teamList,slot){
-  const get=async path=>{const r=await fetch(path+'?key='+encodeURIComponent(key));const d=await r.json();if(!r.ok)throw new Error(d.error||('HTTP '+r.status));return d;};
+// What keeping a player costs next season, from how he was drafted last season.
+// Auction: that price plus the increase. Snake: one round earlier, so a
+// first-rounder can't be kept. A player nobody drafted takes the free-agent cost.
+function yahooKeeperCost(pick,pos,auction,rules){
+  if(auction){
+    if(pick)return pick.cost!=null?pick.cost+(rules.annualIncrease!=null?rules.annualIncrease:1):'NONE';
+    const undrafted=rules.undraftedFirstKeeperCost!=null?rules.undraftedFirstKeeperCost:2;
+    return pos==='QB'&&rules.undraftedQbFirstKeeperCost!=null?rules.undraftedQbFirstKeeperCost:undrafted;
+  }
+  if(!pick)return rules.undraftedKeeperRound!=null?rules.undraftedKeeperRound:10;
+  return pick.round>1?pick.round-1:'NONE';
+}
+// Current rosters, draft results and keeper costs for an imported football
+// league. A renewed league that hasn't drafted yet is priced from last season.
+async function yahooNflBoard(key,teamList,slot,{auction,rules,meta}){
+  const get=async(path,k)=>{const r=await fetch(path+'?key='+encodeURIComponent(k));const d=await r.json();if(!r.ok)throw new Error(d.error||('HTTP '+r.status));return d;};
   const notes=[];
-  const [rosters,draft]=await Promise.all([
-    get('/api/yahoo/league-rosters').catch(e=>{notes.push('rosters were not imported ('+e.message+')');return null;}),
-    get('/api/yahoo/draft-results').catch(e=>{notes.push('draft results were not read ('+e.message+')');return null;})]);
+  const read=(k)=>Promise.all([
+    get('/api/yahoo/league-rosters',k).catch(e=>{notes.push('rosters were not imported ('+e.message+')');return null;}),
+    get('/api/yahoo/draft-results',k).catch(e=>{notes.push('draft results were not read, so keeper costs are blank ('+e.message+')');return null;})]);
+  const predraft=meta.draft_status==='predraft';
+  const renewed=/^(\d+)_(\d+)$/.exec(meta.renew||'');
+  let lastSeason=false, rosters=null, draft=null;
+  if(predraft&&renewed){
+    const [r,d]=await read(renewed[1]+'.l.'+renewed[2]);
+    if(r&&r.teams.length===teamList.length&&d&&(d.results||[]).length){
+      rosters=r;draft=d;lastSeason=true;
+      // Last season's teams and rosters, with this season's draft order where the name still matches.
+      teamList=r.teams.map(t=>({key:t.id,name:t.name,mine:t.mine,draftPosition:(teamList.find(x=>x.name===t.name)||{}).draftPosition||null}));
+    }
+  }
+  if(!lastSeason)[rosters,draft]=await read(key);
   const results=(draft&&draft.results)||[];
+  const priced=results.length>0&&(lastSeason||!predraft);
+  if(!priced&&draft)notes.push('this league has not drafted, so there is nothing to price keepers from');
   // Team names go into the page and into '|'-separated roster lines.
   const seen=new Set();
   const teams=teamList.map(t=>{
@@ -7406,7 +7432,7 @@ async function yahooNflBoard(key,teamList,slot){
   });
   const complete=list=>list.every(p=>p>=1&&p<=teams.length)&&new Set(list).size===teams.length;
   if(!complete(teams.map(t=>t.draftPosition))){
-    const first=teams.map(t=>(results.find(r=>r.teamKey===t.key&&r.round===1)||{}).pick);
+    const first=teams.map(t=>lastSeason?null:(results.find(r=>r.teamKey===t.key&&r.round===1)||{}).pick);
     if(complete(first))teams.forEach((t,i)=>t.draftPosition=first[i]);
     else{
       // No order yet: keep real names so rosters still line up, you in your slot.
@@ -7429,10 +7455,10 @@ async function yahooNflBoard(key,teamList,slot){
       const name=String(p.pos==='DEF'&&pool[{JAX:'JAC',WSH:'WAS'}[code]||code]||p.name).replace(/[<>|]/g,'');
       const d=drafted.get(p.player_key);
       const got=!d?'FA':d.cost!=null?'$'+d.cost:d.round||'FA';
-      lines.push(`${owner}|${name}|${got}|NONE`);
+      lines.push(`${owner}|${name}|${got}|${priced?yahooKeeperCost(d,p.pos,auction,rules):'NONE'}`);
     });
   });
-  return {teams,rostersRaw:lines.join('\n'),keepers:results.filter(r=>r.keeper).length,notes};
+  return {teams,rostersRaw:lines.join('\n'),keepers:results.filter(r=>r.keeper).length,priced,lastSeason,notes};
 }
 function parsePoolDefenses(csv){
   const out={};
@@ -7451,7 +7477,7 @@ async function compareYahooSettings(){
     const game=(data.meta&&data.meta.game_code)||el('yahooGameSelect').value;
     if(game==='nba'||game==='nfl'){
       const built=game==='nba'?yahooNbaProfileFromSettings(data):yahooNflProfileFromSettings(data);
-      yahooCompared={key,name:built.profile.name,teams:built.profile.teams,profile:built.profile,teamList:data.teamList||[],warnings:built.warnings};
+      yahooCompared={key,name:built.profile.name,teams:built.profile.teams,profile:built.profile,teamList:data.teamList||[],warnings:built.warnings,meta:data.meta||{}};
       el('yahooStatus').textContent=built.summary+(built.warnings.length?' · ⚠ '+built.warnings.join('; '):'')+'. Enter your draft slot and create the profile.';
       el('yahooImportBtn').disabled=false;
       el('yahooRaw').textContent=JSON.stringify({teamList:data.teamList,settings:data.settings},null,2);
@@ -7549,9 +7575,15 @@ async function importYahooProfile(slotOverride){
     el('yahooStatus').textContent='Creating profile…';
     let teamList=yahooCompared.teamList, extra={}, board=null;
     if(built.sport==='nfl'){
-      board=await yahooNflBoard(yahooCompared.key,teamList,slot);
+      // A league Draft Lab already knows (this season or last) keeps its own keeper rules.
+      const meta=yahooCompared.meta||{}, ids=[built.yahooLeagueId,String(meta.renew||'').split('_')[1]].filter(Boolean);
+      const known=Object.values(LEAGUES).find(p=>(p.sport||'nfl')==='nfl'&&p.keeperRules&&ids.includes(p.yahooLeagueId));
+      const auction=built.draftType==='auction';
+      const rules=known?known.keeperRules:auction?{annualIncrease:1,undraftedFirstKeeperCost:2}:{undraftedKeeperRound:10};
+      board=await yahooNflBoard(yahooCompared.key,teamList,slot,{auction,rules,meta});
       teamList=board.teams;
-      extra={rostersRaw:board.rostersRaw,leagueType:board.keepers?'keeper':'redraft'};
+      extra={rostersRaw:board.rostersRaw,keeperRules:rules,leagueType:board.keepers||(known&&known.leagueType==='keeper')?'keeper':'redraft'};
+      if(known&&known.maxKeepers!=null)extra.maxKeepers=known.maxKeepers;
       if(Object.values(LEAGUES).some(p=>p.name===built.name))extra.name=built.name+' (Yahoo)';
     }
     const body={...built,...extra,...yahooImportOwners(teamList,teamCount,slot)};
@@ -7563,7 +7595,8 @@ async function importYahooProfile(slotOverride){
       const names=board.rostersRaw?board.rostersRaw.split('\n').map(l=>l.split('|')[1]):[];
       const unknown=names.filter(n=>!findPlayer(n)).length;
       el('yahooStatus').textContent=`✓ Added ${profile.name} and opened it. ${names.length} rostered players imported${unknown?` (${unknown} not in the app's player pool)`:''}. `
-        +(board.keepers?`Yahoo marks ${board.keepers} keepers; set keeper costs in the roster box on the Leagues tab. `:'')
+        +(board.priced?`Keeper costs filled from ${board.lastSeason?"last season's":'the'} draft results. `:'')
+        +(profile.leagueType==='redraft'?'Imported as redraft; change the type on the Leagues tab if it keeps players. ':'')
         +(ordered?`You are ${profile.meOwner}, slot ${profile.mySlot}. `:'')
         +'⚠ '+[...board.notes,...(yahooCompared.warnings||[])].join('; ')+'.';
     }
