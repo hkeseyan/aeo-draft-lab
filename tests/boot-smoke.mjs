@@ -1118,6 +1118,27 @@ ok &= check('no errors in NBA auction',()=>errors.slice(0,3).join(' | '),'');
   ok &= check('AEO stops a fourth keeper', () => [ev(`KEEPERS.filter(k => k.team === OWNER_SLOT[${JSON.stringify(owner)}]).length`), warned].join(' / '), '3 / This league allows 3 keepers per team.');
 }
 
+// Next season's costs can be read for a saved keeper league without changing it.
+{
+  const before = w.fetch, saved = ev('LEAGUES["aeo-keepers"].rostersRaw');
+  ev('LEAGUES["aeo-keepers"].yahooLeagueKey="470.l.5"; updateKeeperCopy()');
+  w.fetch = async url => {
+    const u = String(url), json = body => ({ ok: true, json: async () => body });
+    if (u.includes('league-rosters')) return json({ teams: [{ id: '470.l.5.t.1', name: 'Solo', mine: true, players: [
+      { player_key: '470.p.2', name: 'Justin Jefferson', pos: 'WR', team: 'Min' }, { player_key: '470.p.3', name: 'Josh Allen', pos: 'QB', team: 'Buf' }] }] });
+    if (u.includes('keeper-history')) return json({ seasons: [{ keepers: [] }] });
+    if (u.includes('draft-results')) return json({ results: [{ teamKey: 'x', playerKey: '470.p.2', round: 1, pick: 1 }, { teamKey: 'x', playerKey: '470.p.3', round: 2, pick: 14 }] });
+    return before(url);
+  };
+  ok &= check('the keeper-cost button shows for a Yahoo keeper league', () => w.document.getElementById('nextKeeperBtn').style.display, '');
+  await ev('showYahooKeeperCosts()');
+  w.fetch = before;
+  ok &= check('next season costs are listed per team', () => w.document.getElementById('nextKeeperCosts').textContent,
+    'SoloQB Josh Allendrafted R2 · keep R1WR Justin Jeffersondrafted R1 · can’t keep: 1st-round pick');
+  ok &= check('unknown keeper history is called out', () => w.document.getElementById('nextKeeperStatus').textContent, v => /Nothing was saved.*3-season limit by hand/.test(v));
+  ok &= check('showing costs leaves the saved league alone', () => ev('LEAGUES["aeo-keepers"].rostersRaw') === saved, true);
+}
+
 console.log(ok ? '\nALL CHECKS PASSED' : '\nSOME CHECKS FAILED');
 process.exit(ok ? 0 : 1);
 

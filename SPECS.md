@@ -333,6 +333,10 @@ league from its own Yahoo settings. Not yet tried against a live league.
     kept. Keeper rights move with an offseason trade. Past seasons are read from
     Yahoo (`GET /api/yahoo/keeper-history`); **not yet verified on real data**,
     and the import says when Yahoo lists no keepers.
+- **Where to see them:** Draft → Teams & Keepers shows the costs saved in the
+  league. For a Yahoo keeper league, **Show next season's keeper costs** reads
+  this season's draft and lists each team's players with the cost, or why one
+  can't be kept. It saves nothing.
 - **Renewed league before its draft:** rosters and costs come from last season's
   league, if it has the same number of teams.
 - **Pool:** the 2026 half-PPR preseason pool, not rescored to the league.
