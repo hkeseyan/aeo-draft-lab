@@ -135,6 +135,7 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
 
 ## Entries
 
+- 🔧 2026-12-29 — **"Where in the app can I see the keeper costs? I didn't find it."** Confirmed at the same time: AEOK's $6 undrafted QB is right, and in AEO, as elsewhere, dropping or trading a player never changes his cost (only that year's draft counts; a player who used his 3rd keeper season this draft can't be kept by whoever picks him up).
 - 🔧 2026-12-29 — **Keeper rules, per league (every league may differ).** Keeper leagues are only the two NFL auction leagues, Alpha Epsilon Omega (AEO) and Game of Zones; dynasty leagues work differently and come later.
   - **Auction (both NFL and Game of Zones):** draft cost + $1, unchanged by adds, drops or trades; undrafted counts as $1, so $2 first time. No limit on years or number kept, only the non-IR roster limit and $200 including $1 per empty non-IR spot.
   - **AEO (snake):** at most 3 keepers per team at the declaration deadline. A player can be kept 3 seasons, not counting the season drafted or added (waiver pickup: 10th, 9th, 8th, then back to the pool); the count resets after any year he isn't kept. Trading him before the deadline moves the keeper right, and he counts against the new team's 3. Built the same day (see SPECS.md); 🔧 until the costs and the 3-season limit are checked against real data.
