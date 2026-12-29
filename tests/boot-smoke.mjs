@@ -1080,10 +1080,42 @@ ok &= check('no errors in NBA auction',()=>errors.slice(0,3).join(' | '),'');
     if (u.includes('league-rosters')) return json({ teams: [{ id: '461.l.55.t.1', name: 'Solo', mine: true, players: [{ player_key: 'p2', name: 'Justin Jefferson', pos: 'WR', team: 'Min' }] }] });
     return json({ results: [{ teamKey: '461.l.55.t.1', playerKey: 'p2', round: 3, pick: 5, cost: null, keeper: false }] });
   };
-  const board = await ev('yahooNflBoard("470.l.9",[{key:"470.l.9.t.1",name:"Solo",mine:true}],1,{auction:false,rules:{},meta:{draft_status:"predraft",renew:"461_55"}})');
+  const board = await ev('yahooLeagueBoard("470.l.9",[{key:"470.l.9.t.1",name:"Solo",mine:true}],1,{auction:false,rules:{},keeperLeague:true,meta:{draft_status:"predraft",renew:"461_55"}})');
   w.fetch = before;
   ok &= check('pre-draft renewed league reads last season', () => [board.rostersRaw, board.lastSeason, asked.filter(u => u.includes('/api/yahoo/')).join()].join(' '), 'Solo|Justin Jefferson|3|2 true /api/yahoo/league-rosters?key=461.l.55,/api/yahoo/draft-results?key=461.l.55');
+  // A league that keeps nobody gets no costs; AEO rules out a third-year keeper.
+  w.fetch = async url => {
+    const u = String(url), json = body => ({ ok: true, json: async () => body });
+    if (u.includes('league-rosters')) return json({ teams: [{ id: '470.l.9.t.1', name: 'Solo', mine: true, players: [
+      { player_key: '470.p.2', name: 'Justin Jefferson', pos: 'WR', team: 'Min' }, { player_key: '470.p.3', name: 'Josh Allen', pos: 'QB', team: 'Buf' }] }] });
+    if (u.includes('keeper-history')) return json({ seasons: [{ keepers: ['2', '3'] }, { keepers: ['2'] }, { keepers: ['2'] }] });
+    return json({ results: [{ teamKey: '470.l.9.t.1', playerKey: '470.p.2', round: 3, pick: 5, cost: null, keeper: false },
+      { teamKey: '470.l.9.t.1', playerKey: '470.p.3', round: 6, pick: 9, cost: null, keeper: false }] });
+  };
+  const board9 = opts => ev(`yahooLeagueBoard("470.l.9",[{key:"470.l.9.t.1",name:"Solo",mine:true}],1,${opts})`);
+  const none = await board9('{auction:false,rules:{},keeperLeague:false,meta:{}}');
+  const aeo = await board9('{auction:false,rules:LEAGUES_DEFAULT["aeo-keepers"].keeperRules,keeperLeague:true,meta:{}}');
+  w.fetch = before;
+  ok &= check('no keeper costs outside a keeper league', () => none.rostersRaw, 'Solo|Justin Jefferson|3|NONE\nSolo|Josh Allen|6|NONE');
+  ok &= check('AEO rules out a player kept three seasons running', () => aeo.rostersRaw, 'Solo|Justin Jefferson|3|NONE\nSolo|Josh Allen|6|5');
+  ok &= check('a renewed Yahoo league is recognised as last season\'s keeper league',
+    () => ev('(yahooKnownKeeperLeague({sport:"nfl",yahooLeagueId:"1"},{renew:"461_835427"})||{}).id'), 'fantastic-auction');
   ok &= check('no errors after the Yahoo NFL import', () => errors.slice(0, 3).join(' | '), '');
+}
+
+// AEO's three-keeper cap holds when boxes are ticked by hand.
+{
+  ev('switchLeague("aeo-keepers")');
+  await new Promise(r => setTimeout(r, 350));
+  let warned = '';
+  w.alert = text => { warned = text; };
+  ev('assigned.clear(); applyAndReset()');
+  const owner = ev('OWNERS.find(o => (ROSTERS[o]||[]).filter(r => r.keeper!=null).length >= 4)');
+  for (let i = 0; i < 4; i++) {
+    const boxes = [...w.document.querySelectorAll('#teamsWrap input[data-k]')].filter(c => c.dataset.k.startsWith(owner + '|') && !c.checked && !c.disabled);
+    boxes[0].click();
+  }
+  ok &= check('AEO stops a fourth keeper', () => [ev(`KEEPERS.filter(k => k.team === OWNER_SLOT[${JSON.stringify(owner)}]).length`), warned].join(' / '), '3 / This league allows 3 keepers per team.');
 }
 
 console.log(ok ? '\nALL CHECKS PASSED' : '\nSOME CHECKS FAILED');

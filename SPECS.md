@@ -317,12 +317,22 @@ league from its own Yahoo settings. Not yet tried against a live league.
   label from the reception and pass-TD values.
 - **Board:** current rosters (`GET /api/yahoo/league-rosters?key=`), with this
   season's drafted round or auction cost per player, else FA. A defence gets the
-  pool's full name. A league with keepers in its draft results is set to keeper.
-  Draft order comes from Yahoo's team positions, else from round one of the draft.
-- **Keeper costs (2026-12-29),** from the draft results. Snake: one round earlier;
-  a first-rounder can't be kept; undrafted costs a 10th. Auction: price + $1;
-  undrafted $2. A league Draft Lab already knows (same Yahoo id, this season or
-  last) uses its own rules, such as AEOK's $6 undrafted QB.
+  pool's full name. Draft order comes from Yahoo's team positions, else from
+  round one of the draft.
+- **Keeper costs (2026-12-29),** only for a keeper league: one Draft Lab already
+  knows (same Yahoo id, this season or last), or one whose draft Yahoo marks with
+  keepers. Each league uses its own `keeperRules`. Dynasty and redraft leagues
+  get none. A known keeper **basketball** league (Game of Zones) gets rosters and
+  costs the same way.
+  - **Auction:** price + $1, unchanged by adds, drops or trades; undrafted $2
+    (AEOK: undrafted QB $6). No limit on seasons or count beyond the non-IR
+    roster and $200, with $1 held per empty non-IR spot.
+  - **AEO (snake):** one round earlier; a first-rounder can't be kept; undrafted
+    a 10th. At most 3 keepers per team, and 3 keeper seasons per player, not
+    counting the season drafted or added; the count resets after a year not
+    kept. Keeper rights move with an offseason trade. Past seasons are read from
+    Yahoo (`GET /api/yahoo/keeper-history`); **not yet verified on real data**,
+    and the import says when Yahoo lists no keepers.
 - **Renewed league before its draft:** rosters and costs come from last season's
   league, if it has the same number of teams.
 - **Pool:** the 2026 half-PPR preseason pool, not rescored to the league.
