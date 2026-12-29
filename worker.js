@@ -3994,54 +3994,59 @@ var worker_default = {
           if (!profile || (!profile.yahooLeagueKey && !profile.yahooLeagueId)) {
             return J({ error: "Yahoo league profile not found." }, 404);
           }
-          const token = await getYahooAccessToken(env, kv, url);
-          const { leagueKey } = await resolveYahooLeagueKey(token, profile);
-          const byKey = new Map();
-          const existingArchive = await kv.get(archiveKey, { type: "json" });
-          for (const prev of existingArchive?.transactions || []) {
-            if (prev?.transaction_key) byKey.set(prev.transaction_key, prev);
-          }
-          for (let page = 0; page < 10; page += 1) {
-            const start = page * 100;
-            const raw = await yahooJson(token, `league/${leagueKey}/transactions;types=add,drop,trade,commish;count=100;start=${start}`);
-            const rows = yahooTransactionRows(raw);
-            if (!rows.length) break;
-            let addedThisPage = 0;
-            for (const row of rows) {
-              if (row?.transaction_key && !byKey.has(row.transaction_key)) {
-                byKey.set(row.transaction_key, row);
-                addedThisPage += 1;
-              }
+          try {
+            const token = await getYahooAccessToken(env, kv, url);
+            const leagueKey = await resolveYahooLeagueKey(token, profile);
+            if (!leagueKey) return J({ error: "Could not resolve Yahoo league key." }, 404);
+            const byKey = new Map();
+            const existingArchive = await kv.get(archiveKey, { type: "json" });
+            for (const prev of existingArchive?.transactions || []) {
+              if (prev?.transaction_key) byKey.set(prev.transaction_key, prev);
             }
-            if (rows.length < 100 || addedThisPage === 0) break;
+            for (let page = 0; page < 10; page += 1) {
+              const start = page * 100;
+              const raw = await yahooJson(token, `league/${leagueKey}/transactions;types=add,drop,trade,commish;count=100;start=${start}`);
+              const rows = yahooTransactionRows(raw);
+              if (!rows.length) break;
+              let addedThisPage = 0;
+              for (const row of rows) {
+                if (row?.transaction_key && !byKey.has(row.transaction_key)) {
+                  byKey.set(row.transaction_key, row);
+                  addedThisPage += 1;
+                }
+              }
+              if (rows.length < 100 || addedThisPage === 0) break;
+            }
+            const transactions = [...byKey.values()].sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0));
+            const faabBids = transactions
+              .filter((t) => t.faab_bid != null && t.faab_bid !== "")
+              .map((t) => {
+                const added = (t.players || []).filter((p) => p.type === "add" || p.destination_type === "team");
+                const dropped = (t.players || []).filter((p) => p.type === "drop");
+                return {
+                  transaction_key: t.transaction_key,
+                  timestamp: Number(t.timestamp) || 0,
+                  date: t.timestamp ? localDate(new Date(Number(t.timestamp) * 1000)) : "",
+                  faab_bid: Number(t.faab_bid),
+                  added: added.map((p) => ({ name: p.name, pos: p.pos, team: p.team, team_key: p.destination_team_key || "" })),
+                  dropped: dropped.map((p) => ({ name: p.name, pos: p.pos, team: p.team, team_key: p.source_team_key || "" }))
+                };
+              });
+            const record = {
+              leagueId: lg,
+              leagueName: profile.name || lg,
+              leagueKey,
+              archivedAt: Date.now(),
+              count: transactions.length,
+              faabBidsCount: faabBids.length,
+              transactions,
+              faabBids
+            };
+            await kv.put(archiveKey, JSON.stringify(record));
+            return J({ ok: true, leagueId: lg, leagueName: record.leagueName, leagueKey, count: record.count, faabBidsCount: record.faabBidsCount, archivedAt: record.archivedAt });
+          } catch (e) {
+            return J({ error: "Archive transactions failed: " + e.message }, 502);
           }
-          const transactions = [...byKey.values()].sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0));
-          const faabBids = transactions
-            .filter((t) => t.faab_bid != null && t.faab_bid !== "")
-            .map((t) => {
-              const added = (t.players || []).filter((p) => p.type === "add" || p.destination_type === "team");
-              const dropped = (t.players || []).filter((p) => p.type === "drop");
-              return {
-                transaction_key: t.transaction_key,
-                timestamp: Number(t.timestamp) || 0,
-                date: t.timestamp ? localDate(new Date(Number(t.timestamp) * 1000)) : "",
-                faab_bid: Number(t.faab_bid),
-                added: added.map((p) => ({ name: p.name, pos: p.pos, team: p.team, team_key: p.destination_team_key || "" })),
-                dropped: dropped.map((p) => ({ name: p.name, pos: p.pos, team: p.team, team_key: p.source_team_key || "" }))
-              };
-            });
-          const record = {
-            leagueId: lg,
-            leagueName: profile.name || lg,
-            leagueKey,
-            archivedAt: Date.now(),
-            count: transactions.length,
-            faabBidsCount: faabBids.length,
-            transactions,
-            faabBids
-          };
-          await kv.put(archiveKey, JSON.stringify(record));
-          return J({ ok: true, leagueId: lg, leagueName: record.leagueName, leagueKey, count: record.count, faabBidsCount: record.faabBidsCount, archivedAt: record.archivedAt });
         }
         return J({ error: "method" }, 405);
       }

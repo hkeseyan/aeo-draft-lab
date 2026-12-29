@@ -211,7 +211,7 @@ globalThis.fetch = async (url, init) => {
     sentPayload = JSON.parse(init.body);
     return new Response(JSON.stringify({ id: 'em_1' }), { status: 200 });
   }
-  if (u.includes('/transactions;types=add,drop,trade,commish;count=100;start=0')) {
+  if (u.includes('/league/470.l.274725/transactions;types=add,drop,trade,commish;count=100;start=0')) {
     return new Response(JSON.stringify({
       fantasy_content: {
         league: [
