@@ -272,6 +272,36 @@ const effModeDay = auditSingleDayLineup({
 assert.equal(effModeDay.issues.length, 0);
 assert.match(effModeDay.advisories[0].message, /\[efficiency mode\]/);
 
+// 7e. Legacy NFL profiles omitting `sport` (fantastic-auction, aeok-auction, corrupt-commish)
+// must still normalize W/R/T -> FLEX and Q/W/R/T -> SUPERFLEX on BOTH expected and actual sides.
+const legacyAeokNoSport = auditSingleDayLineup({
+  date: '2026-12-28',
+  roster: [
+    { player_key: 'q1', name: 'QB1', pos: 'QB', team: 'BUF', roster_slot: 'QB', injury_status: '' },
+    { player_key: 'r1', name: 'RB1', pos: 'RB', team: 'DET', roster_slot: 'RB', injury_status: '' },
+    { player_key: 'r2', name: 'RB2', pos: 'RB', team: 'PHI', roster_slot: 'RB', injury_status: '' },
+    { player_key: 'w1', name: 'WR1', pos: 'WR', team: 'MIN', roster_slot: 'WR', injury_status: '' },
+    { player_key: 'w2', name: 'WR2', pos: 'WR', team: 'CIN', roster_slot: 'WR', injury_status: '' },
+    { player_key: 't1', name: 'TE1', pos: 'TE', team: 'KC', roster_slot: 'TE', injury_status: '' },
+    { player_key: 'f1', name: 'Flex1', pos: 'WR', team: 'GB', roster_slot: 'W/R/T', injury_status: '' },
+    { player_key: 'f2', name: 'Flex2', pos: 'RB', team: 'LAR', roster_slot: 'W/R/T', injury_status: '' },
+    { player_key: 'sf', name: 'SuperflexQB', pos: 'QB', team: 'BAL', roster_slot: 'Q/W/R/T', injury_status: '' },
+    { player_key: 'b1', name: 'BenchWR', pos: 'WR', team: 'TB', roster_slot: 'BN', injury_status: '' },
+  ],
+  profile: { id: 'aeok-auction', name: 'AEOK Auction League', starters: { QB: 1, RB: 2, WR: 2, TE: 1, FLEX: 2, SUPERFLEX: 1 } }, // intentionally no `sport` field!
+  settingsRosterPositions: [
+    { position: 'QB', count: 1, isStarting: true },
+    { position: 'RB', count: 2, isStarting: true },
+    { position: 'WR', count: 2, isStarting: true },
+    { position: 'TE', count: 1, isStarting: true },
+    { position: 'W/R/T', count: 2, isStarting: true },
+    { position: 'Q/W/R/T', count: 1, isStarting: true },
+    { position: 'BN', count: 9, isStarting: false },
+  ],
+  currentWeek: 17,
+});
+assert.equal(legacyAeokNoSport.issues.length, 0, 'legacy NFL profiles without explicit sport must match W/R/T and Q/W/R/T with zero false positives');
+
 // 8. NHL daily audit with team aliases (LA -> LAK, TB -> TBL).
 const nhlAudit = auditSingleDayLineup({
   date: '2026-12-27',

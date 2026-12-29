@@ -83,14 +83,14 @@ export function slotAcceptsPlayer(slotKey, player, sport = 'nba') {
   return false;
 }
 
-export function normalizeSlotKey(slotKey, sport = 'nba') {
+export function normalizeSlotKey(slotKey, sport = 'nfl') {
   const slot = String(slotKey || '').trim().toUpperCase();
   if (!slot) return '';
-  if (sport === 'nfl') {
-    if (slot === 'W/R/T' || slot === 'REC_FLEX') return 'FLEX';
-    if (slot === 'Q/W/R/T' || slot === 'OP' || slot === 'SUPER_FLEX') return 'SUPERFLEX';
-    if (slot === 'DEF') return 'DST';
-  }
+  // Football-only Yahoo/Sleeper slot tokens never collide with NBA/NHL slots,
+  // so normalize them unconditionally even when legacy NFL profiles omit `sport`.
+  if (slot === 'W/R/T' || slot === 'REC_FLEX') return 'FLEX';
+  if (slot === 'Q/W/R/T' || slot === 'OP' || slot === 'SUPER_FLEX') return 'SUPERFLEX';
+  if (slot === 'DEF') return 'DST';
   if (sport === 'nba' || sport === 'nhl') {
     if (slot === 'UT') return 'UTIL';
   }
@@ -124,7 +124,7 @@ export function starterCountsFromSettings(rosterPositions, sport = 'nfl') {
 }
 
 export function expectedStarterCounts(profile, settingsRosterPositions = null) {
-  const sport = profile?.sport || 'nba';
+  const sport = profile?.sport || 'nfl';
   const fromSettings = starterCountsFromSettings(settingsRosterPositions, sport);
   if (fromSettings) return fromSettings;
   const starters = profile?.starters || {};
