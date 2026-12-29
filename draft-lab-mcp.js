@@ -252,6 +252,7 @@ async function oauthAuthorize(req, env, kv, origin, deps) {
       scopeAllowed(params.scope, ANALYSIS_SCOPE) ? "league snapshots, category gaps, trade partners and auction reviews" : ""
     ].filter(Boolean).join(", ");
     const clientLabel = escapeHtml(params.clientName || "MCP client");
+    const redirectOrigin = new URL(params.redirectUri).origin;
     return html("<!doctype html><html><head><meta charset='utf-8'><title>Authorize Draft Lab</title></head><body>" +
       "<h2>Connect AEO Draft Lab to " + clientLabel + "?</h2><p>Signed in as " + escapeHtml(me.email || me.name || "Draft Lab administrator") + ".</p>" +
       "<p>This grants " + clientLabel + " <strong>read-only access to " + escapeHtml(accessDescription) + "</strong> in connected Draft Lab leagues.</p>" +
@@ -259,7 +260,10 @@ async function oauthAuthorize(req, env, kv, origin, deps) {
       "<form method='post' action='/oauth/authorize'><input type='hidden' name='consent' value='" + consent + "'>" +
       "<button type='submit' name='decision' value='approve'>Authorize read-only access</button> " +
       "<button type='submit' name='decision' value='deny'>Cancel</button></form></body></html>",
-      200, { "Set-Cookie": setCookie(CONSENT_COOKIE, consent, 600, "Strict") });
+      200, {
+        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' " + redirectOrigin + "; base-uri 'none'; frame-ancestors 'none'",
+        "Set-Cookie": setCookie(CONSENT_COOKIE, consent, 600, "Strict")
+      });
   }
   if (req.method !== "POST") return OAuthError("method_not_allowed", 405);
   const requestOrigin = req.headers.get("origin");
