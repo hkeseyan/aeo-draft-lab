@@ -7,8 +7,38 @@
 import { sha256Hex } from './coverage-ledger.js';
 
 export const BRIEF_INDEX_KEY = 'briefIndex';
+export const BRIEF_EMAIL_CONFIG_KEY = 'briefingEmailConfig';
 export const briefKey = (date) => `brief:${date}`;
 export const MAX_SAVED_BRIEFINGS = 30;
+
+export function briefingEmailHtml(briefing, dashboardUrl = 'https://aeo-draft-lab.hkeseyan.workers.dev/?league=yahoo-exhibit-10#inseason/coverage') {
+  const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const c = briefing?.coverage?.counts || {};
+  const listSection = (title, items) => {
+    if (!items.length) return '';
+    return `<h3 style="margin:14px 0 6px;font-size:14px">${esc(title)} (${items.length})</h3><ul style="margin:0;padding-left:18px;font-size:13px">${items.map((x) => `<li style="margin-bottom:4px">${esc(x)}</li>`).join('')}</ul>`;
+  };
+  const actions = (briefing?.actionItems || []).map((a) => `${a.leagueName}: ${a.message}`);
+  const waivers = (briefing?.waiverOutcomes || []).slice(0, 12).map((w) => {
+    const adds = (w.added || []).map((p) => p.name).join(', ') || 'none';
+    const drops = (w.dropped || []).map((p) => p.name).join(', ');
+    const bid = w.faab_bid != null ? ` ($${w.faab_bid})` : '';
+    return `${w.leagueName}${w.mine ? ' [YOU]' : ''}: +${adds}${bid}${drops ? ` / -${drops}` : ''}`;
+  });
+  const drops = (briefing?.newlyDropped || []).slice(0, 12).map((d) => `${d.leagueName}: ${d.name}${d.pos ? ` (${d.pos})` : ''}${d.team ? ` ${d.team}` : ''}`);
+  const advs = (briefing?.advisories || []).slice(0, 10).map((a) => `${a.leagueName}: ${a.message}`);
+  const gaps = (briefing?.uncertainty || []).slice(0, 8).map((u) => `${u.leagueName} [${u.status}]: ${(u.reasons || [])[0] || 'Check coverage details.'}`);
+  return `<div style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;max-width:680px;color:#111;line-height:1.45">
+    <h2 style="margin:0 0 8px">AEO Draft Lab — Daily Fantasy Briefing</h2>
+    <p style="margin:0 0 10px;font-size:13px;color:#444">Coverage (${briefing?.coverage?.total || 0} leagues): <b>${c.VERIFIED_SAFE || 0}</b> verified safe · <b>${c.ACTION_REQUIRED || 0}</b> action required · <b>${c.PARTIAL || 0}</b> partial · <b>${c.UNVERIFIED || 0}</b> unverified · <b>${c.ERROR || 0}</b> error.</p>
+    ${actions.length ? listSection('Action required', actions) : '<p style="font-size:13px;color:#166534"><b>Action required:</b> none flagged across verified leagues.</p>'}
+    ${listSection('Recent waiver outcomes', waivers)}
+    ${listSection('Newly dropped watchlist', drops)}
+    ${listSection('Advisories', advs)}
+    ${listSection('Coverage gaps / uncertainty', gaps)}
+    <p style="margin-top:16px;font-size:12px"><a href="${esc(dashboardUrl)}">Open Safety &amp; Coverage in AEO Draft Lab</a></p>
+  </div>`;
+}
 
 export async function briefContentHash(brief) {
   const { generatedAt, contentHash, textSummary, ...rest } = brief || {};
