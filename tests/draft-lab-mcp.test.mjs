@@ -271,4 +271,82 @@ assert.match((await res.json()).result.structuredContent.textSummary, /Fantasy b
 res = await handleDraftLabMcp(extRpc("tools/call", { name: "get_trade_partners", arguments: { league: "game-of-zones-2026", topN: 3 } }, 64), env, new URL(origin + "/mcp"), extDeps);
 assert.equal((await res.json()).result.structuredContent.topN, 3);
 
-console.log("Draft Lab MCP OAuth, independent trade/roster/coverage/analysis consent, read-only tool and security tests passed.");
+// Multi-client OAuth: RFC 7591 Dynamic Client Registration (Claude, Gemini, localhost Antigravity)
+// + default scopes/resource when omitted, while untrusted redirect hosts remain strictly blocked.
+assert.equal(meta.registration_endpoint, origin + "/oauth/register");
+const badReg = await invoke("/oauth/register", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ client_name: "Evil", redirect_uris: ["https://evil.example/cb"] })
+});
+assert.equal(badReg.status, 400, "untrusted redirect_uri must be rejected at registration");
+
+const claudeReg = await invoke("/oauth/register", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ client_name: "Claude", redirect_uris: ["https://claude.ai/api/mcp/auth_callback"] })
+});
+assert.equal(claudeReg.status, 201);
+const claudeClient = await claudeReg.json();
+assert.match(claudeClient.client_id, /^dcr_[a-f0-9]{32}$/);
+
+// Authorize with omitted scope & omitted resource (common in Claude/Gemini/Antigravity) -> defaults cleanly!
+const claudeAuthParams = new URLSearchParams({
+  client_id: claudeClient.client_id,
+  redirect_uri: "https://claude.ai/api/mcp/auth_callback",
+  response_type: "code",
+  code_challenge: challenge,
+  code_challenge_method: "S256",
+  state: "claude-st"
+});
+let claudeAuth = await invoke("/oauth/authorize?" + claudeAuthParams, {}, extDeps);
+assert.equal(claudeAuth.status, 200);
+const claudeHtml = await claudeAuth.clone().text();
+assert.ok(claudeHtml.includes("Connect AEO Draft Lab to Claude?"));
+const claudeCookie = claudeAuth.headers.get("set-cookie").split(";")[0];
+const claudeConsent = /name='consent' value='([a-f0-9]+)'/.exec(claudeHtml)?.[1];
+claudeAuth = await invoke("/oauth/authorize", {
+  method: "POST",
+  headers: { cookie: claudeCookie, "Content-Type": "application/x-www-form-urlencoded", Origin: origin },
+  body: new URLSearchParams({ consent: claudeConsent, decision: "approve" })
+}, extDeps);
+assert.equal(claudeAuth.status, 302);
+const claudeCode = new URL(claudeAuth.headers.get("location")).searchParams.get("code");
+const claudeTokRes = await invoke("/oauth/token", {
+  method: "POST",
+  body: new URLSearchParams({
+    grant_type: "authorization_code",
+    client_id: claudeClient.client_id,
+    redirect_uri: "https://claude.ai/api/mcp/auth_callback",
+    code: claudeCode,
+    code_verifier: verifier
+  })
+}, extDeps);
+assert.equal(claudeTokRes.status, 200);
+const claudeTok = await claudeTokRes.json();
+assert.equal(claudeTok.scope, "trades:read rosters:read coverage:read analysis:read");
+const claudeRpc = new Request(origin + "/mcp", {
+  method: "POST",
+  headers: { Authorization: "Bearer " + claudeTok.access_token, "Content-Type": "application/json" },
+  body: JSON.stringify({ jsonrpc: "2.0", method: "tools/list", id: 70 })
+});
+const claudeTools = (await (await handleDraftLabMcp(claudeRpc, env, new URL(origin + "/mcp"), extDeps)).json()).result.tools;
+assert.equal(claudeTools.length, 9, "default multi-client consent grants all 9 read-only tools");
+
+// Loopback registration (Antigravity / local desktop MCP) & Gemini trusted host metadata document work too.
+const localReg = await invoke("/oauth/register", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ client_name: "Antigravity", redirect_uris: ["http://127.0.0.1:43123/oauth/callback"] })
+});
+assert.equal(localReg.status, 201);
+const geminiMetaAuth = await invoke("/oauth/authorize?" + new URLSearchParams({
+  client_id: "https://gemini.google.com/oauth/client.json",
+  redirect_uri: "https://gemini.google.com/mcp/oauth/callback",
+  response_type: "code",
+  code_challenge: challenge,
+  code_challenge_method: "S256"
+}), {}, extDeps);
+assert.equal(geminiMetaAuth.status, 200);
+
+console.log("Draft Lab MCP OAuth, multi-client DCR (ChatGPT/Claude/Gemini/Antigravity), independent consent, read-only tool and security tests passed.");

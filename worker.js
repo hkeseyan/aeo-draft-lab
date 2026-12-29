@@ -11,7 +11,7 @@ import { buildFootballCopy } from './football-copies.js';
 import { playerAvailability } from './player-status.js';
 import { handleDraftLabMcp, readMcpReturn, clearMcpReturnCookie } from './draft-lab-mcp.js';
 import { PlayerPools, SportConfig, AuctionReview, CategoryGaps, RotoForecast, TradePartners, loadSportPool, buildServerRotoInput, projectServerRoto } from './roto-server.js';
-import { BRIEF_INDEX_KEY, MAX_SAVED_BRIEFINGS, briefContentHash, briefKey, buildDailyBriefing } from './daily-briefing.js';
+import { BRIEF_EMAIL_CONFIG_KEY, BRIEF_INDEX_KEY, MAX_SAVED_BRIEFINGS, briefContentHash, briefKey, briefingEmailHtml, buildDailyBriefing } from './daily-briefing.js';
 import { detectOpinionTriggers, opinionsKey, upsertOpinion } from './player-opinions.js';
 import {
   COVERAGE_STATUS,
@@ -2338,7 +2338,22 @@ async function runScheduledLeagueRefresh(env) {
     }
   }
   try {
-    await persistDailyBriefing(kv);
+    const saved = await persistDailyBriefing(kv);
+    const emailCfg = await kv.get(BRIEF_EMAIL_CONFIG_KEY, { type: "json" });
+    if (emailCfg?.enabled && emailCfg?.to && saved?.briefing) {
+      const nowDate = new Date();
+      const todayPt = localDate(nowDate);
+      const hourPt = Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", hour: "numeric", hourCycle: "h23" }).format(nowDate));
+      const targetHour = Number.isFinite(Number(emailCfg.hourPt)) ? Number(emailCfg.hourPt) : 8;
+      if (hourPt >= targetHour && emailCfg.lastSentDate !== todayPt) {
+        const actions = (saved.briefing.actionItems || []).length;
+        const subject = `AEO Draft Lab Briefing (${todayPt})${actions ? ` — ${actions} action item${actions === 1 ? "" : "s"}` : " — all clear"}`;
+        const sent = await sendEmail(env, emailCfg.to, { subject, html: briefingEmailHtml(saved.briefing) });
+        if (sent.sent) {
+          await kv.put(BRIEF_EMAIL_CONFIG_KEY, JSON.stringify({ ...emailCfg, lastSentDate: todayPt, lastSentAt: Date.now() }));
+        }
+      }
+    }
   } catch (e) {
     console.error({ event: "daily_briefing_persist_failed", error: e.message });
   }
@@ -3927,6 +3942,108 @@ var worker_default = {
         const lineupAudit = await kv.get(lineupAuditKey(lg), { type: "json" });
         const { entry } = await updateCoverageLedger(kv, profile, { snapshot, irState, settingsRecord: updated, transactionScan: txnScan, lineupAudit });
         return J({ ok: true, coverage: entry });
+      }
+      if (path === "/api/inseason/briefing/email-config") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method === "GET") {
+          const cfg = await kv.get(BRIEF_EMAIL_CONFIG_KEY, { type: "json" }) || { enabled: false, to: "", hourPt: 8, lastSentDate: null, lastSentAt: null };
+          return J({ ...cfg, emailConfigured: Boolean(env.RESEND_API_KEY && env.FAAB_REPORT_FROM) });
+        }
+        if (request.method === "POST") {
+          let b;
+          try { b = await request.json(); } catch { return J({ error: "bad json" }, 400); }
+          const existing = await kv.get(BRIEF_EMAIL_CONFIG_KEY, { type: "json" }) || {};
+          const to = String(b?.to ?? existing.to ?? "").trim();
+          const enabled = b?.enabled === true;
+          if (enabled && !to) return J({ error: "Recipient email address (to) is required when enabling email briefings." }, 400);
+          const hourPt = Number.isFinite(Number(b?.hourPt)) ? Math.max(0, Math.min(23, Math.floor(Number(b.hourPt)))) : (existing.hourPt ?? 8);
+          const updated = { ...existing, enabled, to, hourPt, updatedAt: Date.now() };
+          await kv.put(BRIEF_EMAIL_CONFIG_KEY, JSON.stringify(updated));
+          return J({ ok: true, config: updated, emailConfigured: Boolean(env.RESEND_API_KEY && env.FAAB_REPORT_FROM) });
+        }
+        return J({ error: "method" }, 405);
+      }
+      if (path === "/api/inseason/briefing/send-email") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "POST") return J({ error: "method" }, 405);
+        let b = {};
+        try { b = await request.json(); } catch {}
+        const cfg = await kv.get(BRIEF_EMAIL_CONFIG_KEY, { type: "json" }) || {};
+        const to = String(b?.to || cfg.to || "").trim();
+        if (!to) return J({ error: "Recipient email address (to) is required." }, 400);
+        const { briefing, date } = await persistDailyBriefing(kv);
+        const actions = (briefing.actionItems || []).length;
+        const subject = `AEO Draft Lab Briefing (${date})${actions ? ` — ${actions} action item${actions === 1 ? "" : "s"}` : " — all clear"}`;
+        const sent = await sendEmail(env, to, { subject, html: briefingEmailHtml(briefing) });
+        if (!sent.sent) return J({ ok: false, reason: sent.reason }, 502);
+        return J({ ok: true, date, subject, actionCount: actions });
+      }
+      if (path === "/api/inseason/archive-transactions") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        const archiveKey = `transactionArchive:${lg}`;
+        if (request.method === "GET") {
+          const archived = await kv.get(archiveKey, { type: "json" });
+          if (!archived) return J({ leagueId: lg, archived: false, count: 0, faabBidsCount: 0, transactions: [], faabBids: [] });
+          return J({ archived: true, ...archived });
+        }
+        if (request.method === "POST") {
+          const profile = await kv.get(leagueProfileKey(lg), { type: "json" });
+          if (!profile || (!profile.yahooLeagueKey && !profile.yahooLeagueId)) {
+            return J({ error: "Yahoo league profile not found." }, 404);
+          }
+          const token = await getYahooAccessToken(env, kv, url);
+          const { leagueKey } = await resolveYahooLeagueKey(token, profile);
+          const byKey = new Map();
+          const existingArchive = await kv.get(archiveKey, { type: "json" });
+          for (const prev of existingArchive?.transactions || []) {
+            if (prev?.transaction_key) byKey.set(prev.transaction_key, prev);
+          }
+          for (let page = 0; page < 10; page += 1) {
+            const start = page * 100;
+            const raw = await yahooJson(token, `league/${leagueKey}/transactions;types=add,drop,trade,commish;count=100;start=${start}`);
+            const rows = yahooTransactionRows(raw);
+            if (!rows.length) break;
+            let addedThisPage = 0;
+            for (const row of rows) {
+              if (row?.transaction_key && !byKey.has(row.transaction_key)) {
+                byKey.set(row.transaction_key, row);
+                addedThisPage += 1;
+              }
+            }
+            if (rows.length < 100 || addedThisPage === 0) break;
+          }
+          const transactions = [...byKey.values()].sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0));
+          const faabBids = transactions
+            .filter((t) => t.faab_bid != null && t.faab_bid !== "")
+            .map((t) => {
+              const added = (t.players || []).filter((p) => p.type === "add" || p.destination_type === "team");
+              const dropped = (t.players || []).filter((p) => p.type === "drop");
+              return {
+                transaction_key: t.transaction_key,
+                timestamp: Number(t.timestamp) || 0,
+                date: t.timestamp ? localDate(new Date(Number(t.timestamp) * 1000)) : "",
+                faab_bid: Number(t.faab_bid),
+                added: added.map((p) => ({ name: p.name, pos: p.pos, team: p.team, team_key: p.destination_team_key || "" })),
+                dropped: dropped.map((p) => ({ name: p.name, pos: p.pos, team: p.team, team_key: p.source_team_key || "" }))
+              };
+            });
+          const record = {
+            leagueId: lg,
+            leagueName: profile.name || lg,
+            leagueKey,
+            archivedAt: Date.now(),
+            count: transactions.length,
+            faabBidsCount: faabBids.length,
+            transactions,
+            faabBids
+          };
+          await kv.put(archiveKey, JSON.stringify(record));
+          return J({ ok: true, leagueId: lg, leagueName: record.leagueName, leagueKey, count: record.count, faabBidsCount: record.faabBidsCount, archivedAt: record.archivedAt });
+        }
+        return J({ error: "method" }, 405);
       }
       if (path === "/api/inseason/coverage/lineup-mode") {
         const denied = requireAdmin();

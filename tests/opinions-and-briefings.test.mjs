@@ -185,4 +185,83 @@ assert.equal((await byDate.json()).date, save1.date);
 assert.equal((await worker.fetch(new Request('https://example.test/api/inseason/briefings?date=not-a-date', { headers: auth }), env)).status, 400);
 assert.equal((await worker.fetch(new Request('https://example.test/api/inseason/briefings?date=2025-01-01', { headers: auth }), env)).status, 404);
 
-console.log('Versioned player opinions, catalyst reassessment triggers, and scheduled brief:<date> persistence passed.');
+// Consolidated daily email config & test send (admin-only, opt-in).
+const cfgGet = await (await worker.fetch(new Request('https://example.test/api/inseason/briefing/email-config', { headers: auth }), env)).json();
+assert.equal(cfgGet.enabled, false);
+const cfgBad = await worker.fetch(new Request('https://example.test/api/inseason/briefing/email-config', {
+  method: 'POST',
+  headers: { ...auth, 'Content-Type': 'application/json' },
+  body: JSON.stringify({ enabled: true, to: '' }),
+}), env);
+assert.equal(cfgBad.status, 400, 'enabling email briefing without recipient must fail');
+const cfgOk = await (await worker.fetch(new Request('https://example.test/api/inseason/briefing/email-config', {
+  method: 'POST',
+  headers: { ...auth, 'Content-Type': 'application/json' },
+  body: JSON.stringify({ enabled: true, to: 'owner@example.test', hourPt: 8 }),
+}), env)).json();
+assert.equal(cfgOk.ok, true);
+assert.equal(cfgOk.config.hourPt, 8);
+
+// Mock Resend + Yahoo transactions archive endpoint.
+const origFetch2 = globalThis.fetch;
+let sentPayload = null;
+globalThis.fetch = async (url, init) => {
+  const u = String(url);
+  if (u === 'https://api.resend.com/emails') {
+    sentPayload = JSON.parse(init.body);
+    return new Response(JSON.stringify({ id: 'em_1' }), { status: 200 });
+  }
+  if (u.includes('/transactions;types=add,drop,trade,commish;count=100;start=0')) {
+    return new Response(JSON.stringify({
+      fantasy_content: {
+        league: [
+          { league_key: '470.l.274725' },
+          {
+            transactions: {
+              0: {
+                transaction: [
+                  { transaction_key: '470.l.274725.tr.10', type: 'add/drop', status: 'successful', timestamp: '1795000000', faab_bid: '42' },
+                  {
+                    players: {
+                      0: { player: [[{ player_key: '470.p.1' }, { name: { full: 'Archived RB' } }, { display_position: 'RB' }, { editorial_team_abbr: 'SF' }], { transaction_data: [{ type: 'add', destination_type: 'team', destination_team_key: '470.l.274725.t.1' }] }] },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      },
+    }), { status: 200 });
+  }
+  throw new Error('Unexpected fetch: ' + u);
+};
+try {
+  const emailEnv = { ...env, RESEND_API_KEY: 'rk_test', FAAB_REPORT_FROM: 'alerts@example.test' };
+  const sendRes = await worker.fetch(new Request('https://example.test/api/inseason/briefing/send-email', {
+    method: 'POST',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  }), emailEnv);
+  assert.equal(sendRes.status, 200);
+  assert.ok(sentPayload && sentPayload.to[0] === 'owner@example.test');
+  assert.match(sentPayload.html, /AEO Draft Lab — Daily Fantasy Briefing/);
+
+  await kv.put('yahooAuth:default', JSON.stringify({ access_token: 'tok', expires_at: Date.now() + 3600_000 }));
+  await kv.put('league:off-with-their-heads', JSON.stringify({ id: 'off-with-their-heads', name: 'Off with their Heads', yahooLeagueKey: '470.l.274725', leagueType: 'guillotine' }));
+  const archPost = await worker.fetch(new Request('https://example.test/api/inseason/archive-transactions?league=off-with-their-heads', {
+    method: 'POST',
+    headers: auth,
+  }), emailEnv);
+  assert.equal(archPost.status, 200);
+  const arch = await archPost.json();
+  assert.equal(arch.count, 1);
+  assert.equal(arch.faabBidsCount, 1);
+  const archGet = await (await worker.fetch(new Request('https://example.test/api/inseason/archive-transactions?league=off-with-their-heads', { headers: auth }), emailEnv)).json();
+  assert.equal(archGet.archived, true);
+  assert.equal(archGet.faabBids[0].faab_bid, 42);
+} finally {
+  globalThis.fetch = origFetch2;
+}
+
+console.log('Versioned player opinions, catalyst reassessment triggers, scheduled brief:<date> persistence, daily briefing email, and transaction archiving passed.');
