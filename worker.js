@@ -10,6 +10,12 @@ import { INJURY_LOG_CRON, INJURY_LOG_KEY, INJURY_LOG_SPORTS, isInjuryLogTime, ne
 import { buildFootballCopy } from './football-copies.js';
 import { playerAvailability } from './player-status.js';
 import { handleDraftLabMcp, readMcpReturn, clearMcpReturnCookie } from './draft-lab-mcp.js';
+import {
+  clearMobileReturnCookie,
+  handleMobileAuth,
+  readMobileReturn,
+  resolveMobileBearerUser
+} from './mobile-auth.js';
 import { PlayerPools, SportConfig, AuctionReview, CategoryGaps, RotoForecast, TradePartners, loadSportPool, buildServerRotoInput, projectServerRoto } from './roto-server.js';
 import { BRIEF_EMAIL_CONFIG_KEY, BRIEF_INDEX_KEY, MAX_SAVED_BRIEFINGS, briefContentHash, briefKey, briefingEmailHtml, buildDailyBriefing } from './daily-briefing.js';
 import { detectOpinionTriggers, opinionsKey, upsertOpinion } from './player-opinions.js';
@@ -240,13 +246,20 @@ function setCookie(name, value, maxAgeSeconds) {
   return `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAgeSeconds}`;
 }
 __name(setCookie, "setCookie");
-async function currentUser(request, env, kv) {
+async function cookieUser(request, env, kv) {
   if (!ACCOUNTS_ON(env)) return { id: "owner", name: "Owner", admin: true, accountsOff: true };
   const raw = readCookie(request, SESSION_COOKIE);
   if (!raw) return null;
   const uid = await verifySession(env, raw);
   if (!uid) return null;
   return await kv.get(userKey(uid), { type: "json" }) || null;
+}
+__name(cookieUser, "cookieUser");
+async function currentUser(request, env, kv) {
+  if (!ACCOUNTS_ON(env)) return { id: "owner", name: "Owner", admin: true, accountsOff: true };
+  const mobileUser = await resolveMobileBearerUser(request, kv);
+  if (mobileUser) return mobileUser;
+  return cookieUser(request, env, kv);
 }
 __name(currentUser, "currentUser");
 async function upsertUser(kv, profile) {
@@ -2550,6 +2563,12 @@ var worker_default = {
         getAuctionReview: (slug, topN) => toolAuctionReviewFromCache(env.MOCKS, slug, topN)
       });
     }
+    if (path.startsWith("/auth/mobile/")) {
+      return handleMobileAuth(request, env, url, {
+        accountsOn: ACCOUNTS_ON(env),
+        getCookieUser: (req) => env.MOCKS ? cookieUser(req, env, env.MOCKS) : null
+      });
+    }
     if (path === "/auth/google/start") {
       if (!ACCOUNTS_ON(env)) return new Response("Accounts aren't configured (missing GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET secrets).", { status: 500 });
       const state = crypto.randomUUID();
@@ -2598,11 +2617,12 @@ var worker_default = {
           name: payload.name || payload.email || "User",
           picture: payload.picture || ""
         });
-        const next = readMcpReturn(request);
+        const next = readMobileReturn(request) || readMcpReturn(request);
         const headers = new Headers({ Location: next });
         headers.append("Set-Cookie", setCookie(SESSION_COOKIE, await signSession(env, me.id), SESSION_DAYS * 86400));
         headers.append("Set-Cookie", setCookie(OAUTH_STATE_COOKIE, "", 0));
         headers.append("Set-Cookie", clearMcpReturnCookie());
+        headers.append("Set-Cookie", clearMobileReturnCookie());
         return new Response(null, { status: 302, headers });
       } catch (e) {
         return new Response("Google sign-in failed: " + e.message, { status: 500 });

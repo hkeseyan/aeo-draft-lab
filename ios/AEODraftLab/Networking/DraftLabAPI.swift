@@ -1,0 +1,279 @@
+import Foundation
+
+/// Typed async/await client for the read-only AEO Draft Lab Worker API.
+/// Injects opaque Keychain Bearer tokens and automatically performs a single-flight
+/// refresh-token rotation once on HTTP 401 before surfacing an authentication error.
+@MainActor
+final class DraftLabAPI {
+    private let auth: AuthManager
+    private let session: URLSession
+    private let decoder: JSONDecoder
+    private let encoder: JSONEncoder
+
+    init(auth: AuthManager, session: URLSession = .shared) {
+        self.auth = auth
+        self.session = session
+        self.decoder = JSONDecoder()
+        self.encoder = JSONEncoder()
+    }
+
+    // MARK: - In-Season Briefing & Coverage
+
+    func fetchBriefing(date: String? = nil) async throws -> DailyBriefingResponse {
+        if let date, !date.isEmpty, date != "live" {
+            return try await get(
+                path: "/api/inseason/briefings",
+                query: [URLQueryItem(name: "date", value: date)]
+            )
+        }
+        return try await get(path: "/api/inseason/briefing")
+    }
+
+    func fetchSavedBriefingsIndex() async throws -> SavedBriefingsIndexResponse {
+        try await get(path: "/api/inseason/briefings")
+    }
+
+    func fetchCoverageSummary() async throws -> CoverageSummaryResponse {
+        try await get(path: "/api/inseason/coverage")
+    }
+
+    func runLeagueLiveCheck(leagueId: String) async throws -> CoverageLeagueEntry {
+        try await get(
+            path: "/api/inseason/coverage",
+            query: [
+                URLQueryItem(name: "league", value: leagueId),
+                URLQueryItem(name: "runAudit", value: "1"),
+                URLQueryItem(name: "refreshSettings", value: "1"),
+            ]
+        )
+    }
+
+    // MARK: - Admin Coverage Controls (No Platform Writes)
+
+    func acknowledgeSettingsChange(leagueId: String) async throws -> CoverageActionResponse {
+        try await post(
+            path: "/api/inseason/coverage/ack-settings",
+            query: [URLQueryItem(name: "league", value: leagueId)],
+            body: EmptyBody()
+        )
+    }
+
+    func saveManualILRules(leagueId: String, statuses: String, note: String) async throws -> CoverageActionResponse {
+        struct Payload: Encodable {
+            let statuses: String
+            let note: String
+        }
+        return try await post(
+            path: "/api/inseason/coverage/il-rules",
+            query: [URLQueryItem(name: "league", value: leagueId)],
+            body: Payload(statuses: statuses, note: note)
+        )
+    }
+
+    func saveLineupMode(leagueId: String, efficiencyMode: Bool, ignoreIdleSwaps: Bool, note: String) async throws -> LineupModeResponse {
+        struct Payload: Encodable {
+            let efficiencyMode: Bool
+            let ignoreIdleSwaps: Bool
+            let note: String
+        }
+        return try await post(
+            path: "/api/inseason/coverage/lineup-mode",
+            query: [URLQueryItem(name: "league", value: leagueId)],
+            body: Payload(efficiencyMode: efficiencyMode, ignoreIdleSwaps: ignoreIdleSwaps, note: note)
+        )
+    }
+
+    func fetchFalseNegatives(leagueId: String) async throws -> FalseNegativesListResponse {
+        try await get(
+            path: "/api/inseason/coverage/false-negatives",
+            query: [URLQueryItem(name: "league", value: leagueId)]
+        )
+    }
+
+    func logFalseNegative(
+        leagueId: String,
+        category: String,
+        player: String,
+        description: String
+    ) async throws -> FalseNegativeCreateResponse {
+        struct Payload: Encodable {
+            let category: String
+            let player: String
+            let description: String
+        }
+        return try await post(
+            path: "/api/inseason/coverage/false-negatives",
+            query: [URLQueryItem(name: "league", value: leagueId)],
+            body: Payload(category: category, player: player, description: description)
+        )
+    }
+
+    // MARK: - Read-Only Analysis Tools
+
+    func fetchLeagueSnapshot(leagueId: String) async throws -> LeagueSnapshotToolResponse {
+        try await get(
+            path: "/api/tools/league_snapshot",
+            query: [URLQueryItem(name: "league", value: leagueId)]
+        )
+    }
+
+    func fetchCategoryGaps(leagueId: String) async throws -> CategoryGapsToolResponse {
+        try await get(
+            path: "/api/tools/category_gaps",
+            query: [URLQueryItem(name: "league", value: leagueId)]
+        )
+    }
+
+    func fetchTradePartners(leagueId: String, topN: Int = 5) async throws -> TradePartnersToolResponse {
+        try await get(
+            path: "/api/tools/trade_partners",
+            query: [
+                URLQueryItem(name: "league", value: leagueId),
+                URLQueryItem(name: "topN", value: String(topN)),
+            ]
+        )
+    }
+
+    func fetchAuctionReview(leagueId: String, topN: Int = 5) async throws -> AuctionReviewToolResponse {
+        try await get(
+            path: "/api/tools/auction_review",
+            query: [
+                URLQueryItem(name: "league", value: leagueId),
+                URLQueryItem(name: "topN", value: String(topN)),
+            ]
+        )
+    }
+
+    // MARK: - P3 Player Opinions
+
+    func fetchOpinions(sport: String) async throws -> OpinionsListResponse {
+        try await get(
+            path: "/api/opinions",
+            query: [URLQueryItem(name: "sport", value: sport)]
+        )
+    }
+
+    func saveOpinion(_ draft: OpinionDraft) async throws -> OpinionUpsertResponse {
+        struct Payload: Encodable {
+            let player: String
+            let scope: String
+            let teamContext: String
+            let stance: String
+            let confidence: String
+            let reasoning: String
+            let excluded: Bool
+            let source: String
+        }
+        return try await post(
+            path: "/api/opinions",
+            query: [URLQueryItem(name: "sport", value: draft.sport)],
+            body: Payload(
+                player: draft.player,
+                scope: draft.scope,
+                teamContext: draft.teamContext,
+                stance: draft.stance,
+                confidence: draft.confidence,
+                reasoning: draft.reasoning,
+                excluded: draft.excluded,
+                source: "ios"
+            )
+        )
+    }
+
+    // MARK: - Core Transport
+
+    private struct EmptyBody: Encodable {}
+
+    private func get<T: Decodable>(path: String, query: [URLQueryItem] = []) async throws -> T {
+        try await send(method: "GET", path: path, query: query, bodyData: nil, allowRefreshRetry: true)
+    }
+
+    private func post<B: Encodable, T: Decodable>(path: String, query: [URLQueryItem] = [], body: B) async throws -> T {
+        let data = try encoder.encode(body)
+        return try await send(method: "POST", path: path, query: query, bodyData: data, allowRefreshRetry: true)
+    }
+
+    private func send<T: Decodable>(
+        method: String,
+        path: String,
+        query: [URLQueryItem],
+        bodyData: Data?,
+        allowRefreshRetry: Bool
+    ) async throws -> T {
+        guard let token = auth.currentAccessToken else {
+            throw DraftLabAPIError.unauthenticated
+        }
+
+        var components = URLComponents(url: auth.baseURL, resolvingAgainstBaseURL: false)
+        components?.path = path
+        if !query.isEmpty {
+            components?.queryItems = query
+        }
+        guard let url = components?.url else {
+            throw DraftLabAPIError.invalidURL
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.timeoutInterval = 30
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let bodyData {
+            request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+            request.httpBody = bodyData
+        }
+
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw DraftLabAPIError.network("Unexpected server response.")
+        }
+
+        if http.statusCode == 401 && allowRefreshRetry {
+            if await auth.refreshAccessToken() != nil {
+                return try await send(
+                    method: method,
+                    path: path,
+                    query: query,
+                    bodyData: bodyData,
+                    allowRefreshRetry: false
+                )
+            }
+            throw DraftLabAPIError.unauthenticated
+        }
+
+        guard (200..<300).contains(http.statusCode) else {
+            let message = (try? decoder.decode(APIErrorBody.self, from: data))?.error
+                ?? "Request failed (HTTP \(http.statusCode))."
+            throw DraftLabAPIError.server(http.statusCode, message)
+        }
+
+        do {
+            return try decoder.decode(T.self, from: data)
+        } catch {
+            throw DraftLabAPIError.decoding(error.localizedDescription)
+        }
+    }
+}
+
+enum DraftLabAPIError: LocalizedError {
+    case unauthenticated
+    case invalidURL
+    case network(String)
+    case server(Int, String)
+    case decoding(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .unauthenticated:
+            return "Your session expired. Sign in again to continue."
+        case .invalidURL:
+            return "Could not construct API request URL."
+        case .network(let msg):
+            return msg
+        case .server(_, let msg):
+            return msg
+        case .decoding(let msg):
+            return "Response format mismatch: \(msg)"
+        }
+    }
+}

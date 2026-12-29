@@ -11,3 +11,10 @@ node_modules/
 # the zero-byte file directly (`find .git -iname "Icon*" -type f -size 0 -delete`).
 Icon?
 Icon
+
+# Xcode / iOS generated artifacts (project.yml is the source of truth)
+ios/AEODraftLab.xcodeproj/
+ios/build/
+ios/DerivedData/
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
