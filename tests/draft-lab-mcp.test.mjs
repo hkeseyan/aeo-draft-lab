@@ -50,6 +50,7 @@ assert.equal((await res.json()).resource, origin + "/mcp");
 res = await invoke("/.well-known/oauth-authorization-server");
 const meta = await res.json();
 assert.equal(meta.issuer, origin);
+assert.equal(meta.registration_endpoint, origin + "/oauth/register");
 assert.deepEqual(meta.code_challenge_methods_supported, ["S256"]);
 assert.equal(meta.client_id_metadata_document_supported, true);
 assert.ok(meta.authorization_response_iss_parameter_supported);
@@ -271,4 +272,105 @@ assert.match((await res.json()).result.structuredContent.textSummary, /Fantasy b
 res = await handleDraftLabMcp(extRpc("tools/call", { name: "get_trade_partners", arguments: { league: "game-of-zones-2026", topN: 3 } }, 64), env, new URL(origin + "/mcp"), extDeps);
 assert.equal((await res.json()).result.structuredContent.topN, 3);
 
-console.log("Draft Lab MCP OAuth, independent trade/roster/coverage/analysis consent, read-only tool and security tests passed.");
+// Dynamic Client Registration (RFC 7591) allows loopback desktop MCP clients (e.g. Antigravity)
+// while rejecting untrusted external redirect URIs.
+res = await invoke("/oauth/register", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ client_name: "Evil Client", redirect_uris: ["https://evil.example/callback"] })
+});
+assert.equal(res.status, 400, "untrusted external redirect_uri must be rejected");
+
+const dcrRedirect = "http://127.0.0.1:54321/oauth/callback";
+res = await invoke("/oauth/register", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({
+    client_name: "Antigravity",
+    redirect_uris: [dcrRedirect],
+    token_endpoint_auth_method: "none"
+  })
+});
+assert.equal(res.status, 201);
+const dcrClient = await res.json();
+assert.match(dcrClient.client_id, /^mcp_[a-f0-9]{32}$/);
+assert.deepEqual(dcrClient.redirect_uris, [dcrRedirect]);
+assert.equal(dcrClient.token_endpoint_auth_method, "none");
+
+// Dynamically registered client can authorize without explicit resource/scope (defaults to all read-only scopes).
+const dcrParams = new URLSearchParams({
+  client_id: dcrClient.client_id,
+  redirect_uri: dcrRedirect,
+  response_type: "code",
+  code_challenge: challenge,
+  code_challenge_method: "S256",
+  state: "agy-state-1"
+});
+let dcrAuth = await invoke("/oauth/authorize?" + dcrParams, {}, extDeps);
+assert.equal(dcrAuth.status, 200);
+const dcrCookie = dcrAuth.headers.get("set-cookie").split(";")[0];
+const dcrHtml = await dcrAuth.text();
+assert.ok(dcrHtml.includes("Connect AEO Draft Lab to Antigravity?"));
+const dcrConsent = /name='consent' value='([a-f0-9]+)'/.exec(dcrHtml)?.[1];
+assert.ok(dcrConsent);
+dcrAuth = await invoke("/oauth/authorize", {
+  method: "POST",
+  headers: { cookie: dcrCookie, "Content-Type": "application/x-www-form-urlencoded", Origin: origin },
+  body: new URLSearchParams({ consent: dcrConsent, decision: "approve" })
+}, extDeps);
+assert.equal(dcrAuth.status, 302);
+const dcrCb = new URL(dcrAuth.headers.get("location"));
+assert.equal(dcrCb.origin, "http://127.0.0.1:54321");
+assert.equal(dcrCb.searchParams.get("state"), "agy-state-1");
+const dcrCode = dcrCb.searchParams.get("code");
+assert.ok(dcrCode);
+
+// Another client cannot redeem a DCR authorization code.
+res = await invoke("/oauth/token", {
+  method: "POST",
+  body: new URLSearchParams({
+    grant_type: "authorization_code",
+    client_id: params.get("client_id"),
+    redirect_uri: dcrRedirect,
+    code: dcrCode,
+    resource: origin + "/mcp",
+    code_verifier: verifier
+  })
+});
+assert.equal(res.status, 400, "cross-client code redemption must fail");
+
+// Valid DCR token exchange (without resource param) succeeds and grants all read-only tools.
+res = await invoke("/oauth/token", {
+  method: "POST",
+  body: new URLSearchParams({
+    grant_type: "authorization_code",
+    client_id: dcrClient.client_id,
+    redirect_uri: dcrRedirect,
+    code: dcrCode,
+    code_verifier: verifier
+  })
+});
+assert.equal(res.status, 200);
+const dcrToken = await res.json();
+assert.equal(dcrToken.scope, "trades:read rosters:read coverage:read analysis:read");
+
+const dcrRpc = (method, p = {}, id = 70) => new Request(origin + "/mcp", {
+  method: "POST",
+  headers: { Authorization: "Bearer " + dcrToken.access_token, "Content-Type": "application/json" },
+  body: JSON.stringify({ jsonrpc: "2.0", method, params: p, id })
+});
+res = await handleDraftLabMcp(dcrRpc("tools/list"), env, new URL(origin + "/mcp"), extDeps);
+assert.equal((await res.json()).result.tools.length, 9);
+
+// DCR refresh token rotation works.
+const dcrRefresh = new URLSearchParams({
+  grant_type: "refresh_token",
+  client_id: dcrClient.client_id,
+  refresh_token: dcrToken.refresh_token
+});
+res = await invoke("/oauth/token", { method: "POST", body: dcrRefresh });
+assert.equal(res.status, 200);
+res = await invoke("/oauth/token", { method: "POST", body: dcrRefresh });
+assert.equal(res.status, 400, "DCR refresh token rotates");
+
+console.log("Draft Lab MCP OAuth, independent trade/roster/coverage/analysis consent, DCR, read-only tool and security tests passed.");
