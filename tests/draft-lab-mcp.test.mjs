@@ -77,6 +77,8 @@ res = await invoke(authPath, { headers: { "x-test-user": "ordinary" } });
 assert.equal(res.status, 403);
 res = await invoke(authPath);
 assert.equal(res.status, 200);
+assert.ok(res.headers.get("content-security-policy").includes("form-action 'self' https://chatgpt.com"),
+  "consent CSP must allow redirect origin in form-action");
 const cookie = res.headers.get("set-cookie").split(";")[0];
 const formHtml = await res.text();
 const consent = /name='consent' value='([a-f0-9]+)'/.exec(formHtml)?.[1];
@@ -308,6 +310,8 @@ const dcrParams = new URLSearchParams({
 });
 let dcrAuth = await invoke("/oauth/authorize?" + dcrParams, {}, extDeps);
 assert.equal(dcrAuth.status, 200);
+assert.ok(dcrAuth.headers.get("content-security-policy").includes("form-action 'self' http://127.0.0.1:54321"),
+  "DCR consent CSP must allow loopback redirect origin in form-action");
 const dcrCookie = dcrAuth.headers.get("set-cookie").split(";")[0];
 const dcrHtml = await dcrAuth.text();
 assert.ok(dcrHtml.includes("Connect AEO Draft Lab to Antigravity?"));
