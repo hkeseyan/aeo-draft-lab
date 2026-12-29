@@ -1,0 +1,267 @@
+import Foundation
+import Observation
+
+enum MainTab: String, Hashable, CaseIterable {
+    case today
+    case leagues
+    case opinions
+}
+
+/// Shared root application state powering Today, Leagues, League Detail, and Opinions.
+@MainActor
+@Observable
+final class AppState {
+    let auth: AuthManager
+    let api: DraftLabAPI
+
+    var selectedTab: MainTab = .today
+    var showingAccountSheet = false
+    var pendingDeepLinkLeagueId: String?
+
+    // MARK: - Today / Briefing State
+    var briefing: DailyBriefingResponse?
+    var savedBriefings: [SavedBriefingEntry] = []
+    var selectedBriefingDate: String = "live"
+    var isLoadingBriefing = false
+    var briefingError: String?
+
+    // MARK: - Leagues / Coverage State
+    var coverageSummary: CoverageSummaryResponse?
+    var isLoadingCoverage = false
+    var coverageError: String?
+    var checkingLeagueIds: Set<String> = []
+    var statusFilter: CoverageStatus?
+    var sportFilter: String = "all"
+
+    // MARK: - Opinions State
+    var opinionsSport: String = "nba"
+    var opinions: [PlayerOpinion] = []
+    var isLoadingOpinions = false
+    var opinionsError: String?
+
+    init(auth: AuthManager = AuthManager()) {
+        self.auth = auth
+        self.api = DraftLabAPI(auth: auth)
+    }
+
+    var sortedLeagues: [CoverageLeagueEntry] {
+        let all = coverageSummary?.leagues ?? []
+        return all
+            .filter { entry in
+                if let statusFilter, entry.status != statusFilter { return false }
+                if sportFilter != "all" && entry.sport.lowercased() != sportFilter { return false }
+                return true
+            }
+            .sorted { lhs, rhs in
+                if lhs.status.sortPriority != rhs.status.sortPriority {
+                    return lhs.status.sortPriority < rhs.status.sortPriority
+                }
+                if lhs.pilot != rhs.pilot {
+                    return lhs.pilot && !rhs.pilot
+                }
+                return lhs.leagueName.localizedCaseInsensitiveCompare(rhs.leagueName) == .orderedAscending
+            }
+    }
+
+    func league(for id: String) -> CoverageLeagueEntry? {
+        coverageSummary?.leagues.first(where: { $0.leagueId == id })
+    }
+
+    func loadInitialIfNeeded() async {
+        if briefing == nil && coverageSummary == nil {
+            await refreshAll()
+        }
+    }
+
+    func refreshAll() async {
+        if auth.isDemoMode {
+            briefing = SampleData.dailyBriefing
+            savedBriefings = SampleData.savedBriefings
+            coverageSummary = SampleData.coverageSummary
+            opinions = SampleData.sampleOpinions.filter { $0.sport == opinionsSport }
+            briefingError = nil
+            coverageError = nil
+            opinionsError = nil
+            return
+        }
+
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await self.loadBriefing(date: self.selectedBriefingDate) }
+            group.addTask { await self.loadCoverage() }
+            group.addTask { await self.loadSavedBriefingsIndex() }
+        }
+    }
+
+    func loadBriefing(date: String = "live") async {
+        selectedBriefingDate = date
+        if auth.isDemoMode {
+            briefing = SampleData.dailyBriefing
+            briefingError = nil
+            return
+        }
+        isLoadingBriefing = true
+        briefingError = nil
+        defer { isLoadingBriefing = false }
+
+        do {
+            briefing = try await api.fetchBriefing(date: date)
+        } catch {
+            briefingError = error.localizedDescription
+        }
+    }
+
+    func loadSavedBriefingsIndex() async {
+        if auth.isDemoMode {
+            savedBriefings = SampleData.savedBriefings
+            return
+        }
+        if let res = try? await api.fetchSavedBriefingsIndex() {
+            savedBriefings = res.entries
+        }
+    }
+
+    func loadCoverage() async {
+        if auth.isDemoMode {
+            coverageSummary = SampleData.coverageSummary
+            coverageError = nil
+            return
+        }
+        isLoadingCoverage = true
+        coverageError = nil
+        defer { isLoadingCoverage = false }
+
+        do {
+            coverageSummary = try await api.fetchCoverageSummary()
+        } catch {
+            coverageError = error.localizedDescription
+        }
+    }
+
+    @discardableResult
+    func runLiveCheck(leagueId: String) async -> CoverageLeagueEntry? {
+        if auth.isDemoMode {
+            return league(for: leagueId)
+        }
+        checkingLeagueIds.insert(leagueId)
+        defer { checkingLeagueIds.remove(leagueId) }
+
+        do {
+            let updated = try await api.runLeagueLiveCheck(leagueId: leagueId)
+            await loadCoverage()
+            await loadBriefing(date: selectedBriefingDate)
+            return updated
+        } catch {
+            coverageError = "Live check failed for \(leagueId): \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    func acknowledgeSettings(leagueId: String) async -> Bool {
+        if auth.isDemoMode { return true }
+        do {
+            _ = try await api.acknowledgeSettingsChange(leagueId: leagueId)
+            await loadCoverage()
+            await loadBriefing(date: selectedBriefingDate)
+            return true
+        } catch {
+            coverageError = error.localizedDescription
+            return false
+        }
+    }
+
+    func saveILRules(leagueId: String, statuses: String, note: String) async -> Bool {
+        if auth.isDemoMode { return true }
+        do {
+            _ = try await api.saveManualILRules(leagueId: leagueId, statuses: statuses, note: note)
+            await loadCoverage()
+            return true
+        } catch {
+            coverageError = error.localizedDescription
+            return false
+        }
+    }
+
+    func saveLineupMode(leagueId: String, efficiencyMode: Bool, ignoreIdleSwaps: Bool, note: String) async -> Bool {
+        if auth.isDemoMode { return true }
+        do {
+            _ = try await api.saveLineupMode(
+                leagueId: leagueId,
+                efficiencyMode: efficiencyMode,
+                ignoreIdleSwaps: ignoreIdleSwaps,
+                note: note
+            )
+            return true
+        } catch {
+            coverageError = error.localizedDescription
+            return false
+        }
+    }
+
+    func loadOpinions(sport: String? = nil) async {
+        let targetSport = sport ?? opinionsSport
+        opinionsSport = targetSport
+        if auth.isDemoMode {
+            opinions = SampleData.sampleOpinions.filter { $0.sport == targetSport }
+            opinionsError = nil
+            return
+        }
+        isLoadingOpinions = true
+        opinionsError = nil
+        defer { isLoadingOpinions = false }
+        do {
+            let res = try await api.fetchOpinions(sport: targetSport)
+            opinions = res.opinions.sorted { ($0.updatedAt ?? 0) > ($1.updatedAt ?? 0) }
+        } catch {
+            opinionsError = error.localizedDescription
+        }
+    }
+
+    func addOpinion(_ draft: OpinionDraft) async throws {
+        if auth.isDemoMode {
+            let created = PlayerOpinion(
+                key: "\(draft.player.lowercased())::\(draft.scope)::\(draft.teamContext)",
+                player: draft.player,
+                sport: draft.sport,
+                scope: draft.scope,
+                teamContext: draft.teamContext,
+                stance: draft.stance,
+                confidence: draft.confidence,
+                reasoning: draft.reasoning,
+                excluded: draft.excluded || draft.stance == "exclude",
+                version: 1,
+                updatedAt: Date().timeIntervalSince1970 * 1000.0,
+                createdAt: Date().timeIntervalSince1970 * 1000.0,
+                source: "ios-preview"
+            )
+            opinions.insert(created, at: 0)
+            return
+        }
+        _ = try await api.saveOpinion(draft)
+        await loadOpinions(sport: draft.sport)
+    }
+
+    func handleIncomingURL(_ url: URL) {
+        // Supports future APNs / Universal deep links such as aeodraftlab://league/<leagueId>
+        guard url.scheme == AuthManager.callbackScheme else { return }
+        if url.host == "league" {
+            let id = url.pathComponents.dropFirst().first
+            if let id, !id.isEmpty {
+                selectedTab = .leagues
+                pendingDeepLinkLeagueId = id
+            }
+        }
+    }
+
+    func clearSessionState() {
+        briefing = nil
+        savedBriefings = []
+        coverageSummary = nil
+        opinions = []
+        briefingError = nil
+        coverageError = nil
+        opinionsError = nil
+        selectedBriefingDate = "live"
+        statusFilter = nil
+        sportFilter = "all"
+    }
+}

@@ -1399,3 +1399,39 @@ coverage contract from `docs/IN_SEASON_OPERATIONS_ROADMAP.md` (`VERIFIED_SAFE`,
   catalysts (injury, depth chart, usage, role, contract, market move, or rank
   divergence above threshold) always surface reviewable exceptions via
   `POST /api/opinions/review-triggers` without auto-mutating any opinion.
+
+## Native iOS companion & mobile Bearer auth
+
+- **Mobile OAuth2 PKCE + opaque Bearer tokens (`mobile-auth.js`):**
+  - `GET /auth/mobile/start` validates `redirect_uri` (strictly allowlisted to
+    `aeodraftlab://auth/callback`), `code_challenge_method=S256`, PKCE
+    `code_challenge`, and `state`, sets an `HttpOnly; Secure; SameSite=Lax`
+    `aeo_mobile_return` cookie, and delegates sign-in to the existing
+    `/auth/google/start` → `/auth/google/callback` flow (zero Google Cloud
+    Console redirect URI changes).
+  - `GET /auth/mobile/finish` enforces fail-closed admin verification and mints
+    a single-use 120-second `dlc_...` authorization code (stored SHA-256 hashed
+    in KV `mobile:code:<hash>`).
+  - `POST /auth/mobile/token` supports `grant_type=authorization_code` (PKCE
+    S256 verified, single-use) and rotating `grant_type=refresh_token`, issuing
+    opaque Bearer access tokens (`dlm_...`, 7d TTL) and refresh tokens
+    (`dlr_...`, 90d TTL) stored SHA-256 hashed in KV (`mobile:access:<hash>`,
+    `mobile:refresh:<hash>`) with `Cache-Control: no-store` and no wildcard CORS.
+  - `POST /auth/mobile/revoke` deletes hashed access/refresh tokens on sign-out.
+  - `resolveMobileBearerUser()` resolves `Authorization: Bearer dlm_...` in
+    `currentUser()` via read-only KV lookups (zero KV writes per API call),
+    strictly isolated from MCP tokens (`mcp:access:*`) and Yahoo tokens.
+- **SwiftUI iOS companion (`ios/`):**
+  - Generated via `xcodegen` from `ios/project.yml` (`com.hkeseyan.aeodraftlab`,
+    iOS 18.0+, Swift 6, zero third-party packages; completely excluded from
+    Cloudflare `[assets] directory = "./public"`).
+  - Authenticates via `ASWebAuthenticationSession` + PKCE S256, persists opaque
+    tokens only in iOS Keychain, and auto-rotates once on HTTP 401.
+  - Strictly read-only toward Yahoo, Sleeper, and Fantrax; implements **Today**
+    (5-minute briefing, 5-state strip, grouped Action Required cards, 30-day
+    history), **Leagues** (urgency-sorted coverage with sport/status filters),
+    **League Detail & Tools** (live check, ack-settings, lineup-mode, manual IL
+    rules, false-negative logging, contextual Category Gaps / Trade Partners /
+    Auction Review), **Opinions** (P3), and an explicitly badged offline Sample
+    Preview mode.
+
