@@ -27,5 +27,18 @@ const { teams } = await res.json();
 assert.equal(teams.length, 1);
 assert.deepEqual([teams[0].name, teams[0].mine, teams[0].players.map(p => [p.name, p.pos, p.team])], ['First Team', true, [['Seattle', 'DEF', 'Sea']]]);
 assert.equal((await get('/api/yahoo/league-rosters?key=nope')).status, 400);
+// Keeper history walks back through renewed seasons, matching players by id.
+const kept = (key) => new Response(JSON.stringify({ fantasy_content: { league: [{ league_key: 'x' }, { players: { 0: player(key, 'Kept Player', 'WR', 'Min'), count: 1 } }] } }));
+globalThis.fetch = async input => {
+  const url = String(input);
+  const json = body => new Response(JSON.stringify(body));
+  if (url.includes('/metadata')) return json({ fantasy_content: { league: [{ league_key: 'x', season: url.includes('470.l.9') ? '2026' : '2025', renew: url.includes('470.l.9') ? '461_8' : '' }] } });
+  if (url.includes('/league/470.l.9/players;status=K')) return kept('470.p.2');
+  if (url.includes('/league/461.l.8/players;status=K')) return kept('461.p.2');
+  if (url.includes('/draftresults')) return json({ fantasy_content: { league: [{}, { draft_results: { 0: { draft_result: { pick: 1, round: 1, player_key: url.includes('461.l.8') ? '461.p.7' : '470.p.8', is_keeper: url.includes('461.l.8') ? '1' : '0' } }, count: 1 } }] } });
+  return new Response('unexpected ' + url, { status: 404 });
+};
+const history = await (await get('/api/yahoo/keeper-history?key=470.l.9&seasons=3')).json();
+assert.deepEqual(history.seasons.map(s => [s.key, s.season, s.keepers.sort()]), [['470.l.9', '2026', ['2']], ['461.l.8', '2025', ['2', '7']]]);
 globalThis.fetch = oldFetch;
-console.log('yahoo NFL roster route: ok');
+console.log('yahoo NFL roster and keeper-history routes: ok');

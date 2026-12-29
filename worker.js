@@ -4482,6 +4482,36 @@ var worker_default = {
           return J({ key, teams: await yahooTeamRosters(token, key, "nfl") });
         } catch (e) { return J({ error: "Yahoo roster request failed: " + e.message }, 502); }
       }
+      if (path === "/api/yahoo/keeper-history") {
+        // Who was kept in this league and the seasons before it, newest first,
+        // for leagues that limit how long a player can be kept.
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        let key = url.searchParams.get("key") || "";
+        if (!/^\d+\.l\.\d+$/.test(key)) return J({ error: "invalid Yahoo league key" }, 400);
+        const count = Math.min(5, Math.max(1, Number(url.searchParams.get("seasons")) || 3));
+        try {
+          const token = await getYahooAccessToken(env, kv, url);
+          if (!token) return J({ error: "Yahoo account not connected." }, 401);
+          const seasons = [];
+          while (key && seasons.length < count) {
+            const meta = collectYahooEntities(await yahooJson(token, `league/${key}/metadata`), "league")[0] || {};
+            const ids = new Set();
+            const add = (p) => { const m = /\.p\.(\d+)$/.exec(p.player_key || ""); if (m) ids.add(m[1]); };
+            for (let start = 0; start < 100; start += 25) {
+              const rows = yahooPlayerRows(await yahooJson(token, `league/${key}/players;status=K;start=${start};count=25`));
+              rows.forEach(add);
+              if (rows.length < 25) break;
+            }
+            collectYahooEntities(await yahooJson(token, `league/${key}/draftresults`), "draft_result").filter((p) => String(p.is_keeper || "") === "1").forEach(add);
+            seasons.push({ key, season: meta.season || "", keepers: [...ids] });
+            const prev = /^(\d+)_(\d+)$/.exec(meta.renew || "");
+            key = prev ? `${prev[1]}.l.${prev[2]}` : "";
+          }
+          return J({ seasons });
+        } catch (e) { return J({ error: "Yahoo keeper history request failed: " + e.message }, 502); }
+      }
       if (path === "/api/yahoo/draft-results") {
         const denied = requireAdmin();
         if (denied) return denied;
