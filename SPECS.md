@@ -317,9 +317,14 @@ league from its own Yahoo settings. Not yet tried against a live league.
   label from the reception and pass-TD values.
 - **Board:** current rosters (`GET /api/yahoo/league-rosters?key=`), with this
   season's drafted round or auction cost per player, else FA. A defence gets the
-  pool's full name. A league with keepers in its draft results is set to keeper;
-  keeper costs are left blank for the user. Draft order comes from Yahoo's team
-  positions, else from round one of the draft.
+  pool's full name. A league with keepers in its draft results is set to keeper.
+  Draft order comes from Yahoo's team positions, else from round one of the draft.
+- **Keeper costs (2026-12-29),** from the draft results. Snake: one round earlier;
+  a first-rounder can't be kept; undrafted costs a 10th. Auction: price + $1;
+  undrafted $2. A league Draft Lab already knows (same Yahoo id, this season or
+  last) uses its own rules, such as AEOK's $6 undrafted QB.
+- **Renewed league before its draft:** rosters and costs come from last season's
+  league, if it has the same number of teams.
 - **Pool:** the 2026 half-PPR preseason pool, not rescored to the league.
   Superflex leagues also get the AEOK superflex ADP overrides.
 - **Built-in profiles** that know only a Yahoo league id offer **Open** and

@@ -4663,7 +4663,7 @@ var worker_default = {
               .map((t) => ({ key: t.team_key, name: t.name || "", draftPosition: Number(t.draft_position) || null, mine: String(t.is_owned_by_current_login || "") === "1", ...(Number(t.auction_budget_total) ? { budget: Number(t.auction_budget_total) } : {}) }));
           } catch (teamErr) {}
           return J({ key, name: meta.name || "", teams: Number(meta.num_teams)||null, teamList: teams,
-            meta: { game_code: meta.game_code || "", season: meta.season || "", url: meta.url || "", draft_status: meta.draft_status || "", start_date: meta.start_date || "", end_date: meta.end_date || "", start_week: meta.start_week || "", end_week: meta.end_week || "" },
+            meta: { game_code: meta.game_code || "", season: meta.season || "", url: meta.url || "", draft_status: meta.draft_status || "", renew: meta.renew || "", start_date: meta.start_date || "", end_date: meta.end_date || "", start_week: meta.start_week || "", end_week: meta.end_week || "" },
             draftType: settings.draft_type || null, scoringType: settings.scoring_type || null,
             rosterPositions: settings.roster_positions || null,
             statCategories: settings.stat_categories || null,
