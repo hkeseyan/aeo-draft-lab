@@ -111,6 +111,7 @@
         <div class="row" style="gap:6px;align-items:center;flex-wrap:wrap">
           ${statusBadge(entry.status)}
           <button type="button" class="btn ghost small" data-cov-check="${esc(entry.leagueId)}">Run live check</button>
+          ${entry.platform === 'yahoo' ? `<button type="button" class="btn ghost small" data-cov-archive="${esc(entry.leagueId)}">Archive waiver history</button>` : ''}
           ${ackBtn}
         </div>
       </div>
@@ -163,6 +164,9 @@
 
     listEl.querySelectorAll('[data-cov-check]').forEach((btn) => {
       btn.onclick = () => runLeagueCheck(btn.dataset.covCheck, btn);
+    });
+    listEl.querySelectorAll('[data-cov-archive]').forEach((btn) => {
+      btn.onclick = () => archiveLeagueTransactions(btn.dataset.covArchive, btn);
     });
     listEl.querySelectorAll('[data-cov-ack]').forEach((btn) => {
       btn.onclick = () => acknowledgeSettings(btn.dataset.covAck, btn);
@@ -232,6 +236,27 @@
     } catch (e) {
       if (statusEl) statusEl.textContent = `Live check failed for ${leagueId}: ${e.message}`;
       if (btn) { btn.disabled = false; btn.textContent = 'Run live check'; }
+    }
+  }
+
+  async function archiveLeagueTransactions(leagueId, btn) {
+    const statusEl = document.getElementById('coverageStatus');
+    if (btn) { btn.disabled = true; btn.textContent = 'Archiving…'; }
+    if (statusEl) statusEl.textContent = `Archiving Yahoo waiver/transaction history for ${leagueId}…`;
+    try {
+      const r = await fetch(
+        `/api/inseason/archive-transactions?league=${encodeURIComponent(leagueId)}`,
+        { method: 'POST', headers: hdrs(true) }
+      );
+      const data = await r.json();
+      if (!r.ok) throw new Error(data?.error || `HTTP ${r.status}`);
+      if (statusEl) {
+        statusEl.textContent = `Archived ${data.leagueName || leagueId}: ${data.count || 0} transaction(s), ${data.faabBidsCount || 0} FAAB bid(s).`;
+      }
+      if (btn) { btn.disabled = false; btn.textContent = `Archived (${data.count || 0})`; }
+    } catch (e) {
+      if (statusEl) statusEl.textContent = `Archive failed for ${leagueId}: ${e.message}`;
+      if (btn) { btn.disabled = false; btn.textContent = 'Archive waiver history'; }
     }
   }
 
