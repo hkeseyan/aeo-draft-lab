@@ -18,6 +18,7 @@ import {
 } from './mobile-auth.js';
 import { PlayerPools, SportConfig, AuctionReview, CategoryGaps, RotoForecast, TradePartners, loadSportPool, buildServerRotoInput, projectServerRoto } from './roto-server.js';
 import { BRIEF_EMAIL_CONFIG_KEY, BRIEF_INDEX_KEY, MAX_SAVED_BRIEFINGS, briefContentHash, briefKey, briefingEmailHtml, buildDailyBriefing } from './daily-briefing.js';
+import { reconstructGuillotineMarket } from './guillotine-faab-history.js';
 import { detectOpinionTriggers, opinionsKey, upsertOpinion } from './player-opinions.js';
 import {
   COVERAGE_STATUS,
@@ -3999,6 +4000,19 @@ var worker_default = {
         const sent = await sendEmail(env, to, { subject, html: briefingEmailHtml(briefing) });
         if (!sent.sent) return J({ ok: false, reason: sent.reason }, 502);
         return J({ ok: true, date, subject, actionCount: actions });
+      }
+      if (path === "/api/inseason/guillotine-history") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        const seasonParam = String(url.searchParams.get("season") || "").trim();
+        const archiveKey = seasonParam ? `transactionArchive:${lg}:${seasonParam}` : `transactionArchive:${lg}`;
+        const archived = await kv.get(archiveKey, { type: "json" });
+        if (!archived) return J({ error: "No transaction archive found for this league/season. Archive it first via POST /api/inseason/archive-transactions." }, 404);
+        const profile = await kv.get(leagueProfileKey(lg), { type: "json" });
+        const startingBudget = Number(url.searchParams.get("startingBudget")) || Number(profile?.faabBudget) || 1000;
+        const initialTeams = Number(url.searchParams.get("teams")) || Number(profile?.teams) || null;
+        return J(reconstructGuillotineMarket(archived, { startingBudget, initialTeams }));
       }
       if (path === "/api/inseason/archive-transactions") {
         const denied = requireAdmin();

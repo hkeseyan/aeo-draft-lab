@@ -11,6 +11,33 @@ export const BRIEF_EMAIL_CONFIG_KEY = 'briefingEmailConfig';
 export const briefKey = (date) => `brief:${date}`;
 export const MAX_SAVED_BRIEFINGS = 30;
 
+function localDatePt(ms) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Los_Angeles',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date(ms));
+  const get = (k) => parts.find((p) => p.type === k)?.value || '';
+  return `${get('year')}-${get('month')}-${get('day')}`;
+}
+
+function shiftIsoDate(iso, days) {
+  const d = new Date(`${iso}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+export function actionUrgency(item, now = Date.now()) {
+  const today = localDatePt(now);
+  const tomorrow = shiftIsoDate(today, 1);
+  const dateMatch = item?.detail?.date || (/^(\d{4}-\d{2}-\d{2}):/.exec(String(item?.message || ''))?.[1] || '');
+  if (!dateMatch) return { tier: 0, label: 'NOW', date: null };
+  if (dateMatch <= today) return { tier: 0, label: 'TODAY', date: dateMatch };
+  if (dateMatch === tomorrow) return { tier: 1, label: 'TOMORROW', date: dateMatch };
+  return { tier: 2, label: dateMatch, date: dateMatch };
+}
+
 export function briefingEmailHtml(briefing, dashboardUrl = 'https://aeo-draft-lab.hkeseyan.workers.dev/?league=yahoo-exhibit-10#inseason/coverage') {
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const c = briefing?.coverage?.counts || {};
@@ -18,7 +45,18 @@ export function briefingEmailHtml(briefing, dashboardUrl = 'https://aeo-draft-la
     if (!items.length) return '';
     return `<h3 style="margin:14px 0 6px;font-size:14px">${esc(title)} (${items.length})</h3><ul style="margin:0;padding-left:18px;font-size:13px">${items.map((x) => `<li style="margin-bottom:4px">${esc(x)}</li>`).join('')}</ul>`;
   };
-  const actions = (briefing?.actionItems || []).map((a) => `${a.leagueName}: ${a.message}`);
+  const badgeFor = (tier, label) => {
+    const bg = tier === 0 ? '#991b1b' : (tier === 1 ? '#9a3412' : '#374151');
+    const fg = tier === 0 ? '#fee2e2' : (tier === 1 ? '#ffedd5' : '#f3f4f6');
+    return `<span style="display:inline-block;padding:1px 6px;border-radius:4px;font-size:11px;font-weight:700;background:${bg};color:${fg};margin-right:6px">${esc(label)}</span>`;
+  };
+  const actionItems = Array.isArray(briefing?.actionItems) ? briefing.actionItems : [];
+  const actionsHtml = actionItems.length
+    ? `<h3 style="margin:14px 0 6px;font-size:14px">Action required (${actionItems.length})</h3><ul style="margin:0;padding-left:18px;font-size:13px">${actionItems.map((a) => {
+        const u = a.urgencyLabel ? { tier: a.urgencyTier ?? 2, label: a.urgencyLabel } : actionUrgency(a, briefing?.generatedAt || Date.now());
+        return `<li style="margin-bottom:6px">${badgeFor(u.tier, u.label)}<b>${esc(a.leagueName)}:</b> ${esc(a.message)}</li>`;
+      }).join('')}</ul>`
+    : '<p style="font-size:13px;color:#166534"><b>Action required:</b> none flagged across verified leagues.</p>';
   const waivers = (briefing?.waiverOutcomes || []).slice(0, 12).map((w) => {
     const adds = (w.added || []).map((p) => p.name).join(', ') || 'none';
     const drops = (w.dropped || []).map((p) => p.name).join(', ');
@@ -31,7 +69,7 @@ export function briefingEmailHtml(briefing, dashboardUrl = 'https://aeo-draft-la
   return `<div style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;max-width:680px;color:#111;line-height:1.45">
     <h2 style="margin:0 0 8px">AEO Draft Lab — Daily Fantasy Briefing</h2>
     <p style="margin:0 0 10px;font-size:13px;color:#444">Coverage (${briefing?.coverage?.total || 0} leagues): <b>${c.VERIFIED_SAFE || 0}</b> verified safe · <b>${c.ACTION_REQUIRED || 0}</b> action required · <b>${c.PARTIAL || 0}</b> partial · <b>${c.UNVERIFIED || 0}</b> unverified · <b>${c.ERROR || 0}</b> error.</p>
-    ${actions.length ? listSection('Action required', actions) : '<p style="font-size:13px;color:#166534"><b>Action required:</b> none flagged across verified leagues.</p>'}
+    ${actionsHtml}
     ${listSection('Recent waiver outcomes', waivers)}
     ${listSection('Newly dropped watchlist', drops)}
     ${listSection('Advisories', advs)}
@@ -84,12 +122,16 @@ export function buildDailyBriefing({
   for (const entry of leagues) {
     const label = entry.leagueName || entry.leagueId;
     for (const issue of entry.issues || []) {
+      const urg = actionUrgency(issue, now);
       actionItems.push({
         leagueId: entry.leagueId,
         leagueName: label,
         sport: entry.sport,
         status: entry.status,
         code: issue.code || 'issue',
+        date: urg.date,
+        urgencyTier: urg.tier,
+        urgencyLabel: urg.label,
         message: issue.message,
         sourceSyncedAt: entry.lastSuccessfulReadAt || null,
       });
@@ -135,6 +177,11 @@ export function buildDailyBriefing({
     }
   }
 
+  actionItems.sort((a, b) =>
+    (a.urgencyTier ?? 2) - (b.urgencyTier ?? 2) ||
+    String(a.date || '').localeCompare(String(b.date || '')) ||
+    String(a.leagueName || '').localeCompare(String(b.leagueName || ''))
+  );
   waiverOutcomes.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
   newlyDropped.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
 
@@ -148,7 +195,7 @@ export function buildDailyBriefing({
     lines.push('');
     lines.push(`Action required (${actionItems.length}):`);
     for (const item of actionItems.slice(0, 12)) {
-      lines.push(`- ${item.leagueName}: ${item.message}`);
+      lines.push(`- [${item.urgencyLabel}] ${item.leagueName}: ${item.message}`);
     }
     if (actionItems.length > 12) lines.push(`- ...and ${actionItems.length - 12} more.`);
   } else {
