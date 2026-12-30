@@ -160,6 +160,22 @@
   .barwrap{background:var(--panel2);border-radius:5px;height:14px;overflow:hidden;min-width:70px;display:inline-block;vertical-align:middle}
   .bar{height:100%;background:var(--accent)}
   .mypick-row{display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px solid var(--line)}
+  .rchip{display:inline-block;min-width:34px;padding:1px 6px;border-radius:4px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums}
+  .kcols{display:flex;gap:4px;margin-left:auto;align-items:center}
+  .kcols>span{width:44px;text-align:center}
+  .keeper-head{color:var(--muted);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.4px}
+  table.keeper-table th,table.keeper-table td{padding:4px 3px;text-align:center}
+  table.keeper-table th{position:static}
+  table.keeper-table th:first-child,table.keeper-table td:first-child{text-align:left;white-space:normal}
+  #nextKeeperCosts{grid-template-columns:repeat(auto-fit,minmax(min(430px,100%),1fr))}
+  #nextKeeperCosts .card{overflow-x:auto}
+  @media(max-width:560px){
+    #nextKeeperCosts .card{padding:10px 8px}
+    table.keeper-table th{font-size:9px;letter-spacing:0;white-space:normal;padding:4px 1px}
+    table.keeper-table td{font-size:12px;padding:4px 1px}
+    table.keeper-table .pos{font-size:9px;min-width:0;padding:0 3px}
+    table.keeper-table .rchip{min-width:28px;padding:1px 3px}
+  }
   code{background:var(--panel2);padding:1px 5px;border-radius:4px;font-size:12px}
   .legend span{margin-right:10px;font-size:11px}
   textarea{width:100%;min-height:120px;background:var(--panel2);border:1px solid var(--line);color:var(--ink);border-radius:8px;padding:8px;font-family:ui-monospace,Menlo,monospace;font-size:12px}
@@ -529,9 +545,10 @@
       <div class="row">
         <button class="btn" id="autoKeepers">✨ Auto-assign each team's best 3 keepers (by value)</button>
         <button class="btn ghost" id="clearKeepers">Clear rival keepers</button>
-        <span class="muted small">Checked players are removed from the draft pool. <span id="teamsKeeperNote">Your 3 are locked.</span> <span id="teamsKeeperValueNote">“Value” = seed ADP round − keeper cost (needs real ADP to be exact).</span></span>
+        <span class="muted small">Checked players are removed from the draft pool. <span id="teamsKeeperNote">Your 3 are locked.</span> <span id="teamsKeeperValueNote">“Value” = cost round − the round he'd go here.</span></span>
       </div>
       <div class="small muted" style="margin-top:6px" id="keeperTally"></div>
+      <div class="small muted" id="keeperBasis" style="display:none;margin-top:6px"><label style="cursor:pointer"><input type="checkbox" id="projectKeepers"> Assume likely keepers for teams with none ticked</label> · <span id="keeperBasisNote"></span></div>
       <div style="margin-top:8px">
         <button class="btn ghost" id="nextKeeperBtn" style="display:none">Show next season's keeper costs (from Yahoo's draft)</button>
         <div class="small muted" id="nextKeeperStatus" style="margin-top:6px"></div>
@@ -862,11 +879,11 @@
       </div>
       <div class="card" id="keeperValueCard">
         <h2>Keeper cost/value</h2>
-        <p class="small muted">Every currently-kept player (yours and rivals'), cost round vs. where they'd actually go by ADP. Positive value = paying a later pick than they're worth — a bargain; negative = an overpay. Sorted best value first.</p>
+        <p class="small muted">Every currently-kept player (yours and rivals'), cost round vs. where he'd really go in this league with keepers off the board. Positive value = paying a later pick than they're worth — a bargain; negative = an overpay. Sorted best value first.</p>
         <table style="width:100%;border-collapse:collapse">
           <thead><tr class="small muted">
             <th style="text-align:left">Owner</th><th style="text-align:left">Player</th><th>Pos</th>
-            <th>Cost round</th><th>ADP round</th><th>Value</th>
+            <th>Cost</th><th>ADP</th><th>Goes</th><th>Val</th>
           </tr></thead>
           <tbody id="keeperValueTable"></tbody>
         </table>
@@ -4610,13 +4627,43 @@ function auctionPriceSourceStatus(){
 // LATER pick than his draft value = bargain. Dollar-cost (auction) keepers diff
 // against the target-value layer instead. Either way, a player we can't find is
 // null — genuinely unknown — never a fabricated number.
-function keepValue(name,cost){
+function keepValue(name,cost,goes){
   if(LEAGUE.keeperCostType==='dollar'){
     const p=findPlayer(name);
     return p ? (auctionTargetBaseValues().get(p.id)||1)-cost : null;
   }
-  const r=adpRoundOf(name);
-  return r===null ? null : cost-r;
+  const p=findPlayer(name);
+  return p ? cost-roundOfPick((goes||keeperDraftBoard(valuationKeepers().list))(p)) : null;
+}
+// "R4" for where he'd go; FA if he'd go undrafted.
+function goesText(pick){return pick==null?'FA':'R'+roundOfPick(pick);}
+// Round costs on one scale everywhere: pale yellow = round 1 (dearest), then
+// orange, red, purple, down to deep blue for the last round. Lightness only falls.
+const ROUND_STOPS=['#ffe08a','#ffb04d','#f4725c','#c5457f','#8a44a8','#4c4aa8','#27497f'];
+function roundColor(round){
+  const n=Math.max(2,LEAGUE.rounds||15), t=Math.min(1,Math.max(0,(round-1)/(n-1)))*(ROUND_STOPS.length-1);
+  const i=Math.min(ROUND_STOPS.length-2,Math.floor(t));
+  const rgb=h=>[1,3,5].map(k=>parseInt(h.slice(k,k+2),16));
+  const a=rgb(ROUND_STOPS[i]), b=rgb(ROUND_STOPS[i+1]);
+  return a.map((v,k)=>Math.round(v+(b[k]-v)*(t-i)));
+}
+function relativeLuminance(rgb){
+  const [r,g,b]=rgb.map(v=>{const c=v/255;return c<=0.03928?c/12.92:((c+0.055)/1.055)**2.4;});
+  return 0.2126*r+0.7152*g+0.0722*b;
+}
+function roundChip(round){
+  const rgb=roundColor(round), chip=document.createElement('span');
+  chip.className='rchip';chip.textContent='R'+round;
+  chip.style.background=`rgb(${rgb.join(',')})`;
+  chip.style.color=relativeLuminance(rgb)>0.19?'#10131c':'#ffffff';
+  return chip;
+}
+const keeperValClass=v=>v===null||v===undefined?'muted':v>=3?'val-good':v<=-3?'val-bad':'muted';
+// A span holding text or an element, for the keeper columns.
+function keeperCell(content,cls){
+  const cell=document.createElement('span');if(cls)cell.className=cls;
+  if(content instanceof Node)cell.appendChild(content);else cell.textContent=content;
+  return cell;
 }
 // Renders a keeper value, distinguishing "no data" from a real (possibly bad) number.
 function valText(v){ return v===null||v===undefined ? '—' : (v>0?'+':'')+v; }
@@ -4709,34 +4756,11 @@ function resetDraft(){
     render();
     return;
   }
-  // Pre-place keepers on a pick the team actually still owns.
-  //
-  // The cost round says what the keeper is *worth*, not which pick pays for him:
-  //   - pay with the least valuable pick the team holds in that round (latest
-  //     overall), so a team holding two 5ths burns the worse one;
-  //   - a team can hold several picks in one round, or none, once trades are in,
-  //     so each keeper consumes a distinct pick (`used`);
-  //   - if the cost round is gone, walk to *earlier* rounds (a 10th-round cost
-  //     falls back to a 9th, then an 8th...). Never later — that would underpay.
-  // Anything still unpaid after round 1 is surfaced rather than silently dropped.
-  const used=new Set();
-  unpayableKeepers=[];
-  const heldInRound=(slot,r)=>{
-    const out=[];
-    for(let s2=1;s2<=LEAGUE.teams;s2++){ const ov=overall(r,s2); if(ownerOf(ov)===slot) out.push(ov); }
-    return out.sort((a,b)=>b-a); // latest pick first = least valuable
-  };
-  KEEPERS.forEach(k=>{
-    const p=findPlayer(k.name); if(!p) return;
-    let paid=null;
-    for(let r=k.round; r>=1 && paid===null; r--){
-      const free=heldInRound(k.team,r).filter(ov=>!used.has(ov));
-      if(free.length) paid=free[0];
-    }
-    if(paid===null){ unpayableKeepers.push({name:k.name, team:k.team, round:k.round}); return; }
-    used.add(paid);
-    const pos=slotForOverall(paid);
-    picks.push({overall:paid, round:pos.round, slot:pos.slot, playerId:p.id, keeper:true, costRound:k.round});
+  const {paid,unpaid}=payKeepers(KEEPERS,ownerOf);
+  unpayableKeepers=unpaid;
+  paid.forEach(({k,p,pick})=>{
+    const pos=slotForOverall(pick);
+    picks.push({overall:pick, round:pos.round, slot:pos.slot, playerId:p.id, keeper:true, costRound:k.round});
     p.drafted=true;
   });
   SYNCED_KEEPERS.forEach(k=>{const p=PLAYERS.find(x=>x.id===k.playerId)||findPlayer(k.name); if(p){p.drafted=true; if(!p.keeper)p.keeper={team:k.team,round:k.round,synced:true};}});
@@ -4745,6 +4769,80 @@ function resetDraft(){
 // Keepers whose team has no pick left at or before the cost round — they can't
 // legally be paid for, so they're reported instead of quietly vanishing.
 let unpayableKeepers=[];
+// Which pick each keeper is paid with. The cost round says what a keeper is
+// worth, not which pick pays for him:
+//   - the least valuable pick the team holds in that round (latest overall),
+//     so a team holding two 5ths burns the worse one;
+//   - a team can hold several picks in a round, or none, once trades are in,
+//     so each keeper consumes a distinct pick;
+//   - if the cost round is gone, walk to *earlier* rounds, never later (that
+//     would underpay). Anything still unpaid after round 1 is reported.
+function payKeepers(keepers,pickOwner){
+  const used=new Set(), paid=[], unpaid=[];
+  const heldInRound=(slot,r)=>{
+    const out=[];
+    for(let s2=1;s2<=LEAGUE.teams;s2++){ const ov=overall(r,s2); if(pickOwner(ov)===slot) out.push(ov); }
+    return out.sort((a,b)=>b-a);
+  };
+  keepers.forEach(k=>{
+    const p=findPlayer(k.name); if(!p) return;
+    let pick=null;
+    for(let r=k.round; r>=1 && pick===null; r--){
+      const free=heldInRound(k.team,r).filter(ov=>!used.has(ov));
+      if(free.length) pick=free[0];
+    }
+    if(pick===null){ unpaid.push({name:k.name, team:k.team, round:k.round}); return; }
+    used.add(pick); paid.push({k,p,pick});
+  });
+  return {paid,unpaid};
+}
+
+// ---------- WHERE A PLAYER REALLY GOES ----------
+// With keepers off the board and their picks used up, a player ranked 70th can
+// go at pick 43. Returns player -> the overall pick he'd go at in this league if
+// he were not kept (null = he'd go undrafted), by ADP among everyone not kept.
+function keeperDraftBoard(keepers,pickOwner){
+  const {paid}=payKeepers(keepers,pickOwner||ownerOf);
+  const used=new Set(paid.map(x=>x.pick)), own=new Map(paid.map(x=>[x.p.id,x.pick]));
+  const open=[];for(let o=1;o<=totalPicks;o++)if(!used.has(o))open.push(o);
+  const gone=new Set(keepers.map(k=>(findPlayer(k.name)||{}).id));
+  const adps=PLAYERS.filter(p=>!gone.has(p.id)).map(marketAdp).sort((a,b)=>a-b);
+  return player=>{
+    const adp=marketAdp(player);let lo=0,hi=adps.length;
+    while(lo<hi){const mid=(lo+hi)>>1;if(adps[mid]<adp)lo=mid+1;else hi=mid;}
+    const mine=own.get(player.id);
+    if(mine==null)return open[lo]||null;
+    // A kept player is priced with his own pick handed back.
+    let at=0;while(at<open.length&&open[at]<mine)at++;
+    return (lo<at?open[lo]:lo===at?mine:open[lo-1])||null;
+  };
+}
+const roundOfPick=pick=>pick==null?LEAGUE.rounds+1:Math.ceil(pick/LEAGUE.teams);
+// Rivals keep their best players, so before declarations each team in `teams`
+// ([{slot, roster:[{name, round}]}]) is given up to maxKeepers positive-value
+// keepers. Two passes: the second prices them against the first's board.
+function projectKeepers(base,teams,pickOwner){
+  let extra=[];
+  for(let pass=0;pass<2;pass++){
+    const goes=keeperDraftBoard(base.concat(extra),pickOwner);
+    extra=teams.flatMap(t=>t.roster.map(r=>{
+        const p=findPlayer(r.name);if(!p)return null;
+        const pick=goes(p);return {name:r.name,team:t.slot,round:r.round,pick,val:r.round-roundOfPick(pick)};
+      }).filter(x=>x&&x.val>0).sort((a,b)=>b.val-a.val||a.pick-b.pick)
+      .slice(0,LEAGUE.maxKeepers||0).map(x=>({name:x.name,team:x.team,round:x.round})));
+  }
+  return base.concat(extra);
+}
+let PROJECT_KEEPERS=true;
+// The keepers values are measured against: those ticked or locked, plus likely
+// ones for rivals with none ticked while the league has not locked declarations.
+function valuationKeepers(){
+  const base=KEEPERS.slice();
+  if(!PROJECT_KEEPERS||leagueKeeperKeys().length||!(LEAGUE.maxKeepers>0))return {list:base,ticked:base.length,assumed:0};
+  const idle=OWNERS.filter(o=>o!==ME_OWNER&&!base.some(k=>k.team===OWNER_SLOT[o]));
+  const list=projectKeepers(base,idle.map(o=>({slot:OWNER_SLOT[o]||1,roster:effRoster(o).filter(r=>r.keeper!=null).map(r=>({name:r.player,round:r.keeper}))})));
+  return {list,ticked:base.length,assumed:list.length-base.length};
+}
 function slotForOverall(ov){const N=LEAGUE.teams;const r=Math.ceil(ov/N);const idx=ov-(r-1)*N;if(LEAGUE.draftType==='linear')return {round:r,slot:idx};const s=isForwardRound(r)?idx:(N-idx+1);return {round:r,slot:s};}
 function pickTakenAt(ov){return picks.find(p=>p.overall===ov);}
 function nextOpenPick(from){let ov=from;while(ov<=totalPicks && pickTakenAt(ov))ov++;return ov;}
@@ -6423,7 +6521,7 @@ function renderKeeperList(){
   const costLabel = LEAGUE.keeperCostType==='dollar' ? '$' : 'R';
   const pills = KEEPERS.map(k=>{
     const unpaid = unpayableKeepers.some(u=>u.name===k.name && u.team===k.team);
-    return `<span class="pill"${unpaid?' style="border-color:var(--bad);color:var(--bad)" title="This team has no pick left in R'+k.round+' or any earlier round, so this keeper can\'t be paid for"':''}>${k.name} · ${ownerLabel(k.team)} · ${costLabel}${k.round}${unpaid?' ⚠':''}</span>`;
+    return `<span class="pill"${unpaid?' style="border-color:var(--bad);color:var(--bad)" title="This team has no pick left in R'+k.round+' or any earlier round, so this keeper can\'t be paid for"':''}>${k.name} · ${ownerLabel(k.team)} · ${costLabel==='R'?roundChip(k.round).outerHTML:costLabel+k.round}${unpaid?' ⚠':''}</span>`;
   }).join('');
   // A keeper whose team traded away every pick at or before the cost round can't
   // legally be kept — say so rather than letting him quietly vanish off the board.
@@ -6442,16 +6540,18 @@ function renderKeeperValueTable(){
   card.style.display=applicable?'':'none';
   if(!applicable)return;
   const tb=el('keeperValueTable'); if(!tb)return;
-  const rows=KEEPERS.map(k=>({...k, pos:(findPlayer(k.name)||{}).pos||'', adpRound:adpRoundOf(k.name), val:keepValue(k.name,k.round)}))
+  const goes=keeperDraftBoard(valuationKeepers().list);
+  const rows=KEEPERS.map(k=>{const p=findPlayer(k.name);return {...k, pos:(p||{}).pos||'', adpRound:adpRoundOf(k.name), pick:p?goes(p):undefined, val:keepValue(k.name,k.round,goes)};})
     .sort(byValueDesc);
   tb.innerHTML=rows.map(k=>`<tr>
     <td>${ownerLabel(k.team)}</td>
     <td>${k.name}</td>
     <td style="text-align:center"><span class="pos ${k.pos}">${k.pos}</span></td>
-    <td style="text-align:center">R${k.round}</td>
+    <td style="text-align:center">${roundChip(k.round).outerHTML}</td>
     <td style="text-align:center">${k.adpRound===null?'<span class="muted" title="Not in the player pool — no ADP to compare against">—</span>':'R'+k.adpRound}</td>
+    <td style="text-align:center" ${k.pick?'title="about pick '+k.pick+'"':''}>${k.pick===undefined?'—':goesText(k.pick)}</td>
     <td style="text-align:center" class="${k.val===null?'muted':(k.val>=3?'val-good':(k.val<=-3?'val-bad':'muted'))}" ${k.val===null?'title="Not in the player pool, so there is no value to compute"':''}>${valText(k.val)}</td>
-  </tr>`).join('') || '<tr><td colspan="6" class="muted small">No keepers set yet.</td></tr>';
+  </tr>`).join('') || '<tr><td colspan="7" class="muted small">No keepers set yet.</td></tr>';
 }
 
 // ---------- TEAMS & KEEPERS ----------
@@ -6495,13 +6595,15 @@ function renderTeams(){
   if(LEAGUE.leagueType==='dynasty'){ renderTeamsDynasty(); return; }
   const isAuction=LEAGUE.keeperCostType==='dollar';
   const baseVals=isAuction?auctionTargetBaseValues():null;
+  const valuation=isAuction?null:valuationKeepers(), goes=isAuction?null:keeperDraftBoard(valuation.list);
+  renderKeeperBasis(valuation);
   const tally=[];
   OWNERS.forEach(owner=>{
     const isMe=owner===ME_OWNER, roster=effRoster(owner);
     const eligible=roster.filter(r=>r.keeper!=null).map(r=>{
       const p=findPlayer(r.player);
-      const val=isAuction ? (p?(baseVals.get(p.id)||1)-r.keeper:null) : keepValue(r.player,r.keeper);
-      return {...r, pos:(p||{}).pos||'', val};
+      const val=isAuction ? (p?(baseVals.get(p.id)||1)-r.keeper:null) : keepValue(r.player,r.keeper,goes);
+      return {...r, pos:(p||{}).pos||'', val, pick:!isAuction&&p?goes(p):null};
     }).sort(byValueDesc);
     const chosen=eligible.filter(r=>assigned.has(owner+'|'+r.player));
     const slot=OWNER_SLOT[owner]||1;
@@ -6512,6 +6614,11 @@ function renderTeams(){
     const head=document.createElement('h2');
     head.innerHTML=isAuction?`${isMe?'★ ':''}${teamLabel(owner)} <span class="muted">· nomination ${OWNER_SLOT[owner]} · ${chosen.length}/${max} kept · $${st.keeperSpend} keep $ · $${st.left} left · max bid $${st.maxBid}${isMe?' · you':''}</span>`:`${isMe?'★ ':''}${teamLabel(owner)} <span class="muted">· slot ${OWNER_SLOT[owner]} · ${chosen.length}/${max} kept${isMe?' · you':''}</span>`;
     c.appendChild(head);
+    if(eligible.length){
+      const titles=document.createElement('div');titles.className='mypick-row keeper-head';
+      const cols=keeperCell('','kcols');(isAuction?['Cost','Target','Surplus']:['Cost','Goes','Val']).forEach(t=>cols.appendChild(keeperCell(t)));
+      titles.append(keeperCell('Player'),cols);c.appendChild(titles);
+    }
     eligible.forEach(r=>{
       const key=owner+'|'+r.player;
       // A keeper the league has already locked in is a fact, not a choice: show it
@@ -6524,14 +6631,12 @@ function renderTeams(){
       if(locked){cb.disabled=true; cb.title='Locked in by the league at the keeper deadline';}
       const left=document.createElement('span');
       left.innerHTML=` <span class="pos ${r.pos}">${r.pos||'?'}</span> ${r.player}`;
-      const right=document.createElement('span');
-      right.className='small '+(r.val===null?'muted':(r.val>=3?'val-good':(r.val<=-3?'val-bad':'muted')));
-      right.textContent = r.val===null
-        ? (isAuction?`cost $${r.keeper} · target —`:`cost R${r.keeper} · val —`)
-        : (isAuction
-            ? `cost $${r.keeper} · target ~$${r.keeper+r.val} · surplus ${r.val>=0?'+':''}$${r.val}`
-            : `cost R${r.keeper} · val ${valText(r.val)}`);
+      const right=document.createElement('span');right.className='kcols small';
       if(r.val===null)right.title='Not in the player pool — nothing to compare against';
+      else if(!isAuction&&r.pick)right.title='Would go about pick '+r.pick+' here; ADP round '+adpRoundOf(r.player);
+      if(isAuction)right.append(keeperCell('$'+r.keeper),keeperCell(r.val===null?'—':'$'+(r.keeper+r.val)),
+        keeperCell(r.val===null?'—':(r.val<0?'−$':'+$')+Math.abs(r.val),keeperValClass(r.val)));
+      else right.append(keeperCell(roundChip(r.keeper)),keeperCell(r.val===null?'—':goesText(r.pick)),keeperCell(valText(r.val),keeperValClass(r.val)));
       if(locked){const lk=document.createElement('span'); lk.className='kchip'; lk.textContent='LOCKED'; left.appendChild(lk);}
       const wrapL=document.createElement('span'); wrapL.appendChild(cb); wrapL.appendChild(left);
       row.appendChild(wrapL); row.appendChild(right); c.appendChild(row);
@@ -6553,6 +6658,16 @@ function renderTeams(){
   });
 }
 
+// Says what the round values are measured against, with the switch.
+function renderKeeperBasis(v){
+  const box=el('keeperBasis');if(!box)return;
+  const applies=!!v&&LEAGUE.leagueType==='keeper';
+  box.style.display=applies?'':'none';
+  if(!applies)return;
+  el('projectKeepers').checked=PROJECT_KEEPERS;
+  el('projectKeepers').onchange=e=>{PROJECT_KEEPERS=e.target.checked;renderTeams();renderKeeperValueTable();};
+  el('keeperBasisNote').textContent=`“Goes” counts ${v.ticked} ticked`+(v.assumed?` + ${v.assumed} assumed`:'')+' keepers.';
+}
 function autoKeepers(){
   if(LEAGUE.leagueType!=='keeper')return;
   if(LEAGUE.keeperCostType==='dollar'){
@@ -6565,9 +6680,10 @@ function autoKeepers(){
     applyAndReset();return;
   }
   const max=LEAGUE.maxKeepers||0;
+  const goes=keeperDraftBoard(valuationKeepers().list);
   OWNERS.forEach(owner=>{ if(owner===ME_OWNER)return;
     const elig=(ROSTERS[owner]||[]).filter(r=>r.keeper!=null)
-      .map(r=>({...r,val:keepValue(r.player,r.keeper)})).sort(byValueDesc);
+      .map(r=>({...r,val:keepValue(r.player,r.keeper,goes)})).sort(byValueDesc);
     elig.slice(0,max).forEach(r=>assigned.add(owner+'|'+r.player));
   });
   applyAndReset();
@@ -6622,7 +6738,7 @@ function updateKeeperCopy(){
     clearBtn.style.display=NO_KEEPER_TYPES.includes(LEAGUE.leagueType)?'none':'';
     clearBtn.textContent=(LEAGUE.leagueType==='dynasty')?'Un-cut everyone':'Clear rival keepers';
   }
-  const valNote=el('teamsKeeperValueNote'); if(valNote){valNote.style.display=(LEAGUE.leagueType==='keeper')?'':'none';valNote.textContent=LEAGUE.keeperCostType==='dollar'?'Surplus = provisional auction market $ − keeper cost; adjust rival projections manually.':'“Value” = seed ADP round − keeper cost (needs real ADP to be exact).';}
+  const valNote=el('teamsKeeperValueNote'); if(valNote){valNote.style.display=(LEAGUE.leagueType==='keeper')?'':'none';valNote.textContent=LEAGUE.keeperCostType==='dollar'?'Surplus = provisional auction market $ − keeper cost; adjust rival projections manually.':'“Value” = cost round − the round he’d go here.';}
 }
 
 // ---------- STRATEGY LAB ----------
@@ -7443,8 +7559,8 @@ async function yahooLeagueBoard(key,teamList,slot,{auction,rules,meta,keeperLeag
   const drafted_=results.length>0&&(lastSeason||!predraft);
   const priced=keeps&&drafted_;
   if(keeps&&!drafted_&&draft)notes.push('this league has not drafted, so there is nothing to price keepers from');
-  // Players already kept as many seasons as the league allows.
-  const maxedOut=new Set();
+  // Seasons running each player has been kept, this draft included.
+  const years=new Map();let historyKnown=false;
   if(priced&&rules.maxKeeperSeasons){
     try{
       const from=lastSeason?renewed[1]+'.l.'+renewed[2]:key;
@@ -7452,9 +7568,13 @@ async function yahooLeagueBoard(key,teamList,slot,{auction,rules,meta,keeperLeag
       const h=await r.json();if(!r.ok)throw new Error(h.error||('HTTP '+r.status));
       const seasons=h.seasons||[];
       if(!seasons.length||!seasons[0].keepers.length)notes.push('Yahoo listed no keepers for that season, so check the '+rules.maxKeeperSeasons+'-season limit by hand');
-      else if(seasons.length>=rules.maxKeeperSeasons)seasons[0].keepers.forEach(id=>{
-        if(seasons.slice(0,rules.maxKeeperSeasons).every(s=>s.keepers.includes(id)))maxedOut.add(id);
-      });
+      else{
+        historyKnown=true;
+        seasons[0].keepers.forEach(id=>{
+          let n=1;while(n<rules.maxKeeperSeasons&&n<seasons.length&&seasons[n].keepers.includes(id))n++;
+          years.set(id,n);
+        });
+      }
     }catch(e){notes.push('the '+rules.maxKeeperSeasons+'-season keeper limit was not checked ('+e.message+')');}
   }
   // Team names go into the page and into '|'-separated roster lines.
@@ -7489,11 +7609,12 @@ async function yahooLeagueBoard(key,teamList,slot,{auction,rules,meta,keeperLeag
       const name=String(p.pos==='DEF'&&pool[{JAX:'JAC',WSH:'WAS'}[code]||code]||p.name).replace(/[<>|]/g,'');
       const d=drafted.get(p.player_key);
       const got=!d?'FA':d.cost!=null?'$'+d.cost:d.round||'FA';
-      const out=maxedOut.has((/\.p\.(\d+)$/.exec(p.player_key||'')||[])[1]);
+      const kept=historyKnown?years.get((/\.p\.(\d+)$/.exec(p.player_key||'')||[])[1])||0:null;
+      const out=historyKnown&&kept>=rules.maxKeeperSeasons;
       const cost=priced&&!out?yahooKeeperCost(d,p.pos,auction,rules):'NONE';
       const why=cost!=='NONE'||!priced?'':out?rules.maxKeeperSeasons+' keeper seasons used':d&&d.round===1&&!auction?'1st-round pick':'no price in the draft results';
       lines.push(`${owner}|${name}|${got}|${cost}`);
-      rows.push({owner,mine:!!(teams.find(t=>t.key===team.id)||{}).mine,name,pos:p.pos,got,cost,why});
+      rows.push({owner,mine:!!(teams.find(t=>t.key===team.id)||{}).mine,name,pos:p.pos,got,years:kept,cost,why});
     });
   });
   return {teams,rows,rostersRaw:lines.join('\n'),keepers:results.filter(r=>r.keeper).length,priced,lastSeason,notes};
@@ -7520,21 +7641,49 @@ async function showYahooKeeperCosts(){
     const board=await yahooLeagueBoard(key,[],1,{auction,rules,meta:{},keeperLeague:true,anyOrder:true});
     if(id!==CURRENT_LEAGUE_ID)return;   // switched leagues while Yahoo was answering
     const owners=[...new Set(board.rows.slice().sort((a,b)=>b.mine-a.mine||a.owner.localeCompare(b.owner)).map(r=>r.owner))];
+    // Next season nobody has declared, so every team is assumed to keep its best.
+    let goes=null;
+    if(!auction&&owners.length===LEAGUE.teams&&LEAGUE.maxKeepers>0){
+      const own=ov=>slotForOverall(ov).slot;   // this season's pick trades don't carry over
+      const teams=owners.map((o,i)=>({slot:OWNER_SLOT[o]||i+1,roster:board.rows.filter(r=>r.owner===o&&r.cost!=='NONE')
+        .map(r=>({name:r.name,round:r.cost}))}));
+      if(new Set(teams.map(t=>t.slot)).size!==teams.length)teams.forEach((t,i)=>t.slot=i+1);
+      goes=keeperDraftBoard(projectKeepers([],teams,own),own);
+    }
+    const showYears=!!rules.maxKeeperSeasons;
+    const addRow=(section,cells,tag)=>{
+      const tr=document.createElement('tr');
+      cells.forEach(c=>{const td=document.createElement(tag);if(c instanceof Node)td.appendChild(c);else td.textContent=c;tr.appendChild(td);});
+      section.appendChild(tr);return tr;
+    };
     owners.forEach(owner=>{
       const card=document.createElement('div');card.className='card';
       const head=document.createElement('h2');head.textContent=owner;card.appendChild(head);
-      board.rows.filter(r=>r.owner===owner).sort((a,b)=>(a.cost==='NONE')-(b.cost==='NONE')).forEach(r=>{
-        const row=document.createElement('div');row.className='mypick-row';
-        const left=document.createElement('span');left.textContent=r.pos+' '+r.name;
-        const right=document.createElement('span');right.className='small';
-        const from=r.got==='FA'?'undrafted':String(r.got).startsWith('$')?'drafted '+r.got:'drafted R'+r.got;
-        const next=r.cost==='NONE'?(r.why?'can’t keep: '+r.why:'—'):'keep '+(auction?'$'+r.cost:'R'+r.cost);
-        right.textContent=from+' · '+next;
-        row.append(left,right);card.appendChild(row);
+      const table=document.createElement('table');table.className='keeper-table';
+      addRow(table.createTHead(),['Player','Drafted',...(showYears?['Yrs kept']:[]),'Keep',...(goes?['Goes','Val']:[])],'th');
+      const body=table.createTBody();
+      const mine=board.rows.filter(r=>r.owner===owner).map(r=>{
+        const p=goes&&r.cost!=='NONE'?findPlayer(r.name):null, pick=p?goes(p):null;
+        return {...r,p,pick,val:p?r.cost-roundOfPick(pick):null};
       });
-      box.appendChild(card);
+      // Best value first, then what can't be valued, then what can't be kept.
+      const rank=r=>r.cost==='NONE'?2:r.val===null?1:0;
+      mine.sort((a,b)=>rank(a)-rank(b)||(b.val||0)-(a.val||0)).forEach(r=>{
+        const who=document.createElement('span'), pos=r.pos==='DEF'?'DST':r.pos;
+        const tag=keeperCell(pos,'pos '+pos);who.append(tag,' '+r.name);
+        const drafted=r.got==='FA'||String(r.got).startsWith('$')?r.got:'R'+r.got;
+        const cells=[who,drafted];
+        if(showYears)cells.push(r.years===null?'?':String(r.years));
+        cells.push(r.cost==='NONE'?'✕':auction?'$'+r.cost:roundChip(r.cost));
+        if(goes)cells.push(r.p?goesText(r.pick):'—',keeperCell(r.p?valText(r.val):'—',keeperValClass(r.val)));
+        const tr=addRow(body,cells,'td');
+        if(r.cost==='NONE'&&r.why)tr.title='Can’t keep: '+r.why;
+      });
+      card.appendChild(table);box.appendChild(card);
     });
-    status.textContent=(board.priced?'From this season’s draft results. Nothing was saved.':'No costs to show.')+(board.notes.length?' ⚠ '+board.notes.join('; ')+'.':'');
+    status.textContent=(board.priced?'Nothing saved. ✕ = can’t be kept.':'No costs to show.')
+      +(goes?' “Goes” assumes each team keeps its best '+LEAGUE.maxKeepers+', on last preseason’s ADP.':'')
+      +(board.notes.length?' ⚠ '+board.notes.join('; ')+'.':'');
   }catch(e){status.textContent='⚠ '+e.message;}
 }
 function parsePoolDefenses(csv){
