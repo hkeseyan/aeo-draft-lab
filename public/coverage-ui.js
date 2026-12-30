@@ -251,7 +251,10 @@
       const data = await r.json();
       if (!r.ok) throw new Error(data?.error || `HTTP ${r.status}`);
       if (statusEl) {
-        statusEl.textContent = `Archived ${data.leagueName || leagueId}: ${data.count || 0} transaction(s), ${data.faabBidsCount || 0} FAAB bid(s).`;
+        const priors = Array.isArray(data.previousSeasons) && data.previousSeasons.length
+          ? ' · Prior seasons: ' + data.previousSeasons.map((p) => p.error ? `${p.leagueKey} (error: ${p.error})` : `${p.season || p.leagueKey}: ${p.count || 0} txns, ${p.faabBidsCount || 0} FAAB`).join('; ')
+          : ' · No renewed prior season reported by Yahoo.';
+        statusEl.textContent = `Archived ${data.leagueName || leagueId}: ${data.count || 0} transaction(s), ${data.faabBidsCount || 0} FAAB bid(s)${priors}`;
       }
       if (btn) { btn.disabled = false; btn.textContent = `Archived (${data.count || 0})`; }
     } catch (e) {

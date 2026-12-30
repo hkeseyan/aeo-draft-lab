@@ -211,6 +211,39 @@ globalThis.fetch = async (url, init) => {
     sentPayload = JSON.parse(init.body);
     return new Response(JSON.stringify({ id: 'em_1' }), { status: 200 });
   }
+  if (u.endsWith('/league/470.l.274725?format=json')) {
+    return new Response(JSON.stringify({
+      fantasy_content: { league: [{ league_key: '470.l.274725', name: 'Off with their Heads', season: '2026', renew: '461_999999' }] },
+    }), { status: 200 });
+  }
+  if (u.endsWith('/league/461.l.999999?format=json')) {
+    return new Response(JSON.stringify({
+      fantasy_content: { league: [{ league_key: '461.l.999999', name: 'Off with their Heads', season: '2025', renew: '' }] },
+    }), { status: 200 });
+  }
+  if (u.includes('/league/461.l.999999/transactions;types=add,drop,trade,commish;count=100;start=0')) {
+    return new Response(JSON.stringify({
+      fantasy_content: {
+        league: [
+          { league_key: '461.l.999999' },
+          {
+            transactions: {
+              0: {
+                transaction: [
+                  { transaction_key: '461.l.999999.tr.5', type: 'add/drop', status: 'successful', timestamp: '1760000000', faab_bid: '143' },
+                  {
+                    players: {
+                      0: { player: [[{ player_key: '461.p.2' }, { name: { full: 'Nico Collins' } }, { display_position: 'WR' }, { editorial_team_abbr: 'HOU' }], { transaction_data: [{ type: 'add', destination_type: 'team', destination_team_key: '461.l.999999.t.1' }] }] },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      },
+    }), { status: 200 });
+  }
   if (u.includes('/league/470.l.274725/transactions;types=add,drop,trade,commish;count=100;start=0')) {
     return new Response(JSON.stringify({
       fantasy_content: {
@@ -257,9 +290,16 @@ try {
   const arch = await archPost.json();
   assert.equal(arch.count, 1);
   assert.equal(arch.faabBidsCount, 1);
+  assert.equal(arch.previousSeasons.length, 1);
+  assert.equal(arch.previousSeasons[0].season, '2025');
+  assert.equal(arch.previousSeasons[0].leagueKey, '461.l.999999');
+  assert.equal(arch.previousSeasons[0].faabBidsCount, 1);
   const archGet = await (await worker.fetch(new Request('https://example.test/api/inseason/archive-transactions?league=off-with-their-heads', { headers: auth }), emailEnv)).json();
   assert.equal(archGet.archived, true);
   assert.equal(archGet.faabBids[0].faab_bid, 42);
+  const arch2025 = await (await worker.fetch(new Request('https://example.test/api/inseason/archive-transactions?league=off-with-their-heads&season=2025', { headers: auth }), emailEnv)).json();
+  assert.equal(arch2025.archived, true);
+  assert.equal(arch2025.faabBids[0].faab_bid, 143);
 } finally {
   globalThis.fetch = origFetch2;
 }
