@@ -135,8 +135,56 @@ struct PendingYahooTradesResponse: Codable, Sendable {
     let fetchedAt: String?
     let leagueKey: String?
     let leagueName: String?
+    let keeper: KeeperAdviceSummary?
     let count: Int
     let offers: [PendingTradeOffer]
+}
+
+struct KeeperAdviceSummary: Codable, Sendable, Hashable {
+    let costType: String?
+    let maxKeepers: Int?
+    let season: String?
+    let notes: [String]
+
+    init(costType: String? = nil, maxKeepers: Int? = nil, season: String? = nil, notes: [String] = []) {
+        self.costType = costType
+        self.maxKeepers = maxKeepers
+        self.season = season
+        self.notes = notes
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        costType = try c.decodeIfPresent(String.self, forKey: .costType)
+        maxKeepers = try c.decodeIfPresent(Int.self, forKey: .maxKeepers)
+        season = try c.decodeIfPresent(String.self, forKey: .season)
+        notes = try c.decodeIfPresent([String].self, forKey: .notes) ?? []
+    }
+}
+
+struct PlayerKeeperInfo: Codable, Sendable, Hashable {
+    let cost: Double?
+    let canKeep: Bool
+    let yearsKept: Int?
+    let why: String?
+    let label: String
+
+    init(cost: Double? = nil, canKeep: Bool, yearsKept: Int? = nil, why: String? = nil, label: String) {
+        self.cost = cost
+        self.canKeep = canKeep
+        self.yearsKept = yearsKept
+        self.why = why
+        self.label = label
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        cost = try c.decodeIfPresent(Double.self, forKey: .cost)
+        canKeep = try c.decodeIfPresent(Bool.self, forKey: .canKeep) ?? false
+        yearsKept = try c.decodeIfPresent(Int.self, forKey: .yearsKept)
+        why = try c.decodeIfPresent(String.self, forKey: .why)
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
+    }
 }
 
 struct PendingTradeOffer: Codable, Sendable, Identifiable, Hashable {
@@ -158,6 +206,14 @@ struct PendingTradePlayer: Codable, Sendable, Identifiable, Hashable {
     let key: String
     let name: String
     let position: String
+    let keeper: PlayerKeeperInfo?
+
+    init(key: String, name: String, position: String, keeper: PlayerKeeperInfo? = nil) {
+        self.key = key
+        self.name = name
+        self.position = position
+        self.keeper = keeper
+    }
 }
 
 // MARK: - /api/tools/category_gaps
