@@ -35,6 +35,7 @@ const dom = new JSDOM(html, {
   beforeParse(w) {
     w.localStorage.__proto__.getItem = (k) => (k in store ? store[k] : null);
     w.localStorage.__proto__.setItem = (k, v) => { store[k] = String(v); };
+    w.localStorage.__proto__.removeItem = (k) => { delete store[k]; };
     w.fetch = async (url, opts) => {
       const u = String(url);
       const j = (b) => ({ ok: true, status: 200, json: async () => b, text: async () => JSON.stringify(b) });
@@ -1226,8 +1227,8 @@ ok &= check('no errors in NBA auction',()=>errors.slice(0,3).join(' | '),'');
 {
   ev('switchLeague("aeo-keepers")');
   await new Promise(r => setTimeout(r, 350));
-  ev('var ranked = PLAYERS.slice().sort((a,b) => marketAdp(a) - marketAdp(b)); var none = keeperDraftBoard([]);');
-  ev('var ten = ranked.slice(0,10).map((p,i) => ({name:p.name, team:i+1, round:10})); var goes = keeperDraftBoard(ten);');
+  ev('var ranked = PLAYERS.slice().sort((a,b) => marketAdp(a) - marketAdp(b)); var bare = k => keeperDraftBoard(k, undefined, null, marketAdp, null); var none = bare([]);');
+  ev('var ten = ranked.slice(0,10).map((p,i) => ({name:p.name, team:i+1, round:10})); var goes = bare(ten);');
   // A player whose ADP nobody shares, so his place is unambiguous.
   ev('var i = ranked.findIndex((p,k) => k>=29 && marketAdp(ranked[k-1])<marketAdp(p) && marketAdp(p)<marketAdp(ranked[k+1]))');
   ok &= check('with nobody kept a player goes at his ADP place', 'none(ranked[i]) - i', 1);
@@ -1242,9 +1243,9 @@ ok &= check('no errors in NBA auction',()=>errors.slice(0,3).join(' | '),'');
   ok &= check('team cards head their columns once', () => w.document.querySelector('#teamsWrap .keeper-head').textContent, 'PlayerCostGoesVal');
   // The league's own draft habit: here every quarterback goes before anyone else.
   ev('var qbs = ranked.filter(p => p.pos === "QB"); var habit = {teams:12, seasons:["2026"], curve:{QB:qbs.map((p,i)=>(i+1)/1000)}}; LEAGUE.draftLean = null;');
-  ev('var plainBoard = keeperDraftBoard([]); LEAGUE.draftLean = habit; var lb = keeperDraftBoard([]);');
+  ev('var plainBoard = bare([]); LEAGUE.draftLean = habit; var lb = keeperDraftBoard([]);');
   ok &= check('a league habit moves quarterbacks up', 'lb(qbs[0])', 1);
-  ok &= check('ADP only is still available beside it', () => ev('keeperDraftBoard([], undefined, null)(qbs[0]) === plainBoard(qbs[0])'), true);
+  ok &= check('ADP only is still available beside it', () => ev('bare([])(qbs[0]) === plainBoard(qbs[0])'), true);
   ok &= check('a habit leaves quarterbacks in ADP order', () => ev('lb(qbs[1]) - lb(qbs[0])'), 1);
   ok &= check('a kept player is priced by the habit too', () => ev('keeperDraftBoard([{name:qbs[0].name, team:1, round:10}])(qbs[0])'), 1);
   ev('renderTeams()');
@@ -1265,6 +1266,17 @@ ok &= check('no errors in NBA auction',()=>errors.slice(0,3).join(' | '),'');
   ok &= check('the habits are stated', () => w.document.getElementById('draftLeanStatus').textContent, v => v.includes('an RB counts 2 rounds extra') && v.includes('TE worth under 6'));
   // No one in AEO keeps a kicker or a defence, however good the price.
   ev('var kd = [{slot:1, roster:PLAYERS.filter(p => p.pos === "K" || p.pos === "DST").slice(0,3).map(p => ({name:p.name, round:15}))}]');
+  // Rounds 1-2: one running back and one receiver per team, unless it keeps two of one.
+  ev('localStorage.removeItem("draftLeanOff:aeo-keepers"); LEAGUE.draftLean = null;');
+  ev('var doubled = (board, pos) => { const per = {}; PLAYERS.filter(p => p.pos === pos).forEach(p => { const at = board(p); if (at && at <= 2*LEAGUE.teams) { const t = ownerOf(at); per[t] = (per[t]||0)+1; } }); return Object.entries(per).filter(([,n]) => n > 1).map(([t]) => +t); }');
+  ok &= check('by ADP alone some team takes two of a position early', () => ev('doubled(bare([]), "RB").length + doubled(bare([]), "WR").length > 0'), true);
+  ok &= check('with the habit no team does', () => ev('doubled(keeperDraftBoard([]), "RB").length + doubled(keeperDraftBoard([]), "WR").length'), 0);
+  ok &= check('every early pick is still used once', () => ev('(() => { const b = keeperDraftBoard([]); const at = PLAYERS.map(b).filter(x => x && x <= 24).sort((a,c) => a-c); return at.length === 24 && at.every((x,i) => x === i+1); })()'), true);
+  // A team keeping two receivers on late picks may take two running backs.
+  ev('var wrs = ranked.filter(p => p.pos === "WR"); var two = [{name:wrs[10].name, team:1, round:12}, {name:wrs[11].name, team:1, round:13}]; var rbHeavy = {teams:12, seasons:["2026"], curve:{RB:ranked.filter(p => p.pos === "RB").map((p,i) => (i+1)/1000)}}; LEAGUE.draftLean = rbHeavy;');
+  ok &= check('keeping two receivers allows two running backs', () => ev('doubled(keeperDraftBoard(two), "RB").join()'), '1');
+  ok &= check('a kept player is priced as if he were not kept', () => ev('keeperDraftBoard(two)(wrs[10]) === keeperDraftBoard(two.slice(1))(wrs[10])'), true);
+  ev('LEAGUE.draftLean = null;');
   ok &= check('no kicker or defence is assumed kept', () => ev('projectKeepers([], kd).length'), 0);
   ok &= check('even with the habit switched off', () => ev('projectKeepers([], kd, undefined, null).length'), 0);
   ok &= check('a league without the season limit can still keep one', () => ev('(() => { const r = LEAGUE.keeperRules, id = CURRENT_LEAGUE_ID; LEAGUE.keeperRules = {}; CURRENT_LEAGUE_ID = "another"; const n = projectKeepers([], kd).length; LEAGUE.keeperRules = r; CURRENT_LEAGUE_ID = id; return n > 0; })()'), true);

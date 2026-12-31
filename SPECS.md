@@ -1149,8 +1149,15 @@ limit), follows the same switch, and the panel lists who it puts in and takes ou
 **No one in AEO keeps a kicker or a defence** (the user, 2026-12-31): none is
 assumed kept, on the screen or in trade and waiver advice, whether the switch is
 on or off, and they show no keeper value (`KeeperRules.neverKept`).
-Not modelled: teams usually taking one RB and one WR in rounds 1-2 unless they
-keep two of one, and trading for better keepers.
+**Rounds 1-2 (AEO, 2026-12-31).** Most teams take one RB and one WR with their
+first two picks, unless they keep two of one. With the habits on, "Goes" hands
+out rounds 1-2 pick by pick: a team takes at most one RB and one WR (a keeper on
+one of those picks counts), or two of one if it keeps two of the other, and a
+player it has no room for waits for the next team. QBs and TEs are not limited.
+It applies to every team, though in life it is a tendency; it is used for "Goes",
+keeper values and assumed keepers on screen, not by the mock draft's rival picks
+or the server's trade and waiver advice. Trading for better keepers is not
+modelled.
 
 **Keeper cost/value**: a dedicated table, every currently-kept player
 league-wide with owner, position, cost round, ADP round, the round he'd go
@@ -1321,6 +1328,20 @@ on — no separate in-app "conference" concept, no promotion/relegation
 movement between seasons modeled (that's a future season's problem, not
 this one's).
 
+
+### Live links and duplicate copies (added 2026-12-31)
+
+The Leagues tab labels every profile with its live source (Sleeper, Yahoo,
+Fantrax) or "not linked", and shows the selected Sleeper league's ID. When one
+linked profile and one or more unlinked profiles have the same name (ignoring
+"[...]" and "$" amounts) and sport, a **Remove unlinked copies** button copies the
+hand-made settings (type, draft type, rounds, roster and IR spots, starters,
+flex, scoring label, draft date) to the linked profile and deletes the copies,
+with their saved draft setup and mocks. A copy holding members or dues is kept.
+Code: `public/league-links.js`.
+
+A Sleeper-linked NFL profile is refreshed by the scheduled in-season sync with no
+further switch (`enabled: false` in its source config turns it off).
 
 ## Cross-league retention, IR, and auction-keeper rules
 
