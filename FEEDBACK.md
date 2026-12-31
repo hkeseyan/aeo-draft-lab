@@ -1,5 +1,7 @@
 - 🔧 2026-12-30 — **Fix iOS `@Observable` auth state transition bug keeping Glacier stuck on `SignInView` after Google sign-in.** `AuthManager.currentAccessToken` was a computed property reading Keychain directly instead of a stored `@Observable` property, so `RootView` never observed `isAuthenticated` flipping to `true` after `persist(tokenResponse:)` (or back to `false` on `signOut()`). Promoted `currentAccessToken` to an `@Observable` stored property synced with Keychain and added `withObservationTracking` regression test in `AEODraftLabTests` (17/17 passing).
 
+- ✅ 2026-12-31 — **Dynasty values: Mine showed blank** the morning after it had looked right. Cause: a tab still running the previous night's script, which reads a field the server no longer sends. Reloading the page fixes it.
+
 - 🔧 2026-12-31 — **Duplicate Sleeper leagues (made by hand, imported later).** Wants to know which copy is linked for live refresh, keep that one and remove duplicates. Built: link status on the Leagues tab, a one-tap removal of unlinked copies (settings carried over), and linked Sleeper football leagues now refresh by default.
 
 - ✅ 2026-12-31 — **Dynasty trade check: add a package (2-for-1) adjustment.** Built: the side with more pieces counts its extra, smallest pieces only above 800 (see `SPECS.md` → "Dynasty values").
