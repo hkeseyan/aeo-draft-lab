@@ -1135,6 +1135,9 @@ rivals and **Auto-assign**), a running back counts 2 rounds more than his value,
 and a tight end worth under 6 rounds counts 2 less. The value shown is not
 changed. It applies to AEO, copies included (the one league with a keeper-season
 limit), follows the same switch, and the panel lists who it puts in and takes out.
+**No one in AEO keeps a kicker or a defence** (the user, 2026-12-31): none is
+assumed kept, on the screen or in trade and waiver advice, whether the switch is
+on or off, and they show no keeper value (`KeeperRules.neverKept`).
 Not modelled: teams usually taking one RB and one WR in rounds 1-2 unless they
 keep two of one, and trading for better keepers.
 
