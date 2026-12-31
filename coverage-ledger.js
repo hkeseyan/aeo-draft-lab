@@ -315,6 +315,7 @@ export function buildCoverageEntry({
   settingsRecord = null,
   transactionScan = null,
   lineupAudit = null,
+  lineupMode = null,
   previousEntry = null,
   now = Date.now(),
   failure = '',
@@ -522,6 +523,15 @@ export function buildCoverageEntry({
       lineupPeriod: profile?.lineupPeriod || (sport === 'nfl' ? 'weekly' : 'daily'),
       nextLockAt: lineupAudit?.nextLockAt || null,
     },
+    lineupMode: lineupMode
+      ? {
+          efficiencyMode: Boolean(lineupMode.efficiencyMode),
+          ignoreIdleSwaps: Boolean(lineupMode.ignoreIdleSwaps),
+          intentionalBench: Array.isArray(lineupMode.intentionalBench) ? lineupMode.intentionalBench : [],
+          note: String(lineupMode.note || ''),
+          updatedAt: lineupMode.updatedAt || null,
+        }
+      : null,
     irStatus: irState
       ? {
           result: irState.result,

@@ -138,6 +138,26 @@ export function expectedStarterCounts(profile, settingsRosterPositions = null) {
   return counts;
 }
 
+export function normalizeIntentionalBench(raw) {
+  const list = Array.isArray(raw)
+    ? raw
+    : typeof raw === 'string'
+      ? raw.split(/[\n,;]+/)
+      : [];
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    const clean = String(item || '').trim().slice(0, 80);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= 25) break;
+  }
+  return out;
+}
+
 function playerKeyOf(p) {
   return String(p?.player_key || p?.provider_player_id || p?.name || '').trim();
 }
@@ -236,12 +256,27 @@ export function auditSingleDayLineup({
   }
 
   // Healthy bench players who actually have a game on `date` (for daily leagues,
-  // requires resolved schedule so we never fabricate games).
-  const healthyPlayingBench = bench.filter((p) => {
+  // requires resolved schedule so we never fabricate games). Players listed in
+  // `lineupMode.intentionalBench` (e.g. deliberate games-cap roto holds) are kept
+  // out of ACTION_REQUIRED alerts and logged transparently as a quiet advisory.
+  const intentionalBenchList = normalizeIntentionalBench(
+    lineupMode?.intentionalBench ?? profile?.intentionalBench
+  );
+  const intentionalBenchSet = new Set(intentionalBenchList.map((n) => n.toLowerCase()));
+  const isIntentionallyBenched = (p) => {
+    if (!intentionalBenchSet.size) return false;
+    const nm = String(p?.name || '').trim().toLowerCase();
+    const pk = playerKeyOf(p).toLowerCase();
+    return (nm && intentionalBenchSet.has(nm)) || (pk && intentionalBenchSet.has(pk));
+  };
+  const allHealthyPlayingBench = bench.filter((p) => {
     if (playerAvailability(playerStatusCode(p)) !== '') return false;
     const plays = hasGame(p);
     return plays === true;
   });
+  const healthyPlayingBench = allHealthyPlayingBench.filter((p) => !isIntentionallyBenched(p));
+  const heldPlayingBench = allHealthyPlayingBench.filter((p) => isIntentionallyBenched(p));
+  const excludedHoldMatches = [];
 
   // Track recent acquisitions/drops on my team.
   const recentAcquiredKeys = new Set(
@@ -281,6 +316,16 @@ export function auditSingleDayLineup({
           replacements: candidates.map((c) => ({ player_key: playerKeyOf(c), name: c.name, pos: c.pos, team: c.team })),
           message: `${date}: ${want - have} empty ${slotKey} slot(s) while eligible bench player(s) play (${candidates.map((c) => c.name).join(', ')}).`,
         });
+      } else if (heldPlayingBench.length) {
+        const heldFits = heldPlayingBench.filter((b) => slotAcceptsPlayer(slotKey, b, sport));
+        if (heldFits.length) {
+          excludedHoldMatches.push({
+            kind: 'empty_slot',
+            slot: slotKey,
+            target: `empty ${slotKey} slot`,
+            heldPlayers: heldFits.map((c) => c.name),
+          });
+        }
       }
     }
   }
@@ -311,6 +356,16 @@ export function auditSingleDayLineup({
           nuance: nbaOutSingleGame ? 'nba_out_check_return' : null,
           message: `${date}: ${starter.name} (${status}) is starting at ${starter._slot} while healthy bench option(s) play (${candidates.map((c) => c.name).join(', ')}).`,
         });
+      } else if (heldPlayingBench.length) {
+        const heldFits = heldPlayingBench.filter((b) => slotAcceptsPlayer(starter._slot, b, sport));
+        if (heldFits.length) {
+          excludedHoldMatches.push({
+            kind: 'injured_starter',
+            slot: starter._slot,
+            target: `${starter._slot} ${starter.name} (${status})`,
+            heldPlayers: heldFits.map((c) => c.name),
+          });
+        }
       }
     } else if (isDaily && plays === false) {
       idleOrOutSlots.push({ slot: starter._slot, starter });
@@ -328,16 +383,39 @@ export function auditSingleDayLineup({
           }
         }
       }
-    } else if (!isDaily && plays === false && candidates.length) {
-      issues.push({
-        code: 'bye_starter_with_replacement',
-        date,
-        slot: starter._slot,
-        starter: { player_key: playerKeyOf(starter), name: starter.name, bye_week: starter.bye_week },
-        replacements: candidates.map((c) => ({ player_key: playerKeyOf(c), name: c.name, pos: c.pos, team: c.team })),
-        message: `${date}: ${starter.name} is on bye at ${starter._slot} while eligible bench player(s) are active (${candidates.map((c) => c.name).join(', ')}).`,
-      });
+    } else if (!isDaily && plays === false) {
+      if (candidates.length) {
+        issues.push({
+          code: 'bye_starter_with_replacement',
+          date,
+          slot: starter._slot,
+          starter: { player_key: playerKeyOf(starter), name: starter.name, bye_week: starter.bye_week },
+          replacements: candidates.map((c) => ({ player_key: playerKeyOf(c), name: c.name, pos: c.pos, team: c.team })),
+          message: `${date}: ${starter.name} is on bye at ${starter._slot} while eligible bench player(s) are active (${candidates.map((c) => c.name).join(', ')}).`,
+        });
+      } else if (heldPlayingBench.length) {
+        const heldFits = heldPlayingBench.filter((b) => slotAcceptsPlayer(starter._slot, b, sport));
+        if (heldFits.length) {
+          excludedHoldMatches.push({
+            kind: 'bye_starter',
+            slot: starter._slot,
+            target: `${starter._slot} ${starter.name} (bye)`,
+            heldPlayers: heldFits.map((c) => c.name),
+          });
+        }
+      }
     }
+  }
+  if (excludedHoldMatches.length) {
+    const heldNames = [...new Set(excludedHoldMatches.flatMap((m) => m.heldPlayers))].sort();
+    const targets = excludedHoldMatches.map((m) => m.target).join(', ');
+    advisories.push({
+      code: 'intentional_bench_excluded',
+      date,
+      heldPlayers: heldNames,
+      matches: excludedHoldMatches,
+      message: `${date}: Deliberately benched player(s) (${heldNames.join(', ')}) skipped for ${targets} [intentional bench hold].`,
+    });
   }
   // Games-cap roto leagues (e.g. Game of Zones, Yahoo Public Prize Roto) and
   // H2H efficiency/negative-category weeks (protecting FG%, FT%, TO) downgrade

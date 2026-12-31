@@ -559,4 +559,57 @@ try {
   globalThis.fetch = origFetch;
 }
 
-console.log('Lineup audit & P1 pilot end-to-end: NBA/NHL/NFL slots, post-txn resets, schedule fail-closed, VERIFIED_SAFE, KV hash-skipping, and false-negative log passed.');
+// 8. Intentional / deliberate bench holds (e.g. Game of Zones games-cap roto:
+//    Curry is OUT, Dejounte Murray is healthy & playing, but deliberately held on
+//    bench -> zero ACTION_REQUIRED issues + transparent intentional_bench_excluded advisory).
+{
+  const gozProfile = {
+    id: 'game-of-zones-dynasty',
+    sport: 'nba',
+    scoringMode: 'roto',
+    gamesCap: 82,
+    starters: { PG: 1, SG: 1 },
+  };
+  const gozRoster = [
+    { player_key: '478.p.1', name: 'Stephen Curry', pos: 'PG', team: 'GSW', roster_slot: 'PG', injury_status: 'O' },
+    { player_key: '478.p.2', name: 'Anthony Edwards', pos: 'SG', team: 'MIN', roster_slot: 'SG', injury_status: '' },
+    { player_key: '478.p.3', name: 'Dejounte Murray', pos: 'PG/SG', team: 'NOP', roster_slot: 'BN', injury_status: '' },
+  ];
+  const withoutHold = auditSingleDayLineup({
+    date: '2026-12-30',
+    roster: gozRoster,
+    playingTeams: ['GSW', 'MIN', 'NOP'],
+    profile: gozProfile,
+  });
+  assert.equal(withoutHold.issues.filter((i) => i.code === 'injured_starter_with_replacement').length, 1);
+
+  const withHold = auditSingleDayLineup({
+    date: '2026-12-30',
+    roster: gozRoster,
+    playingTeams: ['GSW', 'MIN', 'NOP'],
+    profile: gozProfile,
+    lineupMode: { intentionalBench: ['dejounte murray'] },
+  });
+  assert.equal(withHold.issues.length, 0, 'deliberately benched player must not trigger ACTION_REQUIRED');
+  assert.ok(
+    withHold.advisories.some((a) => a.code === 'intentional_bench_excluded' && a.message.includes('Dejounte Murray') && a.message.includes('Stephen Curry')),
+    'deliberate bench exclusion must be logged transparently as a quiet advisory'
+  );
+
+  // If a second NON-held healthy bench guard also plays, ACTION_REQUIRED still fires for that player only.
+  const withSecondGuard = auditSingleDayLineup({
+    date: '2026-12-30',
+    roster: [
+      ...gozRoster,
+      { player_key: '478.p.4', name: 'Coby White', pos: 'PG/SG', team: 'CHI', roster_slot: 'BN', injury_status: '' },
+    ],
+    playingTeams: ['GSW', 'MIN', 'NOP', 'CHI'],
+    profile: gozProfile,
+    lineupMode: { intentionalBench: ['Dejounte Murray'] },
+  });
+  const injIssues = withSecondGuard.issues.filter((i) => i.code === 'injured_starter_with_replacement');
+  assert.equal(injIssues.length, 1);
+  assert.deepEqual(injIssues[0].replacements.map((r) => r.name), ['Coby White']);
+}
+
+console.log('Lineup audit & P1 pilot end-to-end: NBA/NHL/NFL slots, post-txn resets, schedule fail-closed, VERIFIED_SAFE, KV hash-skipping, intentional bench holds, and false-negative log passed.');

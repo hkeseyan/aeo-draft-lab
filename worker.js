@@ -34,7 +34,7 @@ import {
   summarizeCoverage
 } from './coverage-ledger.js';
 import { diffTransactions, txnScanContentHash, txnScanKey } from './transaction-diff.js';
-import { auditMultiDayLineups, falseNegativesKey, lineupAuditContentHash, lineupAuditKey } from './lineup-audit.js';
+import { auditMultiDayLineups, falseNegativesKey, lineupAuditContentHash, lineupAuditKey, normalizeIntentionalBench } from './lineup-audit.js';
 import { FinanceLedger } from './finance-store.js';
 import { HASHTAG_MODES, hashtagRosKey, parseNbaHashtag, validateHashtagSnapshot } from './hashtag-parser.js';
 import {
@@ -1775,8 +1775,11 @@ async function refreshLeagueSettingsSnapshot(env, kv, originUrl, profile, { forc
   return nextRecord;
 }
 __name(refreshLeagueSettingsSnapshot, "refreshLeagueSettingsSnapshot");
-async function updateCoverageLedger(kv, profile, { snapshot = null, irState = null, settingsRecord = null, transactionScan = null, lineupAudit = null, failure = "", now = Date.now() } = {}) {
+async function updateCoverageLedger(kv, profile, { snapshot = null, irState = null, settingsRecord = null, transactionScan = null, lineupAudit = null, lineupMode = undefined, failure = "", now = Date.now() } = {}) {
   const previous = await kv.get(coverageKey(profile.id), { type: "json" });
+  const resolvedLineupMode = lineupMode !== undefined
+    ? lineupMode
+    : ((await kv.get(leagueSourceConfigKey(profile.id), { type: "json" }))?.lineupMode || null);
   const entry = buildCoverageEntry({
     profile,
     snapshot,
@@ -1784,6 +1787,7 @@ async function updateCoverageLedger(kv, profile, { snapshot = null, irState = nu
     settingsRecord,
     transactionScan,
     lineupAudit,
+    lineupMode: resolvedLineupMode,
     previousEntry: previous,
     now,
     failure
@@ -4230,15 +4234,35 @@ var worker_default = {
         let b;
         try { b = await request.json(); } catch { return J({ error: "bad json" }, 400); }
         const existingCfg = await kv.get(leagueSourceConfigKey(lg), { type: "json" }) || {};
+        const prevMode = existingCfg.lineupMode || {};
         const lineupMode = {
-          ignoreIdleSwaps: b?.ignoreIdleSwaps === true,
-          efficiencyMode: b?.efficiencyMode === true,
-          note: String(b?.note || "").trim(),
+          ignoreIdleSwaps: b?.ignoreIdleSwaps !== undefined ? b.ignoreIdleSwaps === true : Boolean(prevMode.ignoreIdleSwaps),
+          efficiencyMode: b?.efficiencyMode !== undefined ? b.efficiencyMode === true : Boolean(prevMode.efficiencyMode),
+          intentionalBench: b?.intentionalBench !== undefined
+            ? normalizeIntentionalBench(b.intentionalBench)
+            : normalizeIntentionalBench(prevMode.intentionalBench),
+          note: b?.note !== undefined ? String(b.note || "").trim() : String(prevMode.note || ""),
           updatedAt: Date.now()
         };
         const updatedCfg = { ...existingCfg, lineupMode };
         await kv.put(leagueSourceConfigKey(lg), JSON.stringify(updatedCfg));
-        return J({ ok: true, leagueId: lg, lineupMode });
+        const profile = await kv.get(leagueProfileKey(lg), { type: "json" }) || { id: lg, name: lg, platform: "yahoo" };
+        const [snapshot, irState, settingsRecord, txnScan, lineupAudit] = await Promise.all([
+          kv.get(leagueSnapshotKey(lg), { type: "json" }),
+          kv.get(irCheckKey(lg), { type: "json" }),
+          kv.get(settingsSnapshotKey(lg), { type: "json" }),
+          kv.get(txnScanKey(lg), { type: "json" }),
+          kv.get(lineupAuditKey(lg), { type: "json" })
+        ]);
+        const { entry } = await updateCoverageLedger(kv, profile, {
+          snapshot,
+          irState,
+          settingsRecord,
+          transactionScan: txnScan,
+          lineupAudit,
+          lineupMode
+        });
+        return J({ ok: true, leagueId: lg, lineupMode, coverage: entry });
       }
       if (path === "/api/inseason/coverage/il-rules") {
         const denied = requireAdmin();

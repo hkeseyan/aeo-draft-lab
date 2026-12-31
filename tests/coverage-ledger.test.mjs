@@ -323,6 +323,27 @@ try {
   assert.equal(ilSaved.coverage.settings.manualIlEligibleStatuses, 'INJ, OFS, O');
   assert.equal(ilSaved.coverage.settings.manualIlNote, 'Checked on Yahoo settings page');
 
+  // Lineup mode & deliberate bench holds persist cleanly onto coverage entry.
+  const modeRes = await worker.fetch(
+    new Request('https://example.test/api/inseason/coverage/lineup-mode?league=yahoo-exhibit-10', {
+      method: 'POST',
+      headers: { 'x-auth-token': 'secret', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        efficiencyMode: true,
+        ignoreIdleSwaps: true,
+        intentionalBench: 'Dejounte Murray,  dejounte murray , Trey Murphy',
+        note: 'Protecting tight games cap',
+      }),
+    }),
+    env
+  );
+  assert.equal(modeRes.status, 200);
+  const modeSaved = await modeRes.json();
+  assert.equal(modeSaved.lineupMode.efficiencyMode, true);
+  assert.equal(modeSaved.lineupMode.ignoreIdleSwaps, true);
+  assert.deepEqual(modeSaved.lineupMode.intentionalBench, ['Dejounte Murray', 'Trey Murphy']);
+  assert.deepEqual(modeSaved.coverage.lineupMode.intentionalBench, ['Dejounte Murray', 'Trey Murphy']);
+
   // Repeated GET without refreshSettings reads stored coverage entry with 0 extra KV writes.
   const putsBefore = kv.puts;
   const cachedRes = await worker.fetch(
