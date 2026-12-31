@@ -146,6 +146,29 @@ paid. 98 of the 118 purchases have a price; the other 20 went for $1-4.
 - This is one draft in one league, with expert values captured before it. Nothing
   here changes the app's prices.
 
+## Market $ blend (2026-12-31)
+
+The user chose to make Fantastic's Market $ half the sourced market price and
+half Target $ (`marketTargetBlend: 0.5`). The table above is before that change.
+With it, Market $ misses by $3.50 per player instead of $5.55, and totals $1,131
+for the 98 priced purchases that cost $1,230. Target $ is unchanged.
+
+## How 2027 values will be set
+
+Nothing refreshes by itself. A 2027 Yahoo import brings the 2026 player pool
+without its dollar columns, so until new values are added:
+
+- Market $ and Target $ both come from the same fallback curve (ADP rank, with
+  this league's fitted shape, position replacement level and the money left), so
+  they are identical and the blend changes nothing. Checked on a simulated import
+  for all 224 players.
+- No keeper age premium applies: the data has no player ages.
+
+For real values, add to the league's player data in summer 2027: fresh ADP,
+ECR and projections; Yahoo's league value and average salary (Market); and
+FantasyPros Salary Cap Calculator values set to the league (Target). Keeper
+inflation and the blend then apply on top.
+
 ## Stars versus balanced-build assumption
 
 The 2026 draft challenged the pre-draft assumption that a balanced structure such as **$40 + $25 + $10 + $10** would reliably beat **$60+ + cheaper depth**.

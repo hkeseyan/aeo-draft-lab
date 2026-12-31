@@ -3125,6 +3125,8 @@ const LEAGUES_DEFAULT = {
     // player eat a share no manager here would actually commit — at $80 a team
     // is left with roughly $16 for seven more slots.
     auctionMaxPriceShare:0.36,
+    // Market $ is half the sourced market price, half Target $ (user, 2026-12-31).
+    marketTargetBlend:0.5,
     yahooLeagueId:'835427', yahooLeagueUrl:'https://football.fantasysports.yahoo.com/league/fantasticauctiondynasty',
     sourceSheetUrl:'https://docs.google.com/spreadsheets/d/1iCk8oi6RtRgJd_gxPDST9k_tC1NBe2i54nWOVglg8e4/edit',
     keeperRules:{annualIncrease:1, undraftedFirstKeeperCost:2, costPersistsThroughTransactions:true, reservePerOpenRosterSpot:1, irCountsAtDraft:false},
@@ -5232,7 +5234,19 @@ function nbaAuctionTierMap(players){
     if(next&&i<open&&out.get(next.id).tier!==entry.tier){entry.last=true;entry.next=next.name;}
   });return out;
 }
-function auctionMarketValues(){ return isNbaRotoAuction()?nbaAuctionRemainingValues(true):scaleAuctionValuesToRemainingBudget(auctionOpponentBaseValues()); }
+// A league may blend Target $ into what rivals are expected to pay
+// (`marketTargetBlend`, 0 to 1). Fantastic's sourced market prices ran far
+// below its 2026 room after the first 20 picks: docs/FANTASTIC_2026.md.
+function auctionMarketValues(){
+  if(isNbaRotoAuction())return nbaAuctionRemainingValues(true);
+  const market=scaleAuctionValuesToRemainingBudget(auctionOpponentBaseValues());
+  const share=Math.max(0,Math.min(1,+LEAGUE.marketTargetBlend||0));
+  if(!share)return market;
+  const target=auctionTargetValues(),min=LEAGUE.minBid||1,out=new Map();
+  new Set([...market.keys(),...target.keys()]).forEach(id=>
+    out.set(id,Math.round((1-share)*(market.get(id)||min)+share*(target.get(id)||min))));
+  return out;
+}
 function auctionTargetValues(){ return isNbaRotoAuction()?nbaAuctionRemainingValues(false):scaleAuctionValuesToRemainingBudget(auctionTargetBaseValues()); }
 
 // ---------- LEAGUE REPORT (Phase P0/P1 of docs/ASSISTANT_ARCHITECTURE.md) ----------
@@ -5577,7 +5591,7 @@ function renderAuctionRoom(){
   if(posF!=='ALL')avail=avail.filter(p=>p.pos===posF);
   if(q)avail=avail.filter(p=>p.name.toLowerCase().includes(q));
   const src=auctionPriceSourceStatus();
-  el('auctionPoolCount').textContent=`(${avail.length}${posF!=='ALL'||q?` of ${allAvail.length}`:''})${src.market?'':' · market est.'}${src.target?'':' · target est.'}`;
+  el('auctionPoolCount').textContent=`(${avail.length}${posF!=='ALL'||q?` of ${allAvail.length}`:''})${src.market?'':' · market est.'}${LEAGUE.marketTargetBlend?' · Market $ blends Target $':''}${src.target?'':' · target est.'}`;
   el('auctionPlayerList').innerHTML=(nbaAuction?avail:avail.slice(0,160)).map(p=>`<option value="${p.name}">`).join('');
   el('auctionWinner').innerHTML=OWNERS.map(o=>`<option value="${o}">${teamLabel(o)}${o===ME_OWNER?' · me':''}</option>`).join('');
   if(ME_OWNER)el('auctionWinner').value=ME_OWNER;
@@ -6650,7 +6664,7 @@ function renderTeamsDynasty(){
 }
 function renderTeams(){
   const wrap=el('teamsWrap'); if(!wrap)return; wrap.innerHTML='';
-  if(LEAGUE.leagueType==='dynasty'){ renderTeamsDynasty(); return; }
+  if(LEAGUE.leagueType==='dynasty'){ renderKeeperBasis(null);renderDraftLean(null); renderTeamsDynasty(); return; }
   const isAuction=LEAGUE.keeperCostType==='dollar';
   const baseVals=isAuction?auctionTargetBaseValues():null;
   const valuation=isAuction?null:valuationKeepers(), goes=isAuction?null:keeperDraftBoard(valuation.list);
@@ -6761,7 +6775,7 @@ async function readDraftHistory(){
     LEAGUE.draftLean=lean;
     try{localStorage.removeItem('draftLeanOff:'+id);}catch(e){}
     renderTeams();renderKeeperValueTable();
-  }catch(e){status.textContent='⚠ '+e.message;}
+  }catch(e){if(id===CURRENT_LEAGUE_ID)status.textContent='⚠ '+e.message;}
   finally{button.disabled=false;}
 }
 function renderDraftLean(keepers){
@@ -6780,7 +6794,9 @@ function renderDraftLean(keepers){
     try{e.target.checked?localStorage.removeItem('draftLeanOff:'+CURRENT_LEAGUE_ID):localStorage.setItem('draftLeanOff:'+CURRENT_LEAGUE_ID,'1');}catch(err){}
     renderTeams();renderKeeperValueTable();
   };
-  el('draftLeanStatus').textContent=lean?'From the '+lean.seasons.join(', ')+' draft'+(lean.seasons.length>1?'s':'')+'; keeper picks not counted.':'ADP only until the past drafts are read.';
+  // What was read, per season, so a short or unmarked draft stands out.
+  const read=lean&&(lean.counts||[]).map(c=>`${c.season}: ${c.picks} picks, ${c.keepers} of them keepers`).join('; ');
+  el('draftLeanStatus').textContent=lean?'From the '+lean.seasons.join(', ')+' draft'+(lean.seasons.length>1?'s':'')+'; keeper picks not counted.'+(read?' Read '+read+'.':''):'ADP only until the past drafts are read.';
   if(lean)renderDraftLeanDiff(lean,keepers);
 }
 // League habit against ADP: how many of each position are gone by a round, and
@@ -7362,7 +7378,8 @@ async function importFromSleeper(){
     el('lgOwners').value=(data.owners||[]).join(', ');
     renderOwnerSlotInputs(data.owners||[], data.ownerSlot||{}, (data.owners||[])[0]||'');
     el('lgRostersRaw').value=data.rostersRaw||'';
-    el('sleeperImportStatus').textContent='✓ Imported as a NEW league — review fields below (draft type, superflex, scoring, keeper rules aren\'t set by this import) then Save to create it. This will not overwrite any existing league.';
+    if(data.leagueType)el('lgLeagueType').value=data.leagueType;
+    el('sleeperImportStatus').textContent='✓ Imported as a NEW league — review fields below (draft type, superflex, scoring, keeper rules aren\'t set by this import'+(data.leagueType?'':'; nor is the league type')+') then Save to create it. This will not overwrite any existing league.';
   }catch(e){ el('sleeperImportStatus').textContent='⚠ Import failed: '+e.message; }
 }
 async function importFromFantrax(){
@@ -7916,7 +7933,7 @@ function yahooKnownKeeperLeague(built,meta){
 // columns, injury reviews and keeper lists belong to one season and do not.
 function yahooAuctionCarryover(known,built){
   const out={};
-  ['auctionDecay','auctionShape','auctionMaxPriceShare','keeperHorizon','auctionCompetitiveness','categoryWeights','scoringRules']
+  ['auctionDecay','auctionShape','auctionMaxPriceShare','keeperHorizon','marketTargetBlend','auctionCompetitiveness','categoryWeights','scoringRules']
     .forEach(f=>{if(known[f]!=null)out[f]=known[f];});
   if(known.auctionValuation==='nba-roto-v1'&&built.scoringMode==='roto')out.auctionValuation=known.auctionValuation;
   return out;
@@ -9438,6 +9455,7 @@ function applyLeagueProfile(id){
     auctionDecay:profile.auctionDecay||null, auctionShape:profile.auctionShape||null,
     auctionMaxPriceShare:profile.auctionMaxPriceShare||null,
     keeperHorizon:(profile.keeperHorizon!=null?profile.keeperHorizon:null),
+    marketTargetBlend:profile.marketTargetBlend||0,
     keeperRules:profile.keeperRules||{},
     draftLean:profile.draftLean||null,
     auctionValuation:profile.auctionValuation||null,
@@ -9596,7 +9614,7 @@ async function fetchCloudLeagues(){
       // already in KV, so production kept running the generic defaults and priced
       // a backup quarterback at $9. Backfill each such field independently, and
       // only where the cloud copy has no value at all.
-      const BACKFILL=['waiverRules','leagueKeepers','auctionDecay','auctionShape','auctionMaxPriceShare','keeperHorizon','keeperRules','sport','platform','sleeperLeagueId','fantraxLeagueId','yahooLeagueId','yahooLeagueKey','platformEligibility','scoring','scoringMode','categoryStats','maxGamesPlayed','maxAcquisitionsPerWeek','minGoalieGamesPerWeek','rosterPositions','lineupPeriod','marketAdpSource','defaultStreamConfidence','projectionSources','availabilityDiscounts','assumptions','lockinCeilingWeight'];
+      const BACKFILL=['waiverRules','leagueKeepers','auctionDecay','auctionShape','auctionMaxPriceShare','keeperHorizon','marketTargetBlend','keeperRules','sport','platform','sleeperLeagueId','fantraxLeagueId','yahooLeagueId','yahooLeagueKey','platformEligibility','scoring','scoringMode','categoryStats','maxGamesPlayed','maxAcquisitionsPerWeek','minGoalieGamesPerWeek','rosterPositions','lineupPeriod','marketAdpSource','defaultStreamConfidence','projectionSources','availabilityDiscounts','assumptions','lockinCeilingWeight'];
       const isEmpty=v=>v==null||v===''||(Array.isArray(v)&&!v.length)||(typeof v==='object'&&!Array.isArray(v)&&!Object.keys(v).length);
       const toPatch=[...gozUpdates];
       Object.values(LEAGUES_DEFAULT).forEach(def=>{
