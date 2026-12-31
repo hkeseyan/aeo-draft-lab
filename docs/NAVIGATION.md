@@ -4,7 +4,7 @@ The app has two navigation levels. The first selects an area of work; the second
 
 | Area | Pages |
 | --- | --- |
-| In-season | Waiver Lab; Trade Lab (planned); Roto standings (roto leagues); H2H matchups (planned, head-to-head formats); Add Radar (eligible daily NHL points leagues) |
+| In-season | Waiver Lab; Trade Lab (planned); Dynasty values (NFL, admin); Roto standings (roto leagues); H2H matchups (planned, head-to-head formats); Add Radar (eligible daily NHL points leagues) |
 | Draft | Draft Room; Teams & Keepers; Draft Trades; Mocks; Strategy Lab |
 | Commissioner | Leagues; Members & dues; Data |
 | Tools | Overview; Player lookup (NFL / NBA / NHL); Player Ranker (NFL) |

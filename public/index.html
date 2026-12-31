@@ -268,6 +268,7 @@
       <button type="button" data-view="inseason">Waiver Lab</button>
       <button type="button" data-view="coverage">Safety &amp; Coverage</button>
       <button type="button" data-view="season-trades">Trade Lab</button>
+      <button type="button" data-view="dynasty">Dynasty values</button>
       <button type="button" data-view="roto">Roto standings</button>
       <button type="button" data-view="report">League report</button>
       <button type="button" data-view="h2h">H2H matchups <span class="nav-planned">Planned</span></button>
@@ -338,6 +339,37 @@
       <div id="yahooTradeList" class="small"></div>
     </div>
     <div class="card"><h2>Trade analysis <span class="tag">Planned</span></h2><p>Next: evaluate these offers using current rosters, scoring and each team's goals. Draft Trades currently handles keeper rights, draft rosters and picks.</p></div>
+  </section>
+  <section class="view" id="view-dynasty" aria-label="Dynasty values">
+    <div class="card">
+      <h2>Dynasty values</h2>
+      <div class="row" style="margin-bottom:8px">
+        <label class="small">League <select id="dynastyLeague"></select></label>
+      </div>
+      <p class="small muted" id="dynastyStatus">Sleeper-linked NFL leagues.</p>
+    </div>
+    <div id="dynastyBody" style="display:none">
+      <div class="card">
+        <div class="row" style="margin-bottom:8px">
+          <label class="small">My team <select id="dynastyTeam"></select></label>
+          <label class="small">My outlook <select id="dynastyOutlook"></select></label>
+        </div>
+        <h2>Trade check</h2>
+        <div id="dynastyPartnerWrap" style="display:none"><label class="small">Their outlook <select id="dynastyPartnerOutlook"></select></label></div>
+        <div id="dynastyTrade" class="small"></div>
+      </div>
+      <div class="card">
+        <div class="row" style="margin-bottom:8px">
+          <label class="small">Show <select id="dynastyScope"></select></label>
+          <label class="small">Position <select id="dynastyPos"><option value="all">All</option><option>QB</option><option>RB</option><option>WR</option><option>TE</option></select></label>
+          <label class="small">Sort <select id="dynastySort"><option value="market">Market</option><option value="mine">Mine</option><option value="high">We like more than market</option><option value="low">Market likes more than we do</option></select></label>
+        </div>
+        <div id="dynastyPlayers" class="small" style="overflow-x:auto"></div>
+        <h2 style="margin-top:14px">Picks</h2>
+        <div id="dynastyPicks" class="small"></div>
+      </div>
+      <p class="small muted" id="dynastyNotes"></p>
+    </div>
   </section>
   <section class="view" id="view-h2h" aria-label="H2H matchup projections">
     <div class="card"><h2>H2H matchup projections <span class="tag">Planned</span></h2><p>Project upcoming matchups using scoring settings, expected lineups, player availability and schedules.</p><p class="small muted">Matchup calculations are planned.</p></div>
@@ -1098,6 +1130,7 @@
     </details>
   </section>
 </main>
+<p class="small muted" style="text-align:center">Dynasty market values by <a href="https://fantasycalc.com" style="color:inherit">FantasyCalc</a></p>
 <script src="/auction-values.js"></script>
 <script src="/keeper-rules.js"></script>
 <script src="/next-season-prices.js"></script>
@@ -1116,6 +1149,7 @@
 <script src="/player-lookup-ui.js"></script>
 <script src="/draft-lean.js"></script>
 <script src="/coverage-ui.js"></script>
+<script src="/dynasty-ui.js"></script>
 <script>
 // ---------- LEAGUE CONFIG ----------
 // LEAGUE / mySlot are set per active league profile by applyLeagueProfile() (see LEAGUES registry + INIT below).
@@ -3590,7 +3624,7 @@ async function loadMe(){
 }
 // Tabs only an admin should ever see: league administration and anything that
 // edits shared league structure rather than your own draft prep.
-const ADMIN_ONLY_VIEWS = ['commish','leagues','data','coverage'];
+const ADMIN_ONLY_VIEWS = ['commish','leagues','data','coverage','dynasty'];
 function canSave(){ return !GUEST_MODE && (ME.admin || ME.signedIn); }
 function roomOnly(){ return GUEST_MODE || (ME.accountsEnabled && !ME.signedIn); }
 function applyAccessUI(){
@@ -8819,6 +8853,7 @@ const APP_PAGES={
   inseason:{area:'inseason',label:'Waiver Lab'},
   coverage:{area:'inseason',label:'Safety & Coverage'},
   'season-trades':{area:'inseason',label:'Trade Lab'},
+  dynasty:{area:'inseason',label:'Dynasty values'},
   roto:{area:'inseason',label:'Roto standings'},
   report:{area:'inseason',label:'League report'},
   h2h:{area:'inseason',label:'H2H matchups'},
@@ -8844,7 +8879,7 @@ function appPageAvailable(view){
   if(view==='report')return leagueReportAvailable();
   if(view==='h2h')return LEAGUE.scoringMode!=='roto'&&LEAGUE.leagueType!=='guillotine';
   if(view==='radar')return radarVisible();
-  if(view==='ranker')return SPORT.id==='nfl';
+  if(view==='ranker'||view==='dynasty')return SPORT.id==='nfl';
   return true;
 }
 function appAreaAvailable(area){return Object.keys(APP_PAGES).some(v=>APP_PAGES[v].area===area&&appPageAvailable(v));}
@@ -8900,6 +8935,7 @@ function showAppPage(view,{historyMode='push',load=true}={}){
     if(view==='inseason')loadInSeasonState();
     if(view==='coverage'&&typeof loadCoveragePanel==='function')loadCoveragePanel();
     if(view==='season-trades')loadYahooPendingTrades();
+    if(view==='dynasty'&&typeof loadDynasty==='function')loadDynasty(CURRENT_LEAGUE_ID);
     if(view==='ranker')loadRanker();
     if(view==='lookup'&&typeof renderPlayerLookup==='function')renderPlayerLookup();
     if(view==='roto'&&typeof renderRotoForecast==='function')renderRotoForecast();
@@ -9589,6 +9625,7 @@ function applyLeagueProfile(id){
   restoreAppNavigation();
   if(ACTIVE_PAGE==='coverage'&&typeof loadCoveragePanel==='function')loadCoveragePanel();
   if(ACTIVE_PAGE==='season-trades')loadYahooPendingTrades();
+  if(ACTIVE_PAGE==='dynasty'&&typeof loadDynasty==='function')loadDynasty(CURRENT_LEAGUE_ID);
   if(ACTIVE_PAGE==='lookup'&&typeof renderPlayerLookup==='function')renderPlayerLookup();
   loadSetup();
   loadExposure();

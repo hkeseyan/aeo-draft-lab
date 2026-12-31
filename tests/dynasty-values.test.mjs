@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import worker from '../worker.js';
+import {
+  MARKET_GRID, MARKET_KEY, blendedRate, buildDynastyBoard, dueMarketKeys, marketHistoryKey, marketKey,
+  ownedPicks, projectYears, refreshMarket, replacementLevels, seasonPoints, settingsFromSleeper, uncountedScoring,
+} from '../dynasty-values.js';
+import { NFL_PRODUCTION } from '../nfl-production.js';
+
+const league = {
+  name: 'Fixture', season: '2026', total_rosters: 12, roster_positions: ['QB', 'RB', 'WR', 'TE', 'FLEX', 'SUPER_FLEX', 'BN'],
+  settings: { type: 2, draft_rounds: 3 },
+  scoring_settings: { pass_yd: 0.04, pass_td: 6, rush_yd: 0.1, rush_td: 6, rec: 1, rec_yd: 0.1, rec_td: 6, bonus_rec_te: 0.5, bonus_pass_yd_300: 2 },
+};
+
+// Settings: each league picks its own market combination.
+assert.deepEqual(settingsFromSleeper(league), { qbs: 2, teams: 12, ppr: 1, tep: 'te+' });
+assert.deepEqual(settingsFromSleeper({ total_rosters: 12, roster_positions: ['QB'], scoring_settings: { rec: 0.5, bonus_rec_te: 1 } }),
+  { qbs: 1, teams: 12, ppr: 0.5, tep: 'te++' });
+assert.equal(settingsFromSleeper({ scoring_settings: {} }).tep, 'none');
+assert.equal(MARKET_GRID.length, 18);
+assert.equal(new Set(MARKET_GRID.map(marketKey)).size, 18);
+
+// Scoring: TE premium applies to tight ends only.
+const row = [10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 50, 500, 5, 0, 20, 0];
+assert.equal(seasonPoints(row, league.scoring_settings, 'WR'), 130);
+assert.equal(seasonPoints(row, league.scoring_settings, 'TE'), 155);
+assert.equal(blendedRate({ pos: 'WR', seasons: { 2026: row } }, 2026, league.scoring_settings), 13);
+assert.equal(blendedRate({ pos: 'WR', seasons: { 2026: [5, ...row.slice(1)] } }, 2026, league.scoring_settings), null);
+assert.deepEqual(uncountedScoring(league.scoring_settings), ['bonus_pass_yd_300']);
+
+// Replacement is the best player left after every lineup is filled.
+const pool = ['QB', 'QB', 'QB', 'RB', 'RB', 'RB'].map((pos, i) => ({ pos, ppg: 20 - i }));
+assert.deepEqual(replacementLevels(pool, ['QB', 'RB', 'SUPER_FLEX'], 1), { QB: 18, RB: 16, WR: 0, TE: 0 });
+const young = projectYears(20, 'RB', 22, 10), old = projectYears(20, 'RB', 30, 10);
+assert.ok(young[2] > young[0] && old[2] < old[0]);
+
+// Picks follow Sleeper's trades.
+const rosters = [{ roster_id: 1, owner_id: 'a', players: [] }, { roster_id: 2, owner_id: 'b', players: [] }];
+const picks = ownedPicks(league, rosters, [{ season: '2027', round: 1, roster_id: 2, owner_id: 1 }]);
+assert.equal(picks.length, 3 * 3 * 2);
+assert.equal(picks.filter((p) => p.owner === 1 && p.name === '2027 1st').length, 2);
+
+// Market refresh: stale or missing combinations only, failures keep old values.
+const [starId, star] = Object.entries(NFL_PRODUCTION.players).find(([, p]) => p.pos === 'WR' && p.seasons[2026]?.[0] >= 12);
+const feed = [
+  { player: { sleeperId: starId, name: star.name, position: 'WR', maybeAge: 25.2 }, value: 5000, trend30Day: 10 },
+  { player: { sleeperId: null, name: '2027 1st', position: 'PICK' }, value: 3000 },
+  ...Array.from({ length: 100 }, (_, i) => ({ player: { sleeperId: `x${i}`, name: `X ${i}`, position: 'RB' }, value: i + 1 })),
+];
+const ok = async () => ({ ok: true, json: async () => feed });
+const now = Date.parse('2027-01-01T00:00:00Z');
+const store = await refreshMarket({}, ['q2-t12-p1-te+'], ok, now);
+assert.deepEqual(store.combos['q2-t12-p1-te+'].values[starId], [5000, 10]);
+assert.deepEqual(store.combos['q2-t12-p1-te+'].values['pick:2027 1st'], [3000, 0]);
+assert.equal(dueMarketKeys(store, now + 3600000, 99).includes('q2-t12-p1-te+'), false);
+assert.equal(dueMarketKeys(store, now + 5 * 3600000, 99).includes('q2-t12-p1-te+'), true);
+await refreshMarket(store, ['q2-t12-p1-te+'], async () => ({ ok: false, status: 500 }), now + 5 * 3600000);
+assert.equal(store.combos['q2-t12-p1-te+'].values[starId][0], 5000);
+assert.match(store.combos['q2-t12-p1-te+'].error, /500/);
+
+const board = buildDynastyBoard({ league, users: [{ user_id: 'a', display_name: 'Alpha' }], traded: [],
+  rosters: [{ roster_id: 1, owner_id: 'a', players: [starId, 'nobody'] }], store, production: NFL_PRODUCTION });
+assert.equal(board.teams[0].name, 'Alpha');
+assert.equal(board.players[starId].market, 5000);
+assert.equal(board.players[starId].years.length, 3);
+assert.equal(board.teams[0].picks.find((p) => p.name === '2027 1st').market, 3000);
+assert.equal(board.unmatched, 1);
+
+// Worker: the schedule pulls a few combinations per tick from GET values/current
+// only, and the routes are private.
+const data = new Map([['league:sl', JSON.stringify({ id: 'sl', name: 'Sleeper League', sport: 'nfl', sleeperLeagueId: '123' })]]);
+const kv = {
+  get: async (k, o) => (data.has(k) ? (o?.type === 'json' ? JSON.parse(data.get(k)) : data.get(k)) : null),
+  put: async (k, v) => data.set(k, v),
+  delete: async (k) => data.delete(k),
+  list: async ({ prefix }) => ({ keys: [...data.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })) }),
+};
+const calls = [];
+const native = globalThis.fetch;
+globalThis.fetch = async (input) => {
+  const url = new URL(input);
+  calls.push(url.href);
+  if (url.hostname === 'api.fantasycalc.com') return ok();
+  if (url.hostname === 'api.sleeper.app') {
+    const body = url.pathname.endsWith('/rosters') ? [{ roster_id: 1, owner_id: 'a', players: [starId] }]
+      : url.pathname.endsWith('/users') ? [{ user_id: 'a', display_name: 'Alpha' }]
+        : url.pathname.endsWith('/traded_picks') ? [] : league;
+    return { ok: true, json: async () => body };
+  }
+  throw new Error(`Unexpected fetch: ${url}`);
+};
+const env = { MOCKS: kv };
+const tick = async (iso) => {
+  let pending;
+  worker.scheduled({ cron: '5,20,35,50 * * * *', scheduledTime: Date.parse(iso) }, env, { waitUntil(p) { pending = p; } });
+  await pending;
+};
+for (let i = 0; i < 6; i++) await tick(`2027-01-01T1${i}:05:00Z`.replace(/T1(\d)/, (_, n) => `T0${n}`));
+const market = calls.filter((c) => c.includes('fantasycalc'));
+assert.ok(market.every((c) => c.startsWith('https://api.fantasycalc.com/values/current?')));
+assert.equal(new Set(market).size, 18);
+assert.equal(Object.keys((await kv.get(MARKET_KEY, { type: 'json' })).combos).length, 18);
+assert.ok(data.has(marketHistoryKey('2027-01-01')));
+
+const get = (path, extra = {}) => worker.fetch(new Request(`https://lab.test${path}`), { ...env, ...extra }, {});
+assert.equal((await get('/api/dynasty/board?league=sl', { AUTH_TOKEN: 'fixture' })).status, 401);
+assert.deepEqual((await (await get('/api/dynasty/leagues')).json()).leagues, [{ id: 'sl', name: 'Sleeper League' }]);
+const res = await get('/api/dynasty/board?league=sl');
+assert.equal(res.status, 200);
+const body = await res.json();
+assert.equal(body.players[starId].market, 5000);
+assert.equal(body.market.url, 'https://fantasycalc.com');
+assert.equal((await get('/api/dynasty/board?league=nope')).status, 404);
+assert.ok(!calls.some((c) => c.includes('keeptradecut')));
+globalThis.fetch = native;
+console.log('Dynasty values: settings, scoring, projections, picks, market refresh schedule and private routes passed.');
