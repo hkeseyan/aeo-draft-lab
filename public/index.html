@@ -574,6 +574,12 @@
       </div>
       <div class="small muted" style="margin-top:6px" id="keeperTally"></div>
       <div class="small muted" id="keeperBasis" style="display:none;margin-top:6px"><label style="cursor:pointer"><input type="checkbox" id="projectKeepers"> Assume likely keepers for teams with none ticked</label> · <span id="keeperBasisNote"></span></div>
+      <div class="small muted" id="draftLeanBox" style="display:none;margin-top:6px">
+        <label style="cursor:pointer" id="draftLeanSwitch"><input type="checkbox" id="draftLeanOn"> “Goes” follows how this league drafts</label>
+        <button class="btn ghost" id="draftLeanRead">Read past drafts from Yahoo</button>
+        <span id="draftLeanStatus"></span>
+        <details id="draftLeanDetails" style="margin-top:4px"><summary>What it changes compared with ADP only</summary><div id="draftLeanDiff" style="overflow-x:auto"></div></details>
+      </div>
       <div style="margin-top:8px">
         <button class="btn ghost" id="nextKeeperBtn" style="display:none">Show next season's keeper costs (from Yahoo's draft)</button>
         <div class="small muted" id="nextKeeperStatus" style="margin-top:6px"></div>
@@ -1097,6 +1103,7 @@
 <script src="/trade-partners.js"></script>
 <script src="/player-lookup.js"></script>
 <script src="/player-lookup-ui.js"></script>
+<script src="/draft-lean.js"></script>
 <script src="/coverage-ui.js"></script>
 <script>
 // ---------- LEAGUE CONFIG ----------
@@ -4825,12 +4832,34 @@ function payKeepers(keepers,pickOwner){
 // ---------- WHERE A PLAYER REALLY GOES ----------
 // With keepers off the board and their picks used up, a player ranked 70th can
 // go at pick 43. Returns player -> the overall pick he'd go at in this league if
-// he were not kept (null = he'd go undrafted), by ADP among everyone not kept.
-function keeperDraftBoard(keepers,pickOwner){
+// he were not kept (null = he'd go undrafted), by ADP among everyone not kept,
+// with positions mixed the way this league has drafted them when that is known
+// and switched on (draft-lean.js).
+function activeLean(){
+  const lean=LEAGUE.draftLean;
+  if(!lean||lean.teams!==LEAGUE.teams)return null;
+  try{if(localStorage.getItem('draftLeanOff:'+CURRENT_LEAGUE_ID))return null;}catch(e){}
+  return lean;
+}
+function keeperDraftBoard(keepers,pickOwner,lean=activeLean()){
   const {paid}=payKeepers(keepers,pickOwner||ownerOf);
   const used=new Set(paid.map(x=>x.pick)), own=new Map(paid.map(x=>[x.p.id,x.pick]));
   const open=[];for(let o=1;o<=totalPicks;o++)if(!used.has(o))open.push(o);
   const gone=new Set(keepers.map(k=>(findPlayer(k.name)||{}).id));
+  if(lean){
+    const free=PLAYERS.filter(p=>!gone.has(p.id)).sort((a,b)=>marketAdp(a)-marketAdp(b));
+    const ranks=list=>new Map(DraftLean.order(list,lean).map((p,i)=>[p.id,i]));
+    const base=ranks(free);
+    return player=>{
+      const mine=own.get(player.id);
+      if(!gone.has(player.id))return open[base.get(player.id)]||null;
+      // A kept player is priced with his own pick handed back.
+      let at=free.findIndex(p=>marketAdp(p)>=marketAdp(player));if(at<0)at=free.length;
+      const i=ranks(free.slice(0,at).concat(player,free.slice(at))).get(player.id);
+      const mineOpen=mine==null?open:open.concat(mine).sort((a,b)=>a-b);
+      return mineOpen[i]||null;
+    };
+  }
   const adps=PLAYERS.filter(p=>!gone.has(p.id)).map(marketAdp).sort((a,b)=>a-b);
   return player=>{
     const adp=marketAdp(player);let lo=0,hi=adps.length;
@@ -6622,6 +6651,7 @@ function renderTeams(){
   const baseVals=isAuction?auctionTargetBaseValues():null;
   const valuation=isAuction?null:valuationKeepers(), goes=isAuction?null:keeperDraftBoard(valuation.list);
   renderKeeperBasis(valuation);
+  renderDraftLean(valuation&&valuation.list);
   const tally=[];
   OWNERS.forEach(owner=>{
     const isMe=owner===ME_OWNER, roster=effRoster(owner);
@@ -6693,6 +6723,83 @@ function renderKeeperBasis(v){
   el('projectKeepers').onchange=e=>{PROJECT_KEEPERS=e.target.checked;renderTeams();renderKeeperValueTable();};
   el('keeperBasisNote').textContent=`“Goes” counts ${v.ticked} ticked`+(v.assumed?` + ${v.assumed} assumed`:'')+' keepers.';
 }
+function yahooLinked(prof){return prof.platform==='yahoo'||!!prof.yahooLeagueKey||!!prof.yahooLeagueId;}
+async function yahooKeyFor(profile){
+  if(profile.yahooLeagueKey)return profile.yahooLeagueKey;
+  const r=await fetch('/api/yahoo/leagues?game='+SPORT.id);const d=await r.json();
+  if(!r.ok)throw new Error(d.error||('HTTP '+r.status));
+  const list=d.leagues||[];
+  const hit=list.find(l=>profile.yahooLeagueId&&String(l.key).endsWith('.l.'+profile.yahooLeagueId))
+    ||list.find(l=>String(l.name).toLowerCase()===String(profile.name).toLowerCase());
+  if(!hit)throw new Error('this league is not among your current Yahoo leagues');
+  return hit.key;
+}
+// Read up to three past drafts and save what they show on the league.
+async function readDraftHistory(){
+  const id=CURRENT_LEAGUE_ID, profile=LEAGUES[id]||{}, status=el('draftLeanStatus'), button=el('draftLeanRead');
+  button.disabled=true;status.textContent='Reading past drafts from Yahoo…';
+  try{
+    let key=await yahooKeyFor(profile);
+    const seasons=[];
+    for(let hop=0;key&&hop<5&&seasons.length<3;hop++){
+      const r=await fetch('/api/yahoo/draft-history?key='+encodeURIComponent(key));const d=await r.json();
+      if(!r.ok)throw new Error(d.error||('HTTP '+r.status));
+      if(d.picks.length&&d.teams===LEAGUE.teams)seasons.push(d);
+      key=d.previous;
+    }
+    if(id!==CURRENT_LEAGUE_ID)return;
+    const lean=DraftLean.build(seasons,LEAGUE.teams);
+    if(!lean)throw new Error('Yahoo returned no past '+LEAGUE.teams+'-team draft for this league');
+    const r=await fetch('/api/leagues/'+encodeURIComponent(id),{method:'PUT',headers:{'Content-Type':'application/json',...tokenHdr()},body:JSON.stringify({...LEAGUES[id],draftLean:lean})});
+    if(!r.ok)throw new Error('read, but not saved (HTTP '+r.status+')');
+    LEAGUES[id]=await r.json();
+    if(id!==CURRENT_LEAGUE_ID)return;
+    LEAGUE.draftLean=lean;
+    try{localStorage.removeItem('draftLeanOff:'+id);}catch(e){}
+    renderTeams();renderKeeperValueTable();
+  }catch(e){status.textContent='⚠ '+e.message;}
+  finally{button.disabled=false;}
+}
+function renderDraftLean(keepers){
+  const box=el('draftLeanBox');if(!box)return;
+  const lean=LEAGUE.draftLean&&LEAGUE.draftLean.teams===LEAGUE.teams?LEAGUE.draftLean:null;
+  const linked=yahooLinked(LEAGUES[CURRENT_LEAGUE_ID]||{});
+  box.style.display=keepers&&LEAGUE.leagueType==='keeper'&&(lean||linked)?'':'none';
+  if(box.style.display)return;
+  el('draftLeanRead').style.display=linked?'':'none';
+  el('draftLeanRead').textContent=lean?'Re-read':'Read past drafts from Yahoo';
+  el('draftLeanRead').onclick=readDraftHistory;
+  el('draftLeanSwitch').style.display=lean?'':'none';
+  el('draftLeanDetails').style.display=lean?'':'none';
+  el('draftLeanOn').checked=!!activeLean();
+  el('draftLeanOn').onchange=e=>{
+    try{e.target.checked?localStorage.removeItem('draftLeanOff:'+CURRENT_LEAGUE_ID):localStorage.setItem('draftLeanOff:'+CURRENT_LEAGUE_ID,'1');}catch(err){}
+    renderTeams();renderKeeperValueTable();
+  };
+  el('draftLeanStatus').textContent=lean?'From the '+lean.seasons.join(', ')+' draft'+(lean.seasons.length>1?'s':'')+'; keeper picks not counted.':'ADP only until the past drafts are read.';
+  if(lean)renderDraftLeanDiff(lean,keepers);
+}
+// League habit against ADP: how many of each position are gone by a round, and
+// which rostered players land in a different round because of it.
+function renderDraftLeanDiff(lean,keepers){
+  const wrap=el('draftLeanDiff');wrap.innerHTML='';
+  const gone=new Set(keepers.map(k=>(findPlayer(k.name)||{}).id));
+  const free=PLAYERS.filter(p=>!gone.has(p.id)).sort((a,b)=>marketAdp(a)-marketAdp(b));
+  const rounds=[2,4,6,9,12].filter(r=>r<=LEAGUE.rounds);
+  const table=document.createElement('table');table.className='keeper-table';
+  const row=(cells,tag)=>{const tr=table.insertRow();cells.forEach(c=>{const td=document.createElement(tag||'td');td.textContent=c;tr.appendChild(td);});};
+  row(['Gone by end of',...rounds.map(r=>'R'+r)],'th');
+  ['QB','RB','WR','TE'].forEach(pos=>row([pos+' (league / ADP)',...rounds.map(r=>{
+    const n=r*LEAGUE.teams;return DraftLean.goneBy(lean,pos,n)+' / '+free.slice(0,n).filter(p=>p.pos===pos).length;})]));
+  const plain=keeperDraftBoard(keepers,undefined,null), leaned=keeperDraftBoard(keepers,undefined,lean);
+  const moved=[...new Set(OWNERS.flatMap(o=>effRoster(o).filter(r=>r.keeper!=null).map(r=>findPlayer(r.player)).filter(Boolean)))]
+    .map(p=>({p,a:roundOfPick(plain(p)),b:roundOfPick(leaned(p))}))
+    .filter(x=>x.a!==x.b).sort((x,y)=>x.b-y.b);
+  const list=document.createElement('div');list.style.marginTop='4px';
+  const name=r=>r>LEAGUE.rounds?'FA':'R'+r;
+  list.textContent=moved.length?moved.length+' rostered players change round: '+moved.map(x=>`${x.p.name} ${name(x.a)} → ${name(x.b)}`).join(', ')+'.':'No rostered player changes round.';
+  wrap.append(table,list);
+}
 function autoKeepers(){
   if(LEAGUE.leagueType!=='keeper')return;
   if(LEAGUE.keeperCostType==='dollar'){
@@ -6755,7 +6862,7 @@ function updateKeeperCopy(){
   const autoBtn=el('autoKeepers'), clearBtn=el('clearKeepers');
   const nextBtn=el('nextKeeperBtn'), prof=LEAGUES[CURRENT_LEAGUE_ID]||{};
   if(nextBtn){
-    nextBtn.style.display=(LEAGUE.leagueType==='keeper'&&(prof.platform==='yahoo'||prof.yahooLeagueKey||prof.yahooLeagueId))?'':'none';
+    nextBtn.style.display=(LEAGUE.leagueType==='keeper'&&yahooLinked(prof))?'':'none';
     nextBtn.onclick=showYahooKeeperCosts;el('nextKeeperStatus').textContent='';el('nextKeeperCosts').innerHTML='';
   }
   if(autoBtn){autoBtn.style.display=(LEAGUE.leagueType==='keeper')?'':'none';autoBtn.textContent=LEAGUE.keeperCostType==='dollar'?"✨ Auto-project rival positive-value keepers":"✨ Auto-assign each team\'s best keepers (by value)";}
@@ -7650,16 +7757,7 @@ async function showYahooKeeperCosts(){
   const id=CURRENT_LEAGUE_ID, profile=LEAGUES[id]||{}, status=el('nextKeeperStatus'), box=el('nextKeeperCosts');
   box.innerHTML='';status.textContent='Reading the draft from Yahoo…';
   try{
-    let key=profile.yahooLeagueKey;
-    if(!key){
-      const r=await fetch('/api/yahoo/leagues?game='+SPORT.id);const d=await r.json();
-      if(!r.ok)throw new Error(d.error||('HTTP '+r.status));
-      const list=d.leagues||[];
-      const hit=list.find(l=>profile.yahooLeagueId&&String(l.key).endsWith('.l.'+profile.yahooLeagueId))
-        ||list.find(l=>String(l.name).toLowerCase()===String(profile.name).toLowerCase());
-      if(!hit)throw new Error('this league is not among your current Yahoo leagues');
-      key=hit.key;
-    }
+    const key=await yahooKeyFor(profile);
     const auction=LEAGUE.keeperCostType==='dollar';
     let rules=Object.keys(LEAGUE.keeperRules||{}).length?LEAGUE.keeperRules:auction?{annualIncrease:1,undraftedFirstKeeperCost:2}:{undraftedKeeperRound:10};
     if(id==='aeo-keepers')rules={...LEAGUES_DEFAULT['aeo-keepers'].keeperRules,...rules};
@@ -7707,7 +7805,7 @@ async function showYahooKeeperCosts(){
       card.appendChild(table);box.appendChild(card);
     });
     status.textContent=(board.priced?'Nothing saved. ✕ = can’t be kept.':'No costs to show.')
-      +(goes?' “Goes” assumes each team keeps its best '+LEAGUE.maxKeepers+', on last preseason’s ADP.':'')
+      +(goes?' “Goes” assumes each team keeps its best '+LEAGUE.maxKeepers+', on last preseason’s ADP'+(activeLean()?', mixed by position the way this league drafts':'')+'.':'')
       +(board.notes.length?' ⚠ '+board.notes.join('; ')+'.':'');
   }catch(e){status.textContent='⚠ '+e.message;}
 }
@@ -9295,6 +9393,7 @@ function applyLeagueProfile(id){
     auctionMaxPriceShare:profile.auctionMaxPriceShare||null,
     keeperHorizon:(profile.keeperHorizon!=null?profile.keeperHorizon:null),
     keeperRules:profile.keeperRules||{},
+    draftLean:profile.draftLean||null,
     auctionValuation:profile.auctionValuation||null,
     auctionCompetitiveness:profile.auctionCompetitiveness||4,
     auctionBudget:profile.auctionBudget||200,rosterSize:profile.rosterSize||profile.rounds||16,irSlots:profile.irSlots||0,minBid:profile.minBid||1,

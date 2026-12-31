@@ -19,7 +19,7 @@ let html = fs.readFileSync('public/index.html', 'utf8');
 // index.html pulls external scripts (/auction-values.js, /player-pools.js, /sport-config.js).
 // jsdom won't fetch them, so inline them here — otherwise the league profiles and helpers
 // that reference their constants throw before LEAGUES_DEFAULT is ever defined.
-for (const file of ['auction-values', 'player-pools', 'sport-config']) {
+for (const file of ['auction-values', 'player-pools', 'sport-config', 'draft-lean']) {
   html = html.replace(`<script src="/${file}.js"></script>`,
     () => '<script>' + fs.readFileSync(`public/${file}.js`, 'utf8') + '</script>');
 }
@@ -1209,6 +1209,19 @@ ok &= check('no errors in NBA auction',()=>errors.slice(0,3).join(' | '),'');
     () => ev('(() => { const v = valuationKeepers(); const per = {}; v.list.forEach(k => per[k.team] = (per[k.team]||0) + 1); return [v.assumed > 10, Math.max(...Object.values(per))].join(); })()'), 'true,3');
   ok &= check('the switch turns the assumption off', () => ev('PROJECT_KEEPERS=false; const n = valuationKeepers().assumed; PROJECT_KEEPERS=true; n'), 0);
   ok &= check('team cards head their columns once', () => w.document.querySelector('#teamsWrap .keeper-head').textContent, 'PlayerCostGoesVal');
+  // The league's own draft habit: here every quarterback goes before anyone else.
+  ev('var qbs = ranked.filter(p => p.pos === "QB"); var habit = {teams:12, seasons:["2026"], curve:{QB:qbs.map((p,i)=>(i+1)/1000)}}; LEAGUE.draftLean = null;');
+  ev('var plainBoard = keeperDraftBoard([]); LEAGUE.draftLean = habit; var lb = keeperDraftBoard([]);');
+  ok &= check('a league habit moves quarterbacks up', 'lb(qbs[0])', 1);
+  ok &= check('ADP only is still available beside it', () => ev('keeperDraftBoard([], undefined, null)(qbs[0]) === plainBoard(qbs[0])'), true);
+  ok &= check('a habit leaves quarterbacks in ADP order', () => ev('lb(qbs[1]) - lb(qbs[0])'), 1);
+  ok &= check('a kept player is priced by the habit too', () => ev('keeperDraftBoard([{name:qbs[0].name, team:1, round:10}])(qbs[0])'), 1);
+  ev('renderTeams()');
+  ok &= check('the habit is visible with what it changes', () => w.document.getElementById('draftLeanBox').textContent,
+    v => v.includes('From the 2026 draft') && v.includes('QB (league / ADP)') && /change round|No rostered/.test(v));
+  ev('var cb = document.getElementById("draftLeanOn"); cb.checked = false; cb.onchange({target:cb})');
+  ok &= check('switching it off goes back to ADP only', () => ev('keeperDraftBoard([])(qbs[0]) === plainBoard(qbs[0])'), true);
+  ev('localStorage.removeItem("draftLeanOff:aeo-keepers"); LEAGUE.draftLean = null; renderTeams()');
   ok &= check('team card rows show cost, where he goes and value',
     () => [...w.document.querySelector('#teamsWrap label .kcols').children].map(c => c.textContent).join(' '), v => /^R\d+ (R\d+|FA|—) ([+-]?\d+|—)$/.test(v));
   ok &= check('round colours get steadily darker from round 1 to the last',
