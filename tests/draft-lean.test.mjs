@@ -10,6 +10,7 @@ const lean = build([
   { season: '2024', teams: 10, picks: picks('WR WR') }
 ], 12);
 assert.deepEqual(lean.seasons, ['2026', '2025']);
+assert.deepEqual(lean.counts, [{ season: '2026', picks: 5, keepers: 1 }, { season: '2025', picks: 4, keepers: 0 }]);
 assert.deepEqual(lean.curve.QB, [2, 2]);   // (3rd + 1st) / 2; only 2025 had a second
 assert.deepEqual(lean.curve.RB, [2]);
 assert.deepEqual(lean.curve.DST, [4]);

@@ -1224,6 +1224,10 @@ ok &= check('no errors in NBA auction',()=>errors.slice(0,3).join(' | '),'');
     v => v.includes('From the 2026 draft') && v.includes('QB (league / ADP)') && /change round|No rostered/.test(v));
   ev('var cb = document.getElementById("draftLeanOn"); cb.checked = false; cb.onchange({target:cb})');
   ok &= check('switching it off goes back to ADP only', () => ev('keeperDraftBoard([])(qbs[0]) === plainBoard(qbs[0])'), true);
+  ev('LEAGUE.draftLean = {...habit, counts:[{season:"2026", picks:180, keepers:30}]}; renderTeams()');
+  ok &= check('the status says what was read', () => w.document.getElementById('draftLeanStatus').textContent, v => v.includes('2026: 180 picks, 30 of them keepers'));
+  ok &= check('a dynasty league shows none of the last league\'s "Goes" controls',
+    () => ev('(() => { const t = LEAGUE.leagueType; LEAGUE.leagueType = "dynasty"; renderTeams(); const r = [document.getElementById("draftLeanBox").style.display, document.getElementById("keeperBasis").style.display].join(); LEAGUE.leagueType = t; return r; })()'), 'none,none');
   ev('localStorage.removeItem("draftLeanOff:aeo-keepers"); LEAGUE.draftLean = null; renderTeams()');
   ok &= check('team card rows show cost, where he goes and value',
     () => [...w.document.querySelector('#teamsWrap label .kcols').children].map(c => c.textContent).join(' '), v => /^R\d+ (R\d+|FA|—) ([+-]?\d+|—)$/.test(v));

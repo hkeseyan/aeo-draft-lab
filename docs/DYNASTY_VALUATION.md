@@ -23,7 +23,9 @@ league (`docs/KEEPERS.md`).
 The three Sleeper rows come from the in-season connector's cached Sleeper
 settings (`league_type` 2, which is Sleeper's dynasty). **Their saved profiles
 say `redraft`**: the Sleeper importer (`GET /api/import/sleeper/:id`) sets no
-`leagueType`. Fix that before any valuation reads the profile.
+`leagueType`. The importer was fixed on 2026-12-31 and now sets it, but the three
+saved profiles still say `redraft`; change them on the Leagues tab before any
+valuation reads them.
 
 ## What data is available
 

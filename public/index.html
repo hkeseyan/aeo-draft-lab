@@ -6664,7 +6664,7 @@ function renderTeamsDynasty(){
 }
 function renderTeams(){
   const wrap=el('teamsWrap'); if(!wrap)return; wrap.innerHTML='';
-  if(LEAGUE.leagueType==='dynasty'){ renderTeamsDynasty(); return; }
+  if(LEAGUE.leagueType==='dynasty'){ renderKeeperBasis(null);renderDraftLean(null); renderTeamsDynasty(); return; }
   const isAuction=LEAGUE.keeperCostType==='dollar';
   const baseVals=isAuction?auctionTargetBaseValues():null;
   const valuation=isAuction?null:valuationKeepers(), goes=isAuction?null:keeperDraftBoard(valuation.list);
@@ -6775,7 +6775,7 @@ async function readDraftHistory(){
     LEAGUE.draftLean=lean;
     try{localStorage.removeItem('draftLeanOff:'+id);}catch(e){}
     renderTeams();renderKeeperValueTable();
-  }catch(e){status.textContent='⚠ '+e.message;}
+  }catch(e){if(id===CURRENT_LEAGUE_ID)status.textContent='⚠ '+e.message;}
   finally{button.disabled=false;}
 }
 function renderDraftLean(keepers){
@@ -6794,7 +6794,9 @@ function renderDraftLean(keepers){
     try{e.target.checked?localStorage.removeItem('draftLeanOff:'+CURRENT_LEAGUE_ID):localStorage.setItem('draftLeanOff:'+CURRENT_LEAGUE_ID,'1');}catch(err){}
     renderTeams();renderKeeperValueTable();
   };
-  el('draftLeanStatus').textContent=lean?'From the '+lean.seasons.join(', ')+' draft'+(lean.seasons.length>1?'s':'')+'; keeper picks not counted.':'ADP only until the past drafts are read.';
+  // What was read, per season, so a short or unmarked draft stands out.
+  const read=lean&&(lean.counts||[]).map(c=>`${c.season}: ${c.picks} picks, ${c.keepers} of them keepers`).join('; ');
+  el('draftLeanStatus').textContent=lean?'From the '+lean.seasons.join(', ')+' draft'+(lean.seasons.length>1?'s':'')+'; keeper picks not counted.'+(read?' Read '+read+'.':''):'ADP only until the past drafts are read.';
   if(lean)renderDraftLeanDiff(lean,keepers);
 }
 // League habit against ADP: how many of each position are gone by a round, and
@@ -7376,7 +7378,8 @@ async function importFromSleeper(){
     el('lgOwners').value=(data.owners||[]).join(', ');
     renderOwnerSlotInputs(data.owners||[], data.ownerSlot||{}, (data.owners||[])[0]||'');
     el('lgRostersRaw').value=data.rostersRaw||'';
-    el('sleeperImportStatus').textContent='✓ Imported as a NEW league — review fields below (draft type, superflex, scoring, keeper rules aren\'t set by this import) then Save to create it. This will not overwrite any existing league.';
+    if(data.leagueType)el('lgLeagueType').value=data.leagueType;
+    el('sleeperImportStatus').textContent='✓ Imported as a NEW league — review fields below (draft type, superflex, scoring, keeper rules aren\'t set by this import'+(data.leagueType?'':'; nor is the league type')+') then Save to create it. This will not overwrite any existing league.';
   }catch(e){ el('sleeperImportStatus').textContent='⚠ Import failed: '+e.message; }
 }
 async function importFromFantrax(){
