@@ -1,5 +1,5 @@
 import { analyzeScheduleWaivers, planningWindow, localDate, shiftDate } from './waiver-planner.js';
-import { advanceNbaSeasonRefresh, currentNbaSeason, fetchGameSchedule, manualGameSchedule, nbaTeamsScheduleResponse } from './waiver-schedules.js';
+import { advanceNbaSeasonRefresh, currentNbaSeason, fetchGameSchedule, manualGameSchedule, nbaSeasonKey, nbaTeamsScheduleResponse } from './waiver-schedules.js';
 import { buildYahooHockeyWaiverExport } from './yahoo-hockey-export.js';
 import { normalizeYahooPendingTrades } from './yahoo-pending-trades.js';
 import { isKeeperLeague, keeperAdvice, keeperSeasons, labelWaiverReport } from './yahoo-keeper-costs.js';
@@ -52,7 +52,8 @@ import {
   summarizeCoverage
 } from './coverage-ledger.js';
 import { diffTransactions, txnScanContentHash, txnScanKey } from './transaction-diff.js';
-import { auditMultiDayLineups, falseNegativesKey, lineupAuditContentHash, lineupAuditKey, normalizeIntentionalBench } from './lineup-audit.js';
+import { auditMultiDayLineups, falseNegativesKey, lineupAuditContentHash, lineupAuditKey, normalizeIntentionalBench, starterCountsFromSettings } from './lineup-audit.js';
+import { deriveRecentFormFromHashtag, evaluateRotoRosterWorthiness } from './games-cap-worthiness.js';
 import { FinanceLedger } from './finance-store.js';
 import { HASHTAG_MODES, hashtagRosKey, parseNbaHashtag, validateHashtagSnapshot } from './hashtag-parser.js';
 import {
@@ -1885,6 +1886,54 @@ async function yahooRosterForDate(token, teamKey, dateStr, sport = "nba") {
   return yahooPlayerRows(raw, "", sport);
 }
 __name(yahooRosterForDate, "yahooRosterForDate");
+async function computeRotoStartWorthinessForLeague(kv, profile, roster, { settingsRecord = null, now = Date.now() } = {}) {
+  const sport = profile?.sport || "nba";
+  const [rotoCurrent, opinionsDoc, nbaSeasonSnap, hashtagRos, hashtagStream14, hashtagBlend14] = await Promise.all([
+    kv.get(rotoCurrentKey(profile.id), { type: "json" }),
+    kv.get(opinionsKey(sport), { type: "json" }),
+    sport === "nba" ? kv.get(nbaSeasonKey(currentNbaSeason(new Date(now))), { type: "json" }) : Promise.resolve(null),
+    sport === "nba" ? kv.get(hashtagRosKey("ros"), { type: "json" }) : Promise.resolve(null),
+    sport === "nba" ? kv.get(hashtagRosKey("stream14"), { type: "json" }) : Promise.resolve(null),
+    sport === "nba" ? kv.get(hashtagRosKey("blend14"), { type: "json" }) : Promise.resolve(null)
+  ]);
+  const liveStarters = (!profile?.starters || !Object.keys(profile.starters).length)
+    ? starterCountsFromSettings(settingsRecord?.summary?.rosterPositions, sport)
+    : null;
+  const liveMaxGp = Number(settingsRecord?.summary?.rules?.max_games_played);
+  const effectiveProfile = {
+    ...profile,
+    sport,
+    ...(liveStarters ? { starters: liveStarters } : {}),
+    ...(profile?.maxGamesPlayed == null && profile?.gamesCap == null && liveMaxGp > 0 ? { maxGamesPlayed: liveMaxGp } : {})
+  };
+  const playerPool = loadSportPool(sport, {
+    playersCsv: effectiveProfile.playersCsv,
+    platformEligibility: effectiveProfile.platformEligibility
+  });
+  const schedulesByTeam = nbaSeasonSnap?.teams && typeof nbaSeasonSnap.teams === "object" ? nbaSeasonSnap.teams : null;
+  const recentFormByPlayer = deriveRecentFormFromHashtag(hashtagRos, hashtagStream14 || hashtagBlend14);
+  const result = evaluateRotoRosterWorthiness({
+    roster: Array.isArray(roster) ? roster : [],
+    profile: effectiveProfile,
+    rotoCurrent,
+    schedulesByTeam,
+    playerPool,
+    recentFormByPlayer,
+    opinionsDoc,
+    now
+  });
+  return {
+    result,
+    meta: {
+      hasRotoCurrent: Boolean(rotoCurrent?.teams?.length),
+      rotoCurrentFetchedAt: rotoCurrent?.fetchedAt || null,
+      hasSchedule: Boolean(schedulesByTeam),
+      hasRecentForm: Boolean(recentFormByPlayer && Object.keys(recentFormByPlayer).length),
+      hasOpinions: Boolean(opinionsDoc && Object.keys(opinionsDoc.records || {}).length)
+    }
+  };
+}
+__name(computeRotoStartWorthinessForLeague, "computeRotoStartWorthinessForLeague");
 async function runLineupAudit(env, kv, originUrl, profile, snapshot, txnScanState, { now = Date.now() } = {}) {
   const existing = await kv.get(lineupAuditKey(profile.id), { type: "json" });
   if (!snapshot?.sourceStatus?.yahoo?.ok || !snapshot?.myTeam?.key) {
@@ -1962,6 +2011,27 @@ async function runLineupAudit(env, kv, originUrl, profile, snapshot, txnScanStat
     ? Math.floor((existing.auditedAt - 60 * 1000) / 1000)
     : Math.floor((now - 24 * 60 * 60 * 1000) / 1000);
   const recentMyMoves = (txnScanState?.recentMyMoves || []).filter((m) => !m.timestamp || m.timestamp >= cutoffTs);
+  let startWorthiness = null;
+  const shouldEvaluateRotoWorthiness =
+    (sport === "nba" || sport === "nhl") &&
+    (profile.scoringMode === "roto" ||
+      profile.gamesCap != null ||
+      profile.maxGamesPlayed != null ||
+      lineupMode?.ignoreIdleSwaps === true);
+  if (shouldEvaluateRotoWorthiness) {
+    try {
+      const worthinessRoster = Array.isArray(rostersByDate[today]) && rostersByDate[today].length
+        ? rostersByDate[today]
+        : (Array.isArray(snapshot.roster) ? snapshot.roster : []);
+      if (worthinessRoster.length) {
+        const { result } = await computeRotoStartWorthinessForLeague(kv, profile, worthinessRoster, { settingsRecord, now });
+        startWorthiness = result;
+      }
+    } catch (e) {
+      console.error({ event: "roto_start_worthiness_failed", leagueId: profile.id, sport, error: e.message });
+      startWorthiness = null;
+    }
+  }
   const audit = auditMultiDayLineups({
     rostersByDate,
     schedulesByDate,
@@ -1970,6 +2040,7 @@ async function runLineupAudit(env, kv, originUrl, profile, snapshot, txnScanStat
     recentMyMoves,
     settingsRosterPositions: settingsRecord?.summary?.rosterPositions || null,
     lineupMode,
+    startWorthiness,
     now
   });
   const contentHash = await lineupAuditContentHash(audit);
@@ -4305,6 +4376,43 @@ var worker_default = {
           });
         }
         return J({ error: `Unknown tool: ${tool}` }, 404);
+      }
+      if (path === "/api/inseason/roto-start-worthiness") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        const targetId = leagueId(url);
+        const [profile, snapshot, settingsRecord] = await Promise.all([
+          kv.get(leagueProfileKey(targetId), { type: "json" }),
+          kv.get(leagueSnapshotKey(targetId), { type: "json" }),
+          kv.get(settingsSnapshotKey(targetId), { type: "json" })
+        ]);
+        const resolvedProfile = profile || { id: targetId, name: targetId, sport: "nba", platform: "yahoo" };
+        const sport = resolvedProfile.sport || "nba";
+        if (sport !== "nba" && sport !== "nhl") {
+          return J({ error: "Roto start-worthiness is only supported for NBA and NHL leagues." }, 400);
+        }
+        const roster = Array.isArray(snapshot?.roster) ? snapshot.roster : [];
+        if (!roster.length) {
+          return J({ error: "No roster snapshot cached for this league." }, 404);
+        }
+        const { result, meta } = await computeRotoStartWorthinessForLeague(kv, resolvedProfile, roster, { settingsRecord });
+        return J({
+          leagueId: targetId,
+          leagueName: resolvedProfile.name || targetId,
+          sport,
+          provenance: {
+            readOnly: true,
+            evaluatedAt: result.evaluatedAt,
+            rosterSyncedAt: snapshot?.syncedAt || null,
+            ...meta
+          },
+          capSummary: result.capSummary,
+          contestedCategories: result.contestedCategories,
+          evaluations: result.evaluations,
+          evaluationsByKey: result.evaluationsByKey,
+          evaluationsByName: result.evaluationsByName
+        });
       }
       if (path === "/api/inseason/coverage") {
         const denied = requireAdmin();

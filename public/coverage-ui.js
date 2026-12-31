@@ -140,11 +140,9 @@
     ].filter(Boolean).join(' · ');
 
     const lm = entry.lineupMode || {};
-    const intentionalList = Array.isArray(lm.intentionalBench) ? lm.intentionalBench : [];
     const modeTags = [
       lm.efficiencyMode ? '<span class="tag" style="margin-left:6px">Efficiency mode</span>' : '',
       lm.ignoreIdleSwaps ? '<span class="tag" style="margin-left:6px">Games-cap guard</span>' : '',
-      intentionalList.length ? `<span class="tag" style="margin-left:6px" title="${esc(intentionalList.join(', '))}">Deliberate bench (${intentionalList.length})</span>` : '',
     ].filter(Boolean).join('');
     const isGuillotine = /guillotine|off-with-their-heads/i.test(`${entry.leagueId || ''} ${entry.leagueName || ''} ${entry.format || ''}`);
 
@@ -185,15 +183,13 @@
             <button type="button" class="btn ghost small" data-cov-il-save="${esc(entry.leagueId)}">Save IL rule</button>
           </div>
           <div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--line,#263044)">
-            <div><b>Lineup mode &amp; deliberate bench holds</b></div>
+            <div><b>Lineup mode</b></div>
             <div class="row" style="margin-top:6px;gap:10px;flex-wrap:wrap;align-items:center">
               <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" data-cov-mode-eff="${esc(entry.leagueId)}"${lm.efficiencyMode ? ' checked' : ''}> Efficiency mode (suppress idle swaps)</label>
               <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" data-cov-mode-cap="${esc(entry.leagueId)}"${lm.ignoreIdleSwaps ? ' checked' : ''}> Games-cap / ignore idle swaps</label>
-            </div>
-            <div class="row" style="margin-top:6px;gap:6px;flex-wrap:wrap;align-items:center">
-              <input type="text" data-cov-mode-bench="${esc(entry.leagueId)}" value="${esc(intentionalList.join(', '))}" placeholder="Deliberately benched players (e.g. Dejounte Murray)" style="min-width:240px;flex:1">
               <button type="button" class="btn ghost small" data-cov-mode-save="${esc(entry.leagueId)}">Save lineup mode</button>
             </div>
+            <div class="small muted" style="margin-top:6px">Games-cap roto leagues automatically evaluate bench start-worthiness from cap pace, contested category gaps, and recent form.</div>
           </div>
           ${(entry.settings?.recentChanges || []).length
             ? `<div style="margin-top:8px"><b>Recent commissioner changes</b><ul style="margin:4px 0 0 18px">${entry.settings.recentChanges
@@ -377,7 +373,6 @@
     const statusEl = document.getElementById('coverageStatus');
     const effEl = document.querySelector(`[data-cov-mode-eff="${CSS.escape(leagueId)}"]`);
     const capEl = document.querySelector(`[data-cov-mode-cap="${CSS.escape(leagueId)}"]`);
-    const benchEl = document.querySelector(`[data-cov-mode-bench="${CSS.escape(leagueId)}"]`);
     if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
     try {
       const r = await fetch(
@@ -388,7 +383,6 @@
           body: JSON.stringify({
             efficiencyMode: Boolean(effEl?.checked),
             ignoreIdleSwaps: Boolean(capEl?.checked),
-            intentionalBench: benchEl ? benchEl.value.trim() : '',
           }),
         }
       );
