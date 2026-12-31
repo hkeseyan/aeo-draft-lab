@@ -70,9 +70,6 @@ struct SignInView: View {
                     Button {
                         Task {
                             await appState.auth.signInWithGoogle()
-                            if appState.auth.isAuthenticated {
-                                await appState.refreshAll()
-                            }
                         }
                     } label: {
                         HStack(spacing: 10) {
