@@ -1,0 +1,136 @@
+import Foundation
+
+struct MobilePushPrefs: Codable, Sendable, Equatable {
+    var enabled: Bool
+    var quietHoursEnabled: Bool
+    var quietStartHourPt: Int
+    var quietEndHourPt: Int
+    var notifyOutStarter: Bool
+    var notifyEmptySlot: Bool
+    var notifyLineupReset: Bool
+    var notifyIdleSwap: Bool
+    var notifyCommissionerChange: Bool
+    var notifyInjuryDowngrade: Bool
+    var mutedLeagues: [String]
+    var updatedAt: Double?
+
+    static let defaults = MobilePushPrefs(
+        enabled: true,
+        quietHoursEnabled: true,
+        quietStartHourPt: 23,
+        quietEndHourPt: 7,
+        notifyOutStarter: true,
+        notifyEmptySlot: true,
+        notifyLineupReset: true,
+        notifyIdleSwap: true,
+        notifyCommissionerChange: true,
+        notifyInjuryDowngrade: true,
+        mutedLeagues: [],
+        updatedAt: nil
+    )
+
+    init(
+        enabled: Bool = true,
+        quietHoursEnabled: Bool = true,
+        quietStartHourPt: Int = 23,
+        quietEndHourPt: Int = 7,
+        notifyOutStarter: Bool = true,
+        notifyEmptySlot: Bool = true,
+        notifyLineupReset: Bool = true,
+        notifyIdleSwap: Bool = true,
+        notifyCommissionerChange: Bool = true,
+        notifyInjuryDowngrade: Bool = true,
+        mutedLeagues: [String] = [],
+        updatedAt: Double? = nil
+    ) {
+        self.enabled = enabled
+        self.quietHoursEnabled = quietHoursEnabled
+        self.quietStartHourPt = quietStartHourPt
+        self.quietEndHourPt = quietEndHourPt
+        self.notifyOutStarter = notifyOutStarter
+        self.notifyEmptySlot = notifyEmptySlot
+        self.notifyLineupReset = notifyLineupReset
+        self.notifyIdleSwap = notifyIdleSwap
+        self.notifyCommissionerChange = notifyCommissionerChange
+        self.notifyInjuryDowngrade = notifyInjuryDowngrade
+        self.mutedLeagues = mutedLeagues
+        self.updatedAt = updatedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        quietHoursEnabled = try c.decodeIfPresent(Bool.self, forKey: .quietHoursEnabled) ?? true
+        quietStartHourPt = try c.decodeIfPresent(Int.self, forKey: .quietStartHourPt) ?? 23
+        quietEndHourPt = try c.decodeIfPresent(Int.self, forKey: .quietEndHourPt) ?? 7
+        notifyOutStarter = try c.decodeIfPresent(Bool.self, forKey: .notifyOutStarter) ?? true
+        notifyEmptySlot = try c.decodeIfPresent(Bool.self, forKey: .notifyEmptySlot) ?? true
+        notifyLineupReset = try c.decodeIfPresent(Bool.self, forKey: .notifyLineupReset) ?? true
+        notifyIdleSwap = try c.decodeIfPresent(Bool.self, forKey: .notifyIdleSwap) ?? true
+        notifyCommissionerChange = try c.decodeIfPresent(Bool.self, forKey: .notifyCommissionerChange) ?? true
+        notifyInjuryDowngrade = try c.decodeIfPresent(Bool.self, forKey: .notifyInjuryDowngrade) ?? true
+        mutedLeagues = try c.decodeIfPresent([String].self, forKey: .mutedLeagues) ?? []
+        updatedAt = try c.decodeIfPresent(Double.self, forKey: .updatedAt)
+    }
+}
+
+struct MobilePushPrefsResponse: Codable, Sendable {
+    let ok: Bool?
+    let apnsConfigured: Bool
+    let registeredDevices: Int
+    let prefs: MobilePushPrefs
+}
+
+struct MobilePushNotificationPreview: Codable, Sendable, Identifiable, Hashable {
+    var id: String { fingerprint }
+    let fingerprint: String
+    let leagueId: String?
+    let leagueName: String?
+    let sport: String?
+    let category: String
+    let urgencyLabel: String?
+    let interruptionLevel: String?
+    let title: String
+    let body: String
+    let deepLink: String?
+    let itemCount: Int?
+}
+
+struct SuppressedReasonCount: Codable, Sendable, Identifiable, Hashable {
+    var id: String { reason }
+    let reason: String
+    let count: Int
+}
+
+struct MobilePushPreviewResponse: Codable, Sendable {
+    let ok: Bool
+    let dryRun: Bool
+    let apnsConfigured: Bool
+    let inQuietHours: Bool
+    let deferredForQuietHours: Bool?
+    let registeredDevices: Int
+    let readyToSend: Int
+    let sentCount: Int?
+    let alreadySentCount: Int
+    let suppressedCount: Int
+    let suppressedReasons: [SuppressedReasonCount]
+    let notifications: [MobilePushNotificationPreview]
+}
+
+struct MobileDeviceRecord: Codable, Sendable, Identifiable, Hashable {
+    var id: String { tokenHash }
+    let tokenHash: String
+    let tokenHint: String
+    let environment: String
+    let deviceName: String
+    let bundleId: String
+    let registeredAt: Double?
+    let updatedAt: Double?
+}
+
+struct MobileDeviceRegisterResponse: Codable, Sendable {
+    let ok: Bool
+    let apnsConfigured: Bool
+    let device: MobileDeviceRecord
+    let count: Int
+}

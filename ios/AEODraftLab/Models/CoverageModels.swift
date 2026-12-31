@@ -182,6 +182,7 @@ struct CoverageLeagueEntry: Codable, Sendable, Identifiable, Hashable {
     let lastSuccessfulReadAt: Double?
     let lastTransactionScanAt: Double?
     let lineupHorizonChecked: LineupHorizon?
+    let lineupMode: LineupModeConfig?
     let irStatus: IRStatusSummary?
     let settings: CoverageSettingsSummary?
     let transactions: CoverageTransactionsSummary?
@@ -201,6 +202,7 @@ struct CoverageLeagueEntry: Codable, Sendable, Identifiable, Hashable {
         lastSuccessfulReadAt: Double? = nil,
         lastTransactionScanAt: Double? = nil,
         lineupHorizonChecked: LineupHorizon? = nil,
+        lineupMode: LineupModeConfig? = nil,
         irStatus: IRStatusSummary? = nil,
         settings: CoverageSettingsSummary? = nil,
         transactions: CoverageTransactionsSummary? = nil,
@@ -219,6 +221,7 @@ struct CoverageLeagueEntry: Codable, Sendable, Identifiable, Hashable {
         self.lastSuccessfulReadAt = lastSuccessfulReadAt
         self.lastTransactionScanAt = lastTransactionScanAt
         self.lineupHorizonChecked = lineupHorizonChecked
+        self.lineupMode = lineupMode
         self.irStatus = irStatus
         self.settings = settings
         self.transactions = transactions
@@ -240,6 +243,7 @@ struct CoverageLeagueEntry: Codable, Sendable, Identifiable, Hashable {
         lastSuccessfulReadAt = try c.decodeIfPresent(Double.self, forKey: .lastSuccessfulReadAt)
         lastTransactionScanAt = try c.decodeIfPresent(Double.self, forKey: .lastTransactionScanAt)
         lineupHorizonChecked = try c.decodeIfPresent(LineupHorizon.self, forKey: .lineupHorizonChecked)
+        lineupMode = try c.decodeIfPresent(LineupModeConfig.self, forKey: .lineupMode)
         irStatus = try c.decodeIfPresent(IRStatusSummary.self, forKey: .irStatus)
         settings = try c.decodeIfPresent(CoverageSettingsSummary.self, forKey: .settings)
         transactions = try c.decodeIfPresent(CoverageTransactionsSummary.self, forKey: .transactions)
@@ -498,13 +502,72 @@ struct LineupModeResponse: Codable, Sendable {
     let ok: Bool
     let leagueId: String
     let lineupMode: LineupModeConfig
+    let coverage: CoverageLeagueEntry?
 }
 
-struct LineupModeConfig: Codable, Sendable, Equatable {
+struct LineupModeConfig: Codable, Sendable, Equatable, Hashable {
     var ignoreIdleSwaps: Bool
     var efficiencyMode: Bool
+    var intentionalBench: [String]
     var note: String
     var updatedAt: Double?
+
+    init(
+        ignoreIdleSwaps: Bool = false,
+        efficiencyMode: Bool = false,
+        intentionalBench: [String] = [],
+        note: String = "",
+        updatedAt: Double? = nil
+    ) {
+        self.ignoreIdleSwaps = ignoreIdleSwaps
+        self.efficiencyMode = efficiencyMode
+        self.intentionalBench = intentionalBench
+        self.note = note
+        self.updatedAt = updatedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ignoreIdleSwaps = try c.decodeIfPresent(Bool.self, forKey: .ignoreIdleSwaps) ?? false
+        efficiencyMode = try c.decodeIfPresent(Bool.self, forKey: .efficiencyMode) ?? false
+        intentionalBench = try c.decodeIfPresent([String].self, forKey: .intentionalBench) ?? []
+        note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        updatedAt = try c.decodeIfPresent(Double.self, forKey: .updatedAt)
+    }
+}
+
+enum ActionUrgencyHelper {
+    /// Mirrors `daily-briefing.js` `actionUrgency()` in Pacific Time (`America/Los_Angeles`).
+    static func urgency(dateString: String?, message: String, referenceDate: Date = Date()) -> (tier: Int, label: String, date: String?) {
+        let extractedDate: String? = {
+            if let d = dateString, !d.isEmpty { return d }
+            let trimmed = message.trimmingCharacters(in: .whitespaces)
+            if trimmed.count >= 11 {
+                let prefix = String(trimmed.prefix(10))
+                let sep = trimmed[trimmed.index(trimmed.startIndex, offsetBy: 10)]
+                if sep == ":", prefix.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil {
+                    return prefix
+                }
+            }
+            return nil
+        }()
+
+        guard let date = extractedDate else {
+            return (0, "NOW", nil)
+        }
+
+        let fmt = DateFormatter()
+        fmt.timeZone = TimeZone(identifier: "America/Los_Angeles")
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.dateFormat = "yyyy-MM-dd"
+        let today = fmt.string(from: referenceDate)
+        let tomorrowDate = Calendar(identifier: .gregorian).date(byAdding: .day, value: 1, to: referenceDate) ?? referenceDate
+        let tomorrow = fmt.string(from: tomorrowDate)
+
+        if date <= today { return (0, "TODAY", date) }
+        if date == tomorrow { return (1, "TOMORROW", date) }
+        return (2, date, date)
+    }
 }
 
 struct FalseNegativeRecord: Codable, Sendable, Identifiable {

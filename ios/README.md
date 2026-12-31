@@ -10,7 +10,7 @@ xcodegen generate
 open AEODraftLab.xcodeproj
 ```
 
-Or build from the command line for an iOS Simulator:
+Or build and run the unit test suite (`AEODraftLabTests`) from the command line on an iOS Simulator:
 
 ```bash
 cd ios
@@ -19,7 +19,7 @@ xcodebuild -project AEODraftLab.xcodeproj \
   -scheme AEODraftLab \
   -destination 'platform=iOS Simulator,name=iPhone 17' \
   CODE_SIGNING_ALLOWED=NO \
-  build
+  test
 ```
 
 ## Architecture
