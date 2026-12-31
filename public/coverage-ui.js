@@ -140,7 +140,9 @@
     ].filter(Boolean).join(' · ');
 
     const lm = entry.lineupMode || {};
+    const isArchiveOnly = Boolean(entry.archiveOnly || entry.monitoringMode === 'archive_only');
     const modeTags = [
+      isArchiveOnly ? '<span class="tag" style="margin-left:6px">Archive-only</span>' : '',
       lm.efficiencyMode ? '<span class="tag" style="margin-left:6px">Efficiency mode</span>' : '',
       lm.ignoreIdleSwaps ? '<span class="tag" style="margin-left:6px">Games-cap guard</span>' : '',
     ].filter(Boolean).join('');
@@ -161,6 +163,7 @@
           ${entry.platform === 'yahoo' ? `<button type="button" class="btn ghost small" data-cov-archive="${esc(entry.leagueId)}">Archive waiver history</button>` : ''}
           ${entry.platform === 'yahoo' && isGuillotine ? `<button type="button" class="btn ghost small" data-cov-guillotine="${esc(entry.leagueId)}">FAAB market</button>` : ''}
           ${isRoto ? `<button type="button" class="btn ghost small" data-cov-worthiness="${esc(entry.leagueId)}">Start worthiness</button>` : ''}
+          ${isRoto ? `<button type="button" class="btn ghost small" data-cov-progression="${esc(entry.leagueId)}">Roto progression</button>` : ''}
           <button type="button" class="btn ghost small" data-cov-waivers="${esc(entry.leagueId)}">Waiver targets</button>
           ${ackBtn}
         </div>
@@ -176,6 +179,7 @@
       ${uncHtml}
       <div data-cov-guillotine-panel="${esc(entry.leagueId)}" style="margin-top:8px"></div>
       <div data-cov-worthiness-panel="${esc(entry.leagueId)}" style="margin-top:8px"></div>
+      <div data-cov-progression-panel="${esc(entry.leagueId)}" style="margin-top:8px"></div>
       <div data-cov-waivers-panel="${esc(entry.leagueId)}" style="margin-top:8px"></div>
       <details class="small" style="margin-top:8px">
         <summary class="muted">IL rules, lineup mode &amp; settings baseline${ruleSummary ? ` — ${esc(ruleSummary)}` : ''}</summary>
@@ -192,6 +196,7 @@
             <div class="row" style="margin-top:6px;gap:10px;flex-wrap:wrap;align-items:center">
               <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" data-cov-mode-eff="${esc(entry.leagueId)}"${lm.efficiencyMode ? ' checked' : ''}> Efficiency mode (suppress idle swaps)</label>
               <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" data-cov-mode-cap="${esc(entry.leagueId)}"${lm.ignoreIdleSwaps ? ' checked' : ''}> Games-cap / ignore idle swaps</label>
+              <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" data-cov-mode-archive="${esc(entry.leagueId)}"${isArchiveOnly ? ' checked' : ''}> Archive-only (mute daily alerts)</label>
               <button type="button" class="btn ghost small" data-cov-mode-save="${esc(entry.leagueId)}">Save lineup mode</button>
             </div>
             <div class="small muted" style="margin-top:6px">Games-cap roto leagues automatically evaluate bench start-worthiness from cap pace, contested category gaps, and recent form.</div>
@@ -244,6 +249,9 @@
     });
     listEl.querySelectorAll('[data-cov-worthiness]').forEach((btn) => {
       btn.onclick = () => loadRotoStartWorthiness(btn.dataset.covWorthiness, btn);
+    });
+    listEl.querySelectorAll('[data-cov-progression]').forEach((btn) => {
+      btn.onclick = () => loadRotoProgression(btn.dataset.covProgression, btn);
     });
     listEl.querySelectorAll('[data-cov-waivers]').forEach((btn) => {
       btn.onclick = () => loadWaiverOpportunities(btn.dataset.covWaivers, btn);
@@ -384,6 +392,7 @@
     const statusEl = document.getElementById('coverageStatus');
     const effEl = document.querySelector(`[data-cov-mode-eff="${CSS.escape(leagueId)}"]`);
     const capEl = document.querySelector(`[data-cov-mode-cap="${CSS.escape(leagueId)}"]`);
+    const archEl = document.querySelector(`[data-cov-mode-archive="${CSS.escape(leagueId)}"]`);
     if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
     try {
       const r = await fetch(
@@ -394,6 +403,7 @@
           body: JSON.stringify({
             efficiencyMode: Boolean(effEl?.checked),
             ignoreIdleSwaps: Boolean(capEl?.checked),
+            archiveOnly: Boolean(archEl?.checked),
           }),
         }
       );
@@ -524,6 +534,77 @@
     }
   }
 
+  function renderRotoProgression(payload) {
+    const note = payload?.data || payload || {};
+    const team = note.team || {};
+    const pacing = note.pacing || {};
+    const phase = String(pacing.phase || 'balanced');
+    const phaseColors = {
+      'over-cap': { bg: '#991b1b', fg: '#fee2e2' },
+      push: { bg: '#9a3412', fg: '#ffedd5' },
+      ramp: { bg: '#854d0e', fg: '#fef9c3' },
+      patient: { bg: '#1e3a8a', fg: '#dbeafe' },
+      balanced: { bg: '#166534', fg: '#dcfce7' },
+    }[phase] || { bg: '#374151', fg: '#f3f4f6' };
+    const ptsDelta = team.pointsDeltaVsAvg != null
+      ? ` (${team.pointsDeltaVsAvg >= 0 ? '+' : ''}${Number(team.pointsDeltaVsAvg).toFixed(1)} vs avg)`
+      : '';
+    const capLine = pacing.weekly
+      ? `Weekly mode · ${Number(pacing.plannedTotal || 0).toFixed(1)} planned games`
+      : `${Number(pacing.used || 0).toFixed(1)} / ${pacing.totalCapacity || 0} games used (${pacing.overUnder > 0.05 ? `${Number(pacing.overUnder).toFixed(1)} over cap` : `${Number(pacing.unfilled || 0).toFixed(1)} filler open`})`;
+    const cats = Array.isArray(note.normalized?.categories) ? note.normalized.categories : [];
+    const fmtVal = (v, isRatio) => (v == null ? '—' : isRatio && Math.abs(Number(v)) <= 1.5 ? Number(v).toFixed(4) : Number(v).toFixed(1));
+    const catRows = cats.map((c) => `<tr>
+      <td><b>${esc(c.key)}</b></td>
+      <td>${esc(fmtVal(c.myValue, c.isRatio))}</td>
+      <td class="muted">${esc(fmtVal(c.leagueAvg, c.isRatio))}</td>
+      <td>${c.myRank != null ? `#${esc(c.myRank)}` : '—'}</td>
+      <td class="muted">${c.gapToAhead != null ? `-${esc(fmtVal(c.gapToAhead, c.isRatio))} (${esc(c.aheadTeam?.name || 'ahead')})` : '—'}</td>
+      <td class="muted">${c.cushionToBehind != null ? `+${esc(fmtVal(c.cushionToBehind, c.isRatio))} (${esc(c.behindTeam?.name || 'behind')})` : '—'}</td>
+    </tr>`).join('');
+    const contestedTargets = (Array.isArray(note.fillerTarget?.categories) ? note.fillerTarget.categories : [])
+      .filter((c) => c.isContested && c.target != null)
+      .map((c) => {
+        const val = c.isRatio && c.target <= 1 && !c.lowerBetter ? `${(c.target * 100).toFixed(1)}%` : Number(c.target).toFixed(c.isRatio ? 2 : 1);
+        return `${c.key} ${c.direction === 'at most' ? '≤' : '≥'}${val}`;
+      })
+      .join(' · ');
+    const buckets = note.buckets || {};
+    const bucketSummary = [
+      buckets.sureStarts?.length ? `Sure starts (${buckets.sureStarts.length}): ${buckets.sureStarts.slice(0, 6).map((p) => p.name).join(', ')}` : '',
+      buckets.selective?.length ? `Selective (${buckets.selective.length}): ${buckets.selective.slice(0, 6).map((p) => p.name).join(', ')}` : '',
+      buckets.avoidOverstarting?.length ? `Avoid overstarting (${buckets.avoidOverstarting.length}): ${buckets.avoidOverstarting.slice(0, 6).map((p) => p.name).join(', ')}` : '',
+    ].filter(Boolean);
+    return `<div style="padding:10px 12px;border:1px solid var(--line,#263044);border-radius:8px;background:rgba(15,23,42,.45)">
+      <div class="row" style="justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+        <b class="small">Roto progression — ${esc(team.name || 'My Team')} (Rank ${esc(team.rank ?? '—')}/${esc(team.totalTeams ?? '—')} · ${team.points != null ? Number(team.points).toFixed(1) : '—'} pts${esc(ptsDelta)})</b>
+        <span style="display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;background:${phaseColors.bg};color:${phaseColors.fg}">Phase: ${esc(phase)}</span>
+      </div>
+      <div class="small muted" style="margin-top:4px"><b>Games budget:</b> ${esc(capLine)}${pacing.phaseNote ? ` · ${esc(pacing.phaseNote)}` : ''}</div>
+      ${contestedTargets ? `<div class="small muted" style="margin-top:4px"><b>Filler targets (contested):</b> ${esc(contestedTargets)}</div>` : ''}
+      ${catRows ? `<table class="small" style="width:100%;margin-top:8px;border-collapse:collapse"><thead><tr><th align="left">Cat</th><th align="left">Mine</th><th align="left">Lg Avg</th><th align="left">Rank</th><th align="left">Gap Ahead</th><th align="left">Cushion</th></tr></thead><tbody>${catRows}</tbody></table>` : ''}
+      ${bucketSummary.length ? `<div class="small muted" style="margin-top:6px">${bucketSummary.map((line) => `<div>${esc(line)}</div>`).join('')}</div>` : ''}
+      ${note.text ? `<details class="small" style="margin-top:6px"><summary class="muted">Weekly note (copy/paste)</summary><pre style="white-space:pre-wrap;margin:6px 0 0;font-family:inherit">${esc(note.text)}</pre></details>` : ''}
+    </div>`;
+  }
+
+  async function loadRotoProgression(leagueId, btn = null) {
+    const panel = document.querySelector(`[data-cov-progression-panel="${CSS.escape(leagueId)}"]`);
+    if (!panel) return;
+    if (btn) { btn.disabled = true; btn.textContent = 'Loading…'; }
+    panel.innerHTML = `<div class="small muted">Building roto progression &amp; pacing note…</div>`;
+    try {
+      const r = await fetch(`/api/tools/roto_progression?league=${encodeURIComponent(leagueId)}`, { headers: hdrs() });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data?.error || `HTTP ${r.status}`);
+      panel.innerHTML = renderRotoProgression(data);
+    } catch (e) {
+      panel.innerHTML = `<div class="small muted">Roto progression unavailable: ${esc(e.message)}</div>`;
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Roto progression'; }
+    }
+  }
+
   function renderWaiverOpportunities(data) {
     const dc = data?.dropCost || {};
     const rec = data?.recommendation === 'NO_MOVE_RECOMMENDED';
@@ -547,10 +628,21 @@
       : '';
     const dropsOrder = (Array.isArray(data?.suggestedDrops) ? data.suggestedDrops : [])
       .slice(0, 4)
-      .map((d) => `${d.name} [${d.tier}${d.stuckIr ? ', stuck IR' : ''}]`)
+      .map((d) => {
+        const mpgNote = d.liveStats?.recentMpg != null
+          ? `, ${d.liveStats.recentMpg} mpg`
+          : (d.liveStats?.mpg != null ? `, ${d.liveStats.mpg} mpg` : '');
+        return `${d.name} [${d.tier}${d.stuckIr ? ', stuck IR' : ''}${mpgNote}]`;
+      })
       .join(', ');
     const dropsOrderHtml = dropsOrder
       ? `<div class="small muted" style="margin-top:4px"><b>Suggested drop order:</b> ${esc(dropsOrder)}</div>`
+      : '';
+    const pairings = (Array.isArray(data?.pairings) ? data.pairings : []).slice(0, 3);
+    const pairingsHtml = pairings.length
+      ? `<div class="small muted" style="margin-top:4px"><b>Top add/drop pairings:</b> ${pairings
+          .map((p) => `+${esc(p.addPlayer)} / ${p.suggestedDrops?.length ? `-${esc(p.suggestedDrops.join(' & '))}` : '0 drops'}`)
+          .join(' · ')}</div>`
       : '';
     return `<div style="padding:10px 12px;border:1px solid var(--line,#263044);border-radius:8px;background:rgba(15,23,42,.45)">
       <div class="row" style="justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
@@ -560,6 +652,7 @@
       <div class="small muted" style="margin-top:4px">${esc(data?.recommendationReason || '')}</div>
       ${warnHtml}
       ${dropsOrderHtml}
+      ${pairingsHtml}
       ${rows ? `<table class="small" style="width:100%;margin-top:8px;border-collapse:collapse"><thead><tr><th align="left">Player</th><th align="left">Unlock / Status</th><th align="left">Own%</th><th align="left">7d GP</th><th align="left">Signals</th></tr></thead><tbody>${rows}</tbody></table>` : ''}
       ${dropsHtml}
     </div>`;

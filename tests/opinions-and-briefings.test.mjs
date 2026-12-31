@@ -235,6 +235,44 @@ assert.equal(statCatalysts.length, 1);
 assert.equal(statCatalysts[0].catalystType, 'usage_trend');
 assert.match(statCatalysts[0].summary, /breakout in Exhibit 10/i);
 
+// NHL skater & goalie roster-stat catalysts surface automatically too.
+const nhlOp1 = upsertOpinion(
+  null,
+  { sport: 'nhl', player: 'Hot Center', scope: 'redraft', stance: 'like', confidence: 'medium', reasoning: 'Top-6 upside' },
+  NOW
+);
+const nhlOp2 = upsertOpinion(
+  nhlOp1.doc,
+  { sport: 'nhl', player: 'Slumping Goalie', scope: 'redraft', stance: 'target', confidence: 'medium', reasoning: 'Volume starter' },
+  NOW + 1000
+);
+const nhlStatCatalysts = collectOpinionCatalysts({
+  opinionsBySport: { nhl: nhlOp2.doc },
+  activeLeagues: [{ leagueId: 'yahoo-prize-cat-3175', leagueName: 'Yahoo Prize H2H-Cat 3175', sport: 'nhl', issues: [] }],
+  txnScansByLeague: {},
+  rosterStatsByLeague: {
+    'yahoo-prize-cat-3175': {
+      fetchedAt: NOW,
+      season: {
+        byKey: {
+          '465.p.1': { name: 'Hot Center', gp: 25, perGameStats: { g: 0.25, a: 0.35, sog: 2.3 } },
+          '465.p.2': { name: 'Slumping Goalie', gp: 20, totals: { svPct: 0.915 }, perGameStats: { sv: 28, _shotsAgainst: 30.6 } },
+        },
+      },
+      recent: {
+        byKey: {
+          '465.p.1': { name: 'Hot Center', gp: 6, perGameStats: { g: 0.5, a: 0.6, sog: 3.5 } },
+          '465.p.2': { name: 'Slumping Goalie', gp: 5, totals: { svPct: 0.875 }, perGameStats: { sv: 24, _shotsAgainst: 27.4 } },
+        },
+      },
+    },
+  },
+  now: NOW,
+});
+assert.equal(nhlStatCatalysts.length, 2);
+assert.ok(nhlStatCatalysts.some((c) => c.player === 'Hot Center' && /NHL scoring surge/i.test(c.summary)));
+assert.ok(nhlStatCatalysts.some((c) => c.player === 'Slumping Goalie' && /NHL goalie slump/i.test(c.summary)));
+
 // Wire into buildDailyBriefing JSON, textSummary, and briefingEmailHtml.
 const briefingWithCatalysts = buildDailyBriefing({
   coverageEntries: sampleActiveLeagues,

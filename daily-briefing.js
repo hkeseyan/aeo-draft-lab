@@ -157,6 +157,52 @@ function detectRosterStatCatalyst(seasonRow, recentRow, leagueName) {
     }
   }
 
+  // NHL skater output (G + A per game) & SOG swings.
+  const hasNhlSkater =
+    Number.isFinite(Number(seasonRow.perGameStats?.g)) ||
+    Number.isFinite(Number(seasonRow.perGameStats?.a)) ||
+    Number.isFinite(Number(seasonRow.perGameStats?.sog));
+  if (hasNhlSkater) {
+    const sNhlPts = (Number(seasonRow.perGameStats?.g) || 0) + (Number(seasonRow.perGameStats?.a) || 0);
+    const rNhlPts = (Number(recentRow.perGameStats?.g) || 0) + (Number(recentRow.perGameStats?.a) || 0);
+    if (sNhlPts >= 0.45 && rNhlPts / sNhlPts >= 1.4) {
+      return {
+        type: 'usage_trend',
+        summary: `NHL scoring surge in ${leagueName} (${rNhlPts.toFixed(2)} vs ${sNhlPts.toFixed(2)} pts/g)`,
+      };
+    }
+    if (sNhlPts >= 0.5 && rNhlPts / sNhlPts <= 0.55) {
+      return {
+        type: 'usage_trend',
+        summary: `NHL scoring slump in ${leagueName} (${rNhlPts.toFixed(2)} vs ${sNhlPts.toFixed(2)} pts/g)`,
+      };
+    }
+  }
+
+  // NHL goalie SV% swings (reads Yahoo totals.svPct or derived sv / _shotsAgainst).
+  const readSvPct = (row) => {
+    if (Number.isFinite(Number(row?.totals?.svPct))) return Number(row.totals.svPct);
+    const sv = Number(row?.perGameStats?.sv);
+    const sa = Number(row?.perGameStats?._shotsAgainst ?? row?.perGameStats?.sa);
+    return Number.isFinite(sv) && Number.isFinite(sa) && sa > 0 ? sv / sa : NaN;
+  };
+  const sSv = readSvPct(seasonRow);
+  const rSv = readSvPct(recentRow);
+  if (Number.isFinite(sSv) && Number.isFinite(rSv) && sSv > 0.7 && rSv > 0.7) {
+    if (rSv - sSv >= 0.025) {
+      return {
+        type: 'usage_trend',
+        summary: `NHL goalie surge in ${leagueName} (${rSv.toFixed(3)} vs ${sSv.toFixed(3)} SV%)`,
+      };
+    }
+    if (sSv - rSv >= 0.03) {
+      return {
+        type: 'usage_trend',
+        summary: `NHL goalie slump in ${leagueName} (${rSv.toFixed(3)} vs ${sSv.toFixed(3)} SV%)`,
+      };
+    }
+  }
+
   return null;
 }
 
