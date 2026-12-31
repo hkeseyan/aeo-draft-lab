@@ -2,7 +2,7 @@ import { analyzeScheduleWaivers, planningWindow, localDate, shiftDate } from './
 import { advanceNbaSeasonRefresh, currentNbaSeason, fetchGameSchedule, manualGameSchedule, nbaTeamsScheduleResponse } from './waiver-schedules.js';
 import { buildYahooHockeyWaiverExport } from './yahoo-hockey-export.js';
 import { normalizeYahooPendingTrades } from './yahoo-pending-trades.js';
-import { keeperAdvice, keeperSeasons } from './yahoo-keeper-costs.js';
+import { isKeeperLeague, keeperAdvice, keeperSeasons, labelWaiverReport } from './yahoo-keeper-costs.js';
 import { chooseSleeperDraft, needsSleeperPlayerLookup, normalizeSleeperDraft } from './sleeper-draft.js';
 import { extractSleeperSettingsSummary, normalizeSleeperRosterSnapshot, normalizeSleeperTransactions } from './sleeper-inseason.js';
 import { normalizeFantraxDraft } from './fantrax-draft.js';
@@ -1233,6 +1233,21 @@ function yahooKeeperAdvice(token, kv, profile, key) {
   return keeperAdvice({ kv, profile, key, read: (path) => yahooJson(token, path), collect: collectYahooEntities, playerRows: yahooPlayerRows });
 }
 __name(yahooKeeperAdvice, "yahooKeeperAdvice");
+// Adds next season's keeper costs to a waiver report in a Yahoo keeper league.
+async function withKeeperCosts(env, kv, originUrl, profile, input, report) {
+  if (!isKeeperLeague(profile) || !(profile.yahooLeagueKey || profile.yahooLeagueId || profile.platform === "yahoo")) return report;
+  try {
+    const token = await getYahooAccessToken(env, kv, originUrl);
+    if (!token) return report;
+    const key = input.dataSourceStatus?.yahoo?.yahooLeagueKey || await resolveYahooLeagueKey(token, profile);
+    const advice = await yahooKeeperAdvice(token, kv, profile, key);
+    return advice ? labelWaiverReport(report, input, advice) : report;
+  } catch (e) {
+    report.keeper = { notes: [`Keeper costs could not be read (${e.message}).`] };
+    return report;
+  }
+}
+__name(withKeeperCosts, "withKeeperCosts");
 async function yahooFaabSnapshot(env, kv, originUrl, profile, options = {}) {
   const token = await getYahooAccessToken(env, kv, originUrl);
   if (!token) throw new Error("Yahoo account is not connected.");
@@ -1632,7 +1647,7 @@ __name(saveWaiverTicket, "saveWaiverTicket");
 function reportEmailHtml(report) {
   const h = /* @__PURE__ */ __name((v) => String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]), "h");
   if(report.planner==='schedule') return `<h1>${h(report.leagueName)} — ${h(report.window.start)} through ${h(report.window.end)}</h1><p>${h((report.warnings||[]).join(' '))}</p><table border="1" cellpadding="6"><tr><th>Player</th><th>Usable games</th><th>Net games</th><th>Drop</th><th>Reason</th></tr>${report.recommendations.slice(0,20).map(p=>`<tr><td>${h(p.name)}</td><td>${p.usableGames}</td><td>${p.netGames}</td><td>${h(p.suggestedDrop)}</td><td>${h(p.reasons.join('; '))}</td></tr>`).join('')}</table>`;
-  const rows = report.recommendations.slice(0, 20).map((p) => `<tr><td>${h(p.name)}</td><td>${h(p.pos)}</td><td>$${p.recommendedBid}</td><td>$${p.competitiveMarketBid}</td><td>$${p.projectedWinningBid}</td><td>$${p.outlierWinningBid}</td><td>$${p.stretchBid}</td><td>${h(p.reasons.join("; "))}</td></tr>`).join("");
+  const rows = report.recommendations.slice(0, 20).map((p) => `<tr><td>${h(p.name)}${p.keeper ? ` (${h(p.keeper.label)})` : ""}</td><td>${h(p.pos)}</td><td>$${p.recommendedBid}</td><td>$${p.competitiveMarketBid}</td><td>$${p.projectedWinningBid}</td><td>$${p.outlierWinningBid}</td><td>$${p.stretchBid}</td><td>${h(p.reasons.join("; "))}</td></tr>`).join("");
   return `<h1>${h(report.leagueName)} — Week ${report.week} FAAB</h1><p>Budget remaining: $${report.remainingBudget}. Calibration: ${h(report.calibrationVersion)}</p><table border="1" cellpadding="6" cellspacing="0"><thead><tr><th>Player</th><th>Pos</th><th>Suggested</th><th>Competitive market</th><th>Projected win</th><th>Outlier winner</th><th>Stretch</th><th>Why</th></tr></thead><tbody>${rows}</tbody></table><p>${h(report.assumptions.join(" "))}</p>`;
 }
 __name(reportEmailHtml, "reportEmailHtml");
@@ -1707,7 +1722,7 @@ async function runScheduledFaab(env, scheduledDate = /* @__PURE__ */ new Date())
       const currentPool = snapshot.freshness && snapshot.freshness.available && snapshot.freshness.available.current && snapshot.coverage && snapshot.coverage.available === "yahoo" ? snapshot.available : [];
       if (currentPool.length) {
         input.available = currentPool;
-        const report = await saveInSeasonReport(kv, profile.id, analyzeFaab(input, profile));
+        const report = await saveInSeasonReport(kv, profile.id, await withKeeperCosts(env, kv, originUrl, profile, input, analyzeFaab(input, profile)));
         outcome = { date: dateKey, ranAt: Date.now(), status: "created", reportId: report.id, count: report.recommendations.length, source: "yahoo", poolKind: snapshot.freshness.available.kind || "available" };
         if (state.emailEnabled) {
           try {
@@ -4765,6 +4780,8 @@ var worker_default = {
             }
             analysis=analyzeFaab(input,profile);
           } catch(e) { return J({error:e.message,fallback:'Check planning dates, roster slots and schedule coverage; paste schedule CSV if the live feed is unavailable.'},422); }
+          // Draft prices are the owner's Yahoo data, so only the admin's reports carry them.
+          if (!requireAdmin()) analysis = await withKeeperCosts(env, kv, url, profile, input, analysis);
           const report = await saveInSeasonReport(kv, lg, analysis, me);
           const nextState = { ...saved, ...b, remainingBudget: input.remainingBudget, competitorBudgets: input.competitorBudgets || saved.competitorBudgets || [], dataSyncedAt: input.dataSyncedAt || saved.dataSyncedAt, dataCoverage: input.dataCoverage || saved.dataCoverage, dataFreshness: input.dataFreshness || saved.dataFreshness, dataSourceStatus: input.dataSourceStatus || saved.dataSourceStatus, dataSyncError: input.dataSyncError || "", updatedAt: Date.now() };
           delete nextState.syncYahoo;
