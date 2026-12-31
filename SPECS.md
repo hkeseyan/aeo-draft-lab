@@ -1667,19 +1667,23 @@ coverage contract from `docs/IN_SEASON_OPERATIONS_ROADMAP.md` (`VERIFIED_SAFE`,
     1-tap deep-link into Opinions, 24h Injury Watch via `/api/injury-log`,
     Newly Dropped watchlist with waiver-clear countdown pills, 30-day history,
     copy + `ShareLink`), **Leagues**
-    (urgency-sorted coverage with sport/status filters, `.searchable` search,
-    Archive-only league muting/sorting, and 1-tap sequential **Re-check Flagged**),
-    **League Detail & Tools** (live check, ack-settings, read-only Pending Yahoo
-    Trades with next-season keeper cost & eligibility badges, read-only live
+    (urgency-sorted coverage with sport/status/platform filters, **Hide Archived**
+    toggle, `.searchable` search, Archive-only league muting/sorting, and 1-tap
+    sequential **Re-check Flagged** with live `X/Y` progress),
+    **League Detail & Tools** (live check, ack-settings, collapsible **Weekly
+    Starter Games** breakdown for Fantrax weekly-lock leagues, read-only Pending
+    Yahoo Trades with next-season keeper cost & eligibility badges, read-only live
     **Waiver Targets** via `/api/inseason/waiver-opportunities` with stuck-IR
     drop cost & keeper-protected drop guards, Waiver Lab saved reports & active
     tickets with pickup/drop keeper cost badges, read-only **Games-Cap Start
     Worthiness** via `/api/inseason/roto-start-worthiness`, read-only Guillotine
-    FAAB Market history with phase/position medians, contextual bids, and chop
-    waves, NFL **Dynasty Values & Trade Check** for Sleeper NFL leagues via
+    FAAB Market history with phase/position medians, contextual bids, chop waves,
+    and 1-tap **Archive Waiver History** via `/api/inseason/archive-transactions`,
+    NFL **Dynasty Values & Trade Check** for Sleeper NFL leagues via
     `/api/dynasty/board` & `/api/dynasty/adjust` (Market vs. Mine, Gap,
     Contending/Neutral/Rebuilding outlook, personal % adjustments, picks, and
-    uneven-package trade calculator), Current Roster preview with 1-tap
+    uneven-package trade calculator), Current Roster preview with cross-league
+    **Portfolio Exposure** badges via `/api/exposure` and 1-tap
     Intentional Bench Holds, hydrated
     `lineupMode` + Archive-only toggle, manual IL rules, false-negative logging,
     deterministic + server-enriched **Roto Progression** via `/api/roto-current`
@@ -1687,7 +1691,8 @@ coverage contract from `docs/IN_SEASON_OPERATIONS_ROADMAP.md` (`VERIFIED_SAFE`,
     Auction Review, and Open-in-Web link), **Opinions** (P3 search, inline
     version history, 1-tap update, and Catalyst Trigger Check scanning
     24h Injury Watch or custom catalysts via `/api/opinions/review-triggers`), **Alert Preferences & Dry-Run Push
-    Preview** (including temporary morning email toggle & device permission
+    Preview** (including temporary morning/nightly email cadence, 1-tap **Send
+    Now** via `/api/inseason/briefing/send-email`, & device permission
     controls), `AppDelegate` APNs/deep-link wiring, stale-while-revalidate
     `LocalCache` (cleared on sign-out), native `AppIcon`, `AEODraftLabTests`
     XCTest target, and an explicitly badged offline Sample Preview mode.

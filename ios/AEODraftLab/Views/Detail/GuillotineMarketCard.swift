@@ -7,6 +7,8 @@ struct GuillotineMarketCard: View {
     let history: GuillotineHistoryResponse?
     let isLoading: Bool
     let note: String?
+    var isArchiving: Bool = false
+    var onArchive: (() -> Void)? = nil
 
     @State private var isExpanded = true
     @State private var listTab: MarketListTab = .recentBids
@@ -35,6 +37,28 @@ struct GuillotineMarketCard: View {
                     if !h.bids.isEmpty || !h.waves.isEmpty {
                         detailListSection(h)
                     }
+
+                    if let onArchive {
+                        Button {
+                            onArchive()
+                        } label: {
+                            HStack(spacing: 6) {
+                                if isArchiving {
+                                    ProgressView().controlSize(.mini).tint(DLTheme.accent)
+                                } else {
+                                    Image(systemName: "arrow.clockwise")
+                                }
+                                Text(isArchiving ? "Archiving Yahoo History…" : "Refresh Transaction Archive")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(DLTheme.surfaceElevated))
+                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(DLTheme.border, lineWidth: 1))
+                            .foregroundStyle(DLTheme.accent)
+                        }
+                        .disabled(isArchiving)
+                    }
                 } else if isLoading {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small).tint(DLTheme.accent)
@@ -43,11 +67,33 @@ struct GuillotineMarketCard: View {
                             .foregroundStyle(DLTheme.muted)
                     }
                     .padding(.vertical, 6)
-                } else if let note {
-                    Text(note)
-                        .font(.caption)
-                        .foregroundStyle(DLTheme.muted)
-                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    if let note {
+                        Text(note)
+                            .font(.caption)
+                            .foregroundStyle(DLTheme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let onArchive {
+                        Button {
+                            onArchive()
+                        } label: {
+                            HStack(spacing: 6) {
+                                if isArchiving {
+                                    ProgressView().controlSize(.small).tint(.white)
+                                } else {
+                                    Image(systemName: "archivebox.fill")
+                                }
+                                Text(isArchiving ? "Archiving Waiver History…" : "Archive Waiver History")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DLTheme.accent))
+                            .foregroundStyle(.white)
+                        }
+                        .disabled(isArchiving)
+                    }
                 }
             }
             .padding(.top, 8)

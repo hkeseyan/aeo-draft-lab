@@ -200,6 +200,21 @@ final class DraftLabAPI {
         return try await get(path: "/api/inseason/guillotine-history", query: query)
     }
 
+    func archiveLeagueTransactions(leagueId: String) async throws -> ArchiveTransactionsResponse {
+        try await post(
+            path: "/api/inseason/archive-transactions",
+            query: [URLQueryItem(name: "league", value: leagueId)],
+            body: EmptyBody()
+        )
+    }
+
+    func fetchPortfolioExposure(leagueId: String) async throws -> PortfolioExposureResponse {
+        try await get(
+            path: "/api/exposure",
+            query: [URLQueryItem(name: "league", value: leagueId)]
+        )
+    }
+
     func fetchRotoCurrent(leagueId: String) async throws -> RotoCurrentResponse {
         try await get(
             path: "/api/roto-current",
@@ -326,6 +341,16 @@ final class DraftLabAPI {
         return try await post(
             path: "/api/inseason/briefing/email-config",
             body: Payload(enabled: enabled, to: to, hourPt: hourPt, cadence: cadence, nightHourPt: nightHourPt)
+        )
+    }
+
+    func sendBriefingEmailNow(to: String? = nil) async throws -> BriefingEmailSendResponse {
+        struct Payload: Encodable {
+            let to: String?
+        }
+        return try await post(
+            path: "/api/inseason/briefing/send-email",
+            body: Payload(to: to?.isEmpty == true ? nil : to)
         )
     }
 

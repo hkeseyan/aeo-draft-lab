@@ -10,6 +10,7 @@ struct LeagueDetailView: View {
     @State private var detailEntry: CoverageLeagueEntry?
     @State private var leagueProfile: LeagueSnapshotToolResponse.LeagueSafeProfile?
     @State private var rosterRows: [RosterPlayerRow] = []
+    @State private var portfolioExposure: PortfolioExposureResponse?
     @State private var pendingTrades: PendingYahooTradesResponse?
     @State private var pendingTradesLoading = false
     @State private var pendingTradesNote: String?
@@ -39,10 +40,12 @@ struct LeagueDetailView: View {
     @State private var toolsLoading = false
     @State private var toolsNote: String?
 
+    @State private var showWeeklyGames = true
     @State private var showRoster = false
     @State private var showWaiverReport = false
     @State private var showControls = false
     @State private var showFalseNegativeSheet = false
+    @State private var isArchivingTransactions = false
     @State private var actionFeedback: String?
 
     // Editable controls state (hydrated from entry.lineupMode & entry.settings)
@@ -103,6 +106,11 @@ struct LeagueDetailView: View {
                             issuesSection(entry)
                         }
 
+                        // Weekly Starter Games Breakdown (Fantrax weekly-lock leagues)
+                        if !entry.weeklyGames.isEmpty {
+                            weeklyStarterGamesSection(entry)
+                        }
+
                         // Pending Yahoo Trade Offers (Yahoo leagues only, strictly read-only)
                         if entry.platform.lowercased() == "yahoo" {
                             pendingTradesSection(entry)
@@ -140,7 +148,11 @@ struct LeagueDetailView: View {
                             GuillotineMarketCard(
                                 history: guillotineHistory,
                                 isLoading: guillotineLoading,
-                                note: guillotineNote
+                                note: guillotineNote,
+                                isArchiving: isArchivingTransactions,
+                                onArchive: entry.platform.lowercased() == "yahoo"
+                                    ? { Task { await archiveLeagueTransactions(entry: entry) } }
+                                    : nil
                             )
                         }
 
@@ -398,6 +410,90 @@ struct LeagueDetailView: View {
         .dlCard(borderColor: DLTheme.actionOrange.opacity(0.55))
     }
 
+    // MARK: - Weekly Starter Games (Fantrax Weekly Lock)
+
+    private func weeklyStarterGamesSection(_ entry: CoverageLeagueEntry) -> some View {
+        let sorted = entry.weeklyGames.sorted { lhs, rhs in
+            let lg = lhs.gamesInWindow ?? Int.max
+            let rg = rhs.gamesInWindow ?? Int.max
+            if lg != rg { return lg < rg }
+            if lhs.slot != rhs.slot { return lhs.slot < rhs.slot }
+            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+        }
+        let zeroCount = sorted.filter { $0.gamesInWindow == 0 }.count
+        let totalGames = sorted.compactMap(\.gamesInWindow).reduce(0, +)
+
+        return DisclosureGroup(isExpanded: $showWeeklyGames) {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(sorted) { row in
+                    HStack(spacing: 8) {
+                        Text(row.slot.isEmpty ? "—" : row.slot)
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .frame(width: 40, alignment: .center)
+                            .padding(.vertical, 3)
+                            .background(RoundedRectangle(cornerRadius: 5).fill(DLTheme.surface))
+                            .foregroundStyle(DLTheme.muted)
+
+                        VStack(alignment: .leading, spacing: 1) {
+                            HStack(spacing: 5) {
+                                Text(row.name)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(DLTheme.ink)
+                                    .lineLimit(1)
+                                if let st = row.status?.uppercased(), !st.isEmpty {
+                                    Text(st)
+                                        .font(.system(size: 9, weight: .heavy))
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(Capsule().fill(injuryColor(st).opacity(0.22)))
+                                        .foregroundStyle(injuryColor(st))
+                                }
+                            }
+                            if !row.team.isEmpty {
+                                Text(row.team)
+                                    .font(.caption2)
+                                    .foregroundStyle(DLTheme.muted)
+                            }
+                        }
+
+                        Spacer(minLength: 4)
+
+                        let tint = weeklyGamesTint(row.gamesInWindow)
+                        Text(row.gamesInWindow.map { "\($0)g" } ?? "—")
+                            .font(.caption2.weight(.heavy))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(tint.opacity(0.2)))
+                            .foregroundStyle(tint)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(DLTheme.surfaceElevated))
+                }
+            }
+            .padding(.top, 8)
+        } label: {
+            HStack(spacing: 6) {
+                Label("Weekly Starter Games", systemImage: "calendar.badge.clock")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(DLTheme.ink)
+                if zeroCount > 0 {
+                    MetaTagPill(text: "\(zeroCount) w/ 0g", tint: DLTheme.danger)
+                }
+                MetaTagPill(text: "\(totalGames)g · \(sorted.count)", tint: DLTheme.accent)
+            }
+        }
+        .tint(DLTheme.muted)
+        .dlCard(borderColor: zeroCount > 0 ? DLTheme.danger.opacity(0.45) : DLTheme.border)
+    }
+
+    private func weeklyGamesTint(_ games: Int?) -> Color {
+        guard let games else { return DLTheme.muted }
+        if games == 0 { return DLTheme.danger }
+        if games <= 2 { return DLTheme.warning }
+        return DLTheme.positive
+    }
+
     // MARK: - Pending Yahoo Trades (Read-Only)
 
     private func pendingTradesSection(_ entry: CoverageLeagueEntry) -> some View {
@@ -608,6 +704,16 @@ struct LeagueDetailView: View {
 
         return DisclosureGroup(isExpanded: $showRoster) {
             VStack(alignment: .leading, spacing: 12) {
+                if let exp = portfolioExposure, exp.denominator > 0 {
+                    HStack(spacing: 5) {
+                        Image(systemName: "square.stack.3d.up.fill")
+                            .font(.caption2)
+                            .foregroundStyle(DLTheme.accent)
+                        Text("Portfolio exposure across \(exp.denominator) other official \(entry.sport.uppercased()) league\(exp.denominator == 1 ? "" : "s")")
+                            .font(.caption2)
+                            .foregroundStyle(DLTheme.muted)
+                    }
+                }
                 if !starters.isEmpty {
                     rosterGroup(title: "STARTERS (\(starters.count))", players: starters, allowBenchHold: false, entry: entry)
                 }
@@ -636,6 +742,7 @@ struct LeagueDetailView: View {
 
             ForEach(players) { player in
                 let isHeld = intentionalBench.contains { $0.caseInsensitiveCompare(player.name) == .orderedSame }
+                let otherLeagues = portfolioExposure?.otherLeagueCount(forPlayerName: player.name) ?? 0
                 HStack(spacing: 8) {
                     Text(player.rosterSlot.isEmpty ? "—" : player.rosterSlot)
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
@@ -644,7 +751,7 @@ struct LeagueDetailView: View {
                         .background(RoundedRectangle(cornerRadius: 5).fill(DLTheme.surface))
                         .foregroundStyle(DLTheme.muted)
 
-                    VStack(alignment: .leading, spacing: 1) {
+                    VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 5) {
                             Text(player.name)
                                 .font(.caption.weight(.semibold))
@@ -659,9 +766,19 @@ struct LeagueDetailView: View {
                                     .foregroundStyle(injuryColor(player.displayInjuryStatus))
                             }
                         }
-                        Text([player.pos, player.team].filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(.caption2)
-                            .foregroundStyle(DLTheme.muted)
+                        HStack(spacing: 6) {
+                            Text([player.pos, player.team].filter { !$0.isEmpty }.joined(separator: " · "))
+                                .font(.caption2)
+                                .foregroundStyle(DLTheme.muted)
+                            if otherLeagues > 0 {
+                                Text("+\(otherLeagues) lg\(otherLeagues == 1 ? "" : "s")")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Capsule().fill(DLTheme.accent.opacity(0.18)))
+                                    .foregroundStyle(DLTheme.accent)
+                            }
+                        }
                     }
 
                     Spacer(minLength: 4)
@@ -1031,6 +1148,40 @@ struct LeagueDetailView: View {
                     .disabled(isSavingControls)
                 }
 
+                // Yahoo Full-Season Transaction & FAAB Archive (Read-Only toward Yahoo)
+                if entry.platform.lowercased() == "yahoo" {
+                    Divider().overlay(DLTheme.border)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("TRANSACTION & FAAB ARCHIVE")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(DLTheme.muted)
+                        Text("Snapshot full-season Yahoo transactions and FAAB bids into Worker KV for historical analysis (read-only toward Yahoo).")
+                            .font(.caption2)
+                            .foregroundStyle(DLTheme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        Button {
+                            Task { await archiveLeagueTransactions(entry: entry) }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if isArchivingTransactions {
+                                    ProgressView().controlSize(.mini).tint(DLTheme.accent)
+                                } else {
+                                    Image(systemName: "archivebox.fill")
+                                }
+                                Text(isArchivingTransactions ? "Archiving Transactions…" : "Archive Waiver History")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(DLTheme.surfaceElevated))
+                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(DLTheme.border, lineWidth: 1))
+                            .foregroundStyle(DLTheme.accent)
+                        }
+                        .disabled(isArchivingTransactions)
+                    }
+                }
+
                 // Commissioner Settings History
                 if let changes = entry.settings?.recentChanges, !changes.isEmpty {
                     Divider().overlay(DLTheme.border)
@@ -1125,6 +1276,7 @@ struct LeagueDetailView: View {
 
         if appState.auth.isDemoMode {
             rosterRows = SampleData.sampleRoster(for: leagueId)
+            portfolioExposure = SampleData.samplePortfolioExposure(for: leagueId)
             if entry.platform.lowercased() == "yahoo" {
                 pendingTrades = SampleData.samplePendingTrades(for: leagueId)
             }
@@ -1154,7 +1306,9 @@ struct LeagueDetailView: View {
         }
 
         // Load cached snapshot roster & safe profile (zero Yahoo API calls, read-only KV).
-        if let snap = try? await appState.api.fetchLeagueSnapshot(leagueId: leagueId) {
+        async let snapReq = try? appState.api.fetchLeagueSnapshot(leagueId: leagueId)
+        async let exposureReq = try? appState.api.fetchPortfolioExposure(leagueId: leagueId)
+        if let snap = await snapReq {
             leagueProfile = snap.data.profile
             rosterRows = snap.data.snapshot?.roster ?? []
             if let cov = snap.data.coverage {
@@ -1162,6 +1316,7 @@ struct LeagueDetailView: View {
                 syncEditableFieldsFromEntry()
             }
         }
+        portfolioExposure = await exposureReq
 
         // Load latest saved Waiver Lab report & tickets (read-only KV).
         if let reports = try? await appState.api.fetchWaiverReportsIndex(leagueId: leagueId),
@@ -1180,7 +1335,7 @@ struct LeagueDetailView: View {
                 guillotineHistory = try await appState.api.fetchGuillotineHistory(leagueId: leagueId)
             } catch DraftLabAPIError.server(404, _) {
                 guillotineHistory = nil
-                guillotineNote = "No transaction archive yet for this league — archive transactions in AEO Draft Lab web to view FAAB market history."
+                guillotineNote = "No transaction archive yet for this league — tap Archive Waiver History below to snapshot full-season Yahoo FAAB bids."
             } catch {
                 guillotineHistory = nil
                 guillotineNote = error.localizedDescription
@@ -1266,6 +1421,30 @@ struct LeagueDetailView: View {
             startWorthiness = try await appState.api.fetchRotoStartWorthiness(leagueId: leagueId)
         } catch {
             startWorthinessNote = error.localizedDescription
+        }
+    }
+
+    private func archiveLeagueTransactions(entry: CoverageLeagueEntry) async {
+        if appState.auth.isDemoMode {
+            DLHaptics.success()
+            showFeedback("Sample Preview — live archiving snapshots Yahoo transactions to Worker KV.")
+            return
+        }
+        isArchivingTransactions = true
+        defer { isArchivingTransactions = false }
+        do {
+            let res = try await appState.api.archiveLeagueTransactions(leagueId: entry.leagueId)
+            DLHaptics.success()
+            showFeedback("Archived \(res.count) transaction\(res.count == 1 ? "" : "s") (\(res.faabBidsCount) FAAB bid\(res.faabBidsCount == 1 ? "" : "s")).")
+            if isGuillotineLeague {
+                guillotineLoading = true
+                guillotineNote = nil
+                guillotineHistory = try? await appState.api.fetchGuillotineHistory(leagueId: entry.leagueId)
+                guillotineLoading = false
+            }
+        } catch {
+            DLHaptics.warning()
+            showFeedback("Archive failed: \(error.localizedDescription)")
         }
     }
 

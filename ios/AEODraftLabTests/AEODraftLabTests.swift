@@ -1040,4 +1040,111 @@ final class AEODraftLabTests: XCTestCase {
         XCTAssertEqual(cfg.nightHourPt, 19)
         XCTAssertEqual(cfg.lastSentNightDate, "2026-12-30")
     }
+
+    func testWeeklyStarterGamesAndPortfolioExposureDecoding() throws {
+        let covJSON = """
+        {
+          "leagueId": "fantrax-classic-nhl",
+          "leagueName": "TRAX50 Classic NHL 76",
+          "platform": "fantrax",
+          "sport": "nhl",
+          "format": "Points / Weekly",
+          "pilot": false,
+          "status": "PARTIAL",
+          "weeklyGames": [
+            { "name": "Connor McDavid", "slot": "F", "team": "EDM", "status": null, "gamesInWindow": 4 },
+            { "name": "Jake Oettinger", "slot": "G", "team": "DAL", "status": "O", "gamesInWindow": 0 },
+            { "name": "Unknown Player", "slot": "D", "team": "UTA" }
+          ]
+        }
+        """
+        let entry = try JSONDecoder().decode(CoverageLeagueEntry.self, from: Data(covJSON.utf8))
+        XCTAssertEqual(entry.weeklyGames.count, 3)
+        XCTAssertEqual(entry.weeklyGames[0].gamesInWindow, 4)
+        XCTAssertEqual(entry.weeklyGames[1].gamesInWindow, 0)
+        XCTAssertEqual(entry.weeklyGames[1].status, "O")
+        XCTAssertNil(entry.weeklyGames[2].gamesInWindow)
+
+        let expJSON = """
+        {
+          "denominator": 3,
+          "counts": { "stephen curry": 2, "jayson tatum": 1 },
+          "leagues": [
+            { "id": "game-of-zones-dynasty", "name": "Game of Zones", "rostered": 14 }
+          ]
+        }
+        """
+        let exposure = try JSONDecoder().decode(PortfolioExposureResponse.self, from: Data(expJSON.utf8))
+        XCTAssertEqual(exposure.denominator, 3)
+        XCTAssertEqual(exposure.otherLeagueCount(forPlayerName: "Stephen Curry"), 2)
+        XCTAssertEqual(exposure.otherLeagueCount(forPlayerName: "  JAYSON TATUM "), 1)
+        XCTAssertEqual(exposure.otherLeagueCount(forPlayerName: "Not Rostered Elsewhere"), 0)
+        XCTAssertEqual(exposure.leagues.first?.id, "game-of-zones-dynasty")
+    }
+
+    @MainActor
+    func testAppStatePlatformAndHideArchivedFilters() {
+        let state = AppState()
+        state.coverageSummary = SampleData.coverageSummary
+
+        XCTAssertEqual(state.availablePlatforms, ["yahoo", "sleeper", "fantrax"])
+        XCTAssertTrue(state.hasArchivedLeagues)
+
+        let totalCount = state.sortedLeagues.count
+        XCTAssertEqual(state.sortedLeagues.last?.leagueId, "guillotine-archived-2026")
+
+        state.hideArchivedLeagues = true
+        XCTAssertEqual(state.sortedLeagues.count, totalCount - 1)
+        XCTAssertFalse(state.sortedLeagues.contains(where: \.isArchiveOnly))
+
+        state.platformFilter = "fantrax"
+        XCTAssertEqual(state.sortedLeagues.map(\.leagueId), ["fantrax-classic-nhl"])
+
+        state.platformFilter = "sleeper"
+        XCTAssertEqual(state.sortedLeagues.map(\.leagueId), ["peak-d23-dynasty-25"])
+
+        state.platformFilter = "all"
+        state.hideArchivedLeagues = false
+        XCTAssertEqual(state.sortedLeagues.count, totalCount)
+    }
+
+    func testArchiveTransactionsAndBriefingSendEmailDecoding() throws {
+        let archJSON = """
+        {
+          "ok": true,
+          "leagueId": "guillotine-chop-block",
+          "leagueName": "Chop Block Guillotine",
+          "season": "2026",
+          "count": 343,
+          "faabBidsCount": 76,
+          "archivedAt": 1798660000000
+        }
+        """
+        let arch = try JSONDecoder().decode(ArchiveTransactionsResponse.self, from: Data(archJSON.utf8))
+        XCTAssertTrue(arch.ok)
+        XCTAssertEqual(arch.count, 343)
+        XCTAssertEqual(arch.faabBidsCount, 76)
+
+        let okEmailJSON = """
+        {
+          "ok": true,
+          "date": "2026-12-31",
+          "subject": "AEO Draft Lab — Daily Briefing",
+          "actionCount": 2
+        }
+        """
+        let okRes = try JSONDecoder().decode(BriefingEmailSendResponse.self, from: Data(okEmailJSON.utf8))
+        XCTAssertTrue(okRes.ok)
+        XCTAssertEqual(okRes.actionCount, 2)
+
+        let errEmailJSON = """
+        {
+          "ok": false,
+          "reason": "RESEND_API_KEY not configured"
+        }
+        """
+        let errRes = try JSONDecoder().decode(BriefingEmailSendResponse.self, from: Data(errEmailJSON.utf8))
+        XCTAssertFalse(errRes.ok)
+        XCTAssertEqual(errRes.reason, "RESEND_API_KEY not configured")
+    }
 }

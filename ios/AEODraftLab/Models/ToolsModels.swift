@@ -1715,3 +1715,75 @@ struct RotoStartWorthinessResponse: Codable, Sendable {
         evaluations = try c.decodeIfPresent([PlayerWorthinessEvaluation].self, forKey: .evaluations) ?? []
     }
 }
+
+// MARK: - /api/exposure (Cross-League Portfolio Exposure)
+struct PortfolioExposureResponse: Codable, Sendable {
+    let denominator: Int
+    let counts: [String: Int]
+    let leagues: [ExposureLeagueRef]
+
+    struct ExposureLeagueRef: Codable, Sendable, Identifiable, Hashable {
+        let id: String
+        let name: String
+        let rostered: Int
+    }
+
+    init(denominator: Int = 0, counts: [String: Int] = [:], leagues: [ExposureLeagueRef] = []) {
+        self.denominator = denominator
+        self.counts = counts
+        self.leagues = leagues
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        denominator = try c.decodeIfPresent(Int.self, forKey: .denominator) ?? 0
+        counts = try c.decodeIfPresent([String: Int].self, forKey: .counts) ?? [:]
+        leagues = try c.decodeIfPresent([ExposureLeagueRef].self, forKey: .leagues) ?? []
+    }
+
+    /// Number of OTHER official leagues in the same sport where this player is rostered.
+    func otherLeagueCount(forPlayerName name: String) -> Int {
+        let key = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return counts[key] ?? 0
+    }
+}
+
+// MARK: - POST /api/inseason/archive-transactions
+struct ArchiveTransactionsResponse: Codable, Sendable {
+    let ok: Bool
+    let leagueId: String
+    let leagueName: String?
+    let season: String?
+    let count: Int
+    let faabBidsCount: Int
+    let archivedAt: Double?
+
+    init(
+        ok: Bool = true,
+        leagueId: String = "",
+        leagueName: String? = nil,
+        season: String? = nil,
+        count: Int = 0,
+        faabBidsCount: Int = 0,
+        archivedAt: Double? = nil
+    ) {
+        self.ok = ok
+        self.leagueId = leagueId
+        self.leagueName = leagueName
+        self.season = season
+        self.count = count
+        self.faabBidsCount = faabBidsCount
+        self.archivedAt = archivedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? false
+        leagueId = try c.decodeIfPresent(String.self, forKey: .leagueId) ?? ""
+        leagueName = try c.decodeIfPresent(String.self, forKey: .leagueName)
+        season = try c.decodeIfPresent(String.self, forKey: .season)
+        count = try c.decodeIfPresent(Int.self, forKey: .count) ?? 0
+        faabBidsCount = try c.decodeIfPresent(Int.self, forKey: .faabBidsCount) ?? 0
+        archivedAt = try c.decodeIfPresent(Double.self, forKey: .archivedAt)
+    }
+}

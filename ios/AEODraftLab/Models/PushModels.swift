@@ -191,3 +191,11 @@ struct BriefingEmailSaveResponse: Codable, Sendable {
     let config: BriefingEmailConfig
     let emailConfigured: Bool?
 }
+
+struct BriefingEmailSendResponse: Codable, Sendable {
+    let ok: Bool
+    let date: String?
+    let subject: String?
+    let actionCount: Int?
+    let reason: String?
+}

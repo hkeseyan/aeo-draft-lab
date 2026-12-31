@@ -192,6 +192,7 @@ struct CoverageLeagueEntry: Codable, Sendable, Identifiable, Hashable {
     let issues: [CoverageIssue]
     let advisories: [CoverageAdvisory]
     let uncertainty: [String]
+    let weeklyGames: [WeeklyStarterGame]
     let checkedAt: Double?
 
     init(
@@ -215,6 +216,7 @@ struct CoverageLeagueEntry: Codable, Sendable, Identifiable, Hashable {
         issues: [CoverageIssue] = [],
         advisories: [CoverageAdvisory] = [],
         uncertainty: [String] = [],
+        weeklyGames: [WeeklyStarterGame] = [],
         checkedAt: Double? = nil
     ) {
         self.leagueId = leagueId
@@ -237,6 +239,7 @@ struct CoverageLeagueEntry: Codable, Sendable, Identifiable, Hashable {
         self.issues = issues
         self.advisories = advisories
         self.uncertainty = uncertainty
+        self.weeklyGames = weeklyGames
         self.checkedAt = checkedAt
     }
 
@@ -262,6 +265,7 @@ struct CoverageLeagueEntry: Codable, Sendable, Identifiable, Hashable {
         issues = try c.decodeIfPresent([CoverageIssue].self, forKey: .issues) ?? []
         advisories = try c.decodeIfPresent([CoverageAdvisory].self, forKey: .advisories) ?? []
         uncertainty = try c.decodeIfPresent([String].self, forKey: .uncertainty) ?? []
+        weeklyGames = try c.decodeIfPresent([WeeklyStarterGame].self, forKey: .weeklyGames) ?? []
         checkedAt = try c.decodeIfPresent(Double.self, forKey: .checkedAt)
     }
 
@@ -567,6 +571,32 @@ struct CoverageAdvisory: Codable, Sendable, Hashable, Identifiable {
     var id: String { "\(code)|\(message)" }
     let code: String
     let message: String
+}
+
+struct WeeklyStarterGame: Codable, Sendable, Hashable, Identifiable {
+    var id: String { "\(slot)|\(name)|\(team)" }
+    let name: String
+    let slot: String
+    let team: String
+    let status: String?
+    let gamesInWindow: Int?
+
+    init(name: String, slot: String, team: String = "", status: String? = nil, gamesInWindow: Int? = nil) {
+        self.name = name
+        self.slot = slot
+        self.team = team
+        self.status = status
+        self.gamesInWindow = gamesInWindow
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        slot = try c.decodeIfPresent(String.self, forKey: .slot) ?? ""
+        team = try c.decodeIfPresent(String.self, forKey: .team) ?? ""
+        status = try c.decodeIfPresent(String.self, forKey: .status)
+        gamesInWindow = try c.decodeIfPresent(Int.self, forKey: .gamesInWindow)
+    }
 }
 
 struct CoverageActionResponse: Codable, Sendable {
