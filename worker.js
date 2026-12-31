@@ -1238,12 +1238,12 @@ async function yahooPendingTradesLive(env, kv, originUrl, profile) {
     } catch (e) {
       summary = { ...summary, notes: [...summary.notes, "Your roster could not be read, so offers are not judged for next season."] };
     }
-    const { valuer, ranks, note } = await yahooKeeperValues(kv, token, profile, key, keeper);
-    if (ranks) summary = { ...summary, ros: { source: ranks.source, updatedAt: ranks.updatedAt, count: ranks.names.length } };
+    const { valuer, note } = await yahooKeeperValues(kv, token, profile, key, keeper);
+    if (valuer?.from) summary = { ...summary, valueFrom: valuer.from };
     if (note) summary = { ...summary, valueNote: note };
     if (valuer?.value) {
       const players = [...offers.flatMap(o => [...o.giving, ...o.receiving, ...o.unassigned]), ...(summary.roster || [])];
-      for (const p of players) if (p.keeper) p.keeper.value = valuer.value(p.name, p.keeper);
+      for (const p of players) if (p.keeper) p.keeper.value = valuer.value(p.name, p.keeper, p.position || p.pos);
     }
   }
   return { ...(summary && { keeper: summary }), source: "Yahoo Fantasy Sports API", verifiedLiveYahoo: true, fetchedAt: new Date().toISOString(),
@@ -1266,7 +1266,8 @@ async function withKeeperCosts(env, kv, originUrl, profile, input, report) {
     if (!advice) return report;
     const { valuer, note } = await yahooKeeperValues(kv, token, profile, key, advice);
     labelWaiverReport(report, input, advice, valuer);
-    if (note) report.keeper = { ...report.keeper, notes: [...(report.keeper.notes || []), note] };
+    const said = note || (valuer?.from && `Keeper value is from ${valuer.from.source} (${valuer.from.date}).`);
+    if (said) report.keeper = { ...report.keeper, notes: [...(report.keeper.notes || []), said] };
     return report;
   } catch (e) {
     report.keeper = { notes: [`Keeper costs could not be read (${e.message}).`] };
@@ -1278,7 +1279,7 @@ async function yahooKeeperValues(kv, token, profile, key, advice) {
   try {
     const ranks = await rosRanks(kv, profile, hashtagRosKey("ros"));
     const valuer = await keeperValuer({ kv, profile, advice, ranks, teamRosters: () => yahooTeamRosters(token, key, profile.sport || "nfl") });
-    return { valuer, ranks, note: valuer.why };
+    return { valuer, note: valuer.why };
   } catch (e) {
     return { note: `Next-season values could not be worked out (${e.message}).` };
   }

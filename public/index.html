@@ -760,7 +760,7 @@
       </div>
       <div class="small muted" id="faabSourceStatus" style="margin-top:8px">No source refresh has run yet.</div>
       <details id="rosRanksPanel" style="margin-top:12px"><summary><b>Rest-of-season rankings</b> <span class="small muted">· for keeper value</span></summary>
-        <p class="small muted">Paste a rest-of-season ranking, best first: a CSV with a player column, or one name per line. Keeper value, bids and trade verdicts use it in place of preseason ADP. Basketball uses the synced Hashtag table when nothing is pasted. Save it empty to remove it.</p>
+        <p class="small muted">Paste a rest-of-season ranking, best first: a CSV with a player column, or one name per line. Keeper value, bids and trade verdicts use it in place of preseason ADP (Fantastic and AEOK use the 2027 price estimate instead). Basketball uses the synced Hashtag table when nothing is pasted. Save it empty to remove it.</p>
         <textarea id="rosRanksText" spellcheck="false" style="min-height:110px;font-family:monospace" aria-label="Rest-of-season rankings"></textarea>
         <div class="row" style="margin-top:6px">
           <label class="small"><input type="checkbox" id="rosRanksLeagueOnly"> this league only</label>
@@ -7770,12 +7770,10 @@ async function yahooLeagueBoard(key,teamList,slot,{auction,rules,meta,keeperLeag
 // The early price range for next season's auction, for the leagues it was built
 // for (public/next-season-prices.js). It lapses before that season's real values.
 function nextSeasonTable(){
-  const d=globalThis.NextSeasonPrices;
-  return d&&new Date().toISOString().slice(0,10)<=d.expires?d.leagues[CURRENT_LEAGUE_ID]||null:null;
+  return KeeperRules.priceTable(globalThis.NextSeasonPrices,CURRENT_LEAGUE_ID,new Date().toISOString().slice(0,10));
 }
 function nextSeasonPrice(name,pos){
-  const table=nextSeasonTable();
-  return table&&table[String(name||'').toLowerCase().replace(/\b(jr|sr|ii|iii|iv|v)\b\.?/g,'').replace(/[^a-z]/g,'')+'|'+pos]||null;
+  return KeeperRules.priceRange(nextSeasonTable(),name,pos);
 }
 function priceRangeText(range){return range[0]===range[1]?'$'+range[0]:'$'+range[0]+'–'+range[1];}
 // Keep below the whole range, drop above it, otherwise it could go either way.
@@ -8129,7 +8127,7 @@ function keeperTotals(info,o){
   return get&&give?'<p class="muted" style="margin:4px 0">To keep them all next season: '+faabEsc('receive '+get+' · send '+give)+'</p>':'';
 }
 // What an offer does to next season: the keeper value of the best players I
-// could keep, before and after it. Values come from rest-of-season ranks.
+// could keep, before and after it. The Worker works the values out.
 function keeperVerdict(info,o,max){
   if(!info?.roster||!o.complete||info.valueNote)return null;
   const worth=p=>p.keeper?.canKeep?p.keeper.value:0;
@@ -8149,7 +8147,7 @@ function keeperVerdictLine(info,o){
     const change=v.after-v.before, size=dollars?'$'+Math.abs(change):Math.abs(change)+' round'+(Math.abs(change)===1?'':'s');
     text='Next season: '+(change>0?'better for you by '+size:change<0?'worse for you by '+size:'no change')+' of keeper value.';
   }
-  const from=info.ros?'From '+info.ros.source+', '+new Date(info.ros.updatedAt).toLocaleDateString()+'; ':'';
+  const from=info.valueFrom?'From '+info.valueFrom.source+' ('+info.valueFrom.date+'); ':'';
   return '<p style="margin:4px 0"><b>'+faabEsc(text)+'</b> <span class="muted">'+faabEsc(from+'this season’s games aren’t scored.')+'</span></p>';
 }
 async function copyYahooPendingTrades(){

@@ -389,6 +389,12 @@ on the profile's player values, else on the last draft's prices, minus cost;
 keeper inflation is not modelled). Without ranks nothing is valued, and there is
 no fall-back to preseason numbers.
 
+**Fantastic and AEOK use the early 2027 price estimate instead** (chosen
+2026-12-31): the middle of the player's range minus keeper cost, so bids and
+verdicts agree with the Keep / Close / Drop call. No pasted ranks are needed. A
+kicker or defence counts at the minimum bid; a skill player outside the estimate
+has no value. After the estimate expires these leagues fall back to ROS ranks.
+
 - **Trade offers:** each pending offer says whether the best players you could
   keep, up to the league's limit, are worth more or less after it. This season
   is not scored. It says it can't judge when a traded player has no rank or the
