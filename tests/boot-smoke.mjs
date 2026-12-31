@@ -1263,6 +1263,11 @@ ok &= check('no errors in NBA auction',()=>errors.slice(0,3).join(' | '),'');
   ok &= check('AEO favours a running back over an ordinary tight end', () => picked(mixed, 'leagueKeeperHabits()'), 'rb,wr,te,bad');
   ok &= check('a tight end of tremendous value is still kept', () => picked('["te","TE",6],["rb","RB",3],["wr","WR",5]', 'leagueKeeperHabits()'), 'te,rb,wr');
   ok &= check('the habits are stated', () => w.document.getElementById('draftLeanStatus').textContent, v => v.includes('an RB counts 2 rounds extra') && v.includes('TE worth under 6'));
+  // No one in AEO keeps a kicker or a defence, however good the price.
+  ev('var kd = [{slot:1, roster:PLAYERS.filter(p => p.pos === "K" || p.pos === "DST").slice(0,3).map(p => ({name:p.name, round:15}))}]');
+  ok &= check('no kicker or defence is assumed kept', () => ev('projectKeepers([], kd).length'), 0);
+  ok &= check('even with the habit switched off', () => ev('projectKeepers([], kd, undefined, null).length'), 0);
+  ok &= check('a league without the season limit can still keep one', () => ev('(() => { const r = LEAGUE.keeperRules, id = CURRENT_LEAGUE_ID; LEAGUE.keeperRules = {}; CURRENT_LEAGUE_ID = "another"; const n = projectKeepers([], kd).length; LEAGUE.keeperRules = r; CURRENT_LEAGUE_ID = id; return n > 0; })()'), true);
   ok &= check('a league without the keeper-season limit has none', () => ev('(() => { const r = LEAGUE.keeperRules; LEAGUE.keeperRules = {}; const h = leagueKeeperHabits(); LEAGUE.keeperRules = r; return h; })()'), null);
   ev('localStorage.removeItem("draftLeanOff:aeo-keepers"); LEAGUE.draftLean = null; renderTeams()');
   // Next season's order: the estimate decides who fills each position's places.

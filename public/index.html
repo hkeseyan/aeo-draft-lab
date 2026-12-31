@@ -4907,6 +4907,10 @@ function leagueKeeperHabits(){
   return SPORT.id==='nfl'&&LEAGUE.leagueType==='keeper'&&LEAGUE.keeperCostType==='round'&&(LEAGUE.keeperRules||{}).maxKeeperSeasons?AEO_KEEPER_HABITS:null;
 }
 function activeKeeperHabits(){return draftHabitsOff()?null:leagueKeeperHabits();}
+// A position nobody here keeps (keeper-rules.js), habits switched on or not.
+function neverKept(pos){
+  return !!globalThis.KeeperRules&&LEAGUE.keeperCostType==='round'&&KeeperRules.neverKept(KeeperRules.rulesFor(CURRENT_LEAGUE_ID,LEAGUE.keeperRules,false),pos);
+}
 // Positive values first, ordered with the league's keeper habits counted.
 function byKeeperChoice(habits){
   const group=x=>x.val===null?2:x.val>0?0:1;
@@ -4958,7 +4962,7 @@ function projectKeepers(base,teams,pickOwner,habits=activeKeeperHabits(),adpOf=m
         const pick=goes(p), call=callOf&&callOf(r.name);
         const val=r.round-(call?Math.round((call[0]+call[1])/2):roundOfPick(pick));
         return {name:r.name,team:t.slot,round:r.round,pick,pos:p.pos,val};
-      }).filter(x=>x&&x.val>0).sort((a,b)=>choice(a,b)||a.pick-b.pick)
+      }).filter(x=>x&&x.val>0&&!neverKept(x.pos)).sort((a,b)=>choice(a,b)||a.pick-b.pick)
       .slice(0,LEAGUE.maxKeepers||0).map(x=>({name:x.name,team:x.team,round:x.round})));
   }
   return base.concat(extra);
@@ -6750,7 +6754,7 @@ function renderTeams(){
     const isMe=owner===ME_OWNER, roster=effRoster(owner);
     const eligible=roster.filter(r=>r.keeper!=null).map(r=>{
       const p=findPlayer(r.player);
-      const val=isAuction ? (p?(baseVals.get(p.id)||1)-r.keeper:null) : keepValue(r.player,r.keeper,goes);
+      const val=isAuction ? (p?(baseVals.get(p.id)||1)-r.keeper:null) : p&&neverKept(p.pos) ? null : keepValue(r.player,r.keeper,goes);
       return {...r, pos:(p||{}).pos||'', val, pick:!isAuction&&p?goes(p):null};
     }).sort(byValueDesc);
     const chosen=eligible.filter(r=>assigned.has(owner+'|'+r.player));
@@ -6780,7 +6784,7 @@ function renderTeams(){
       const left=document.createElement('span');
       left.innerHTML=` <span class="pos ${r.pos}">${r.pos||'?'}</span> ${r.player}`;
       const right=document.createElement('span');right.className='kcols small';
-      if(r.val===null)right.title='Not in the player pool — nothing to compare against';
+      if(r.val===null)right.title=neverKept(r.pos)?'No one here keeps a K or DEF':'Not in the player pool — nothing to compare against';
       else if(!isAuction&&r.pick)right.title='Would go about pick '+r.pick+' here; ADP round '+adpRoundOf(r.player);
       if(isAuction)right.append(keeperCell('$'+r.keeper),keeperCell(r.val===null?'—':'$'+(r.keeper+r.val)),
         keeperCell(r.val===null?'—':(r.val<0?'−$':'+$')+Math.abs(r.val),keeperValClass(r.val)));
@@ -6872,7 +6876,7 @@ function renderDraftLean(keepers){
   // What was read, per season, so a short or unmarked draft stands out.
   const counts=(lean&&lean.counts)||[];
   const read=counts.map(c=>`${c.season}: ${c.picks} picks, ${c.keepers} of them keepers`).join('; ');
-  const habitText=habits?` Likely keepers: an RB counts ${habits.rbExtra} rounds extra; a TE worth under ${habits.teFull} rounds counts ${habits.teShort} less.`:'';
+  const habitText=habits?` Likely keepers: an RB counts ${habits.rbExtra} rounds extra; a TE worth under ${habits.teFull} rounds counts ${habits.teShort} less. No one is assumed to keep a K or DEF.`:'';
   el('draftLeanStatus').textContent=(lean?'From the '+lean.seasons.join(', ')+' draft'+(lean.seasons.length>1?'s':'')+'; keeper picks not counted.'+(read?' Read '+read+'.':''):linked?'ADP only until the past drafts are read.':'')+habitText;
   if(lean||habits)renderDraftLeanDiff(lean,keepers);
 }
@@ -6931,7 +6935,7 @@ function autoKeepers(){
   const goes=keeperDraftBoard(valuationKeepers().list);
   OWNERS.forEach(owner=>{ if(owner===ME_OWNER)return;
     const elig=(ROSTERS[owner]||[]).filter(r=>r.keeper!=null)
-      .map(r=>({...r,val:keepValue(r.player,r.keeper,goes),pos:(findPlayer(r.player)||{}).pos})).sort(byKeeperChoice(activeKeeperHabits()));
+      .map(r=>({...r,val:keepValue(r.player,r.keeper,goes),pos:(findPlayer(r.player)||{}).pos})).filter(r=>!neverKept(r.pos)).sort(byKeeperChoice(activeKeeperHabits()));
     elig.slice(0,max).forEach(r=>assigned.add(owner+'|'+r.player));
   });
   applyAndReset();
@@ -7958,7 +7962,7 @@ async function showYahooKeeperCosts(){
         // With a price range, "value" is its middle over what keeping costs.
         // My own call of the round beats the estimate.
         const mineCall=goes&&r.cost!=='NONE'?myRound(r.name):null;
-        const val=mineCall?r.cost-Math.round((mineCall[0]+mineCall[1])/2):p?r.cost-roundOfPick(pick):range&&r.cost!=='NONE'?(range[0]+range[1])/2-r.cost:null;
+        const val=neverKept(r.pos)?null:mineCall?r.cost-Math.round((mineCall[0]+mineCall[1])/2):p?r.cost-roundOfPick(pick):range&&r.cost!=='NONE'?(range[0]+range[1])/2-r.cost:null;
         return {...r,p,pick,range,val,mine:mineCall};
       });
       // Best value first, then what can't be valued, then what can't be kept.

@@ -82,7 +82,8 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
    past-draft counts look right while the usual players are kept. A version that
    measured against each season's ADP looked worse to them and was reverted the
    same day. Not built: the one-RB-one-WR habit in rounds 1-2 (needs a
-   team-by-team simulation), and any habit for kickers and defences.
+   team-by-team simulation). No one in AEO keeps a kicker or a defence (the
+   user, 2026-12-31): built, on screen and in trade and waiver advice.
    - **Next season's "Goes"** uses the early 2027 estimate for the order within
      each position (the user's choice, 2026-12-31). The estimate rates Sean
      Tucker low, so he still shows undrafted there, against the user's R8-12.

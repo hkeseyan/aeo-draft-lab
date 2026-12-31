@@ -213,6 +213,10 @@ try {
     const calledRound = await keeperValuer({ ...options, ranks: null, kv: new MemoryKv({ 'myPrices:snake': { prices: { backbn: [6, 7] } } }) });
     assert.equal(calledRound.value(fortieth, { canKeep: true, cost: 10 }, 'RB'), 3);
     assert.match(calledRound.from.source, /with your round calls$/);
+    // With a limit on keeper seasons (AEO), no one is taken to keep a K or DEF.
+    const aeo = { ...options, ranks: null, kv: new MemoryKv(), profile: { ...profile, keeperRules: { maxKeeperSeasons: 3 } } };
+    const limited = await keeperValuer(aeo);
+    assert.deepEqual(['K', 'DEF', 'RB'].map((pos) => limited.value(fortieth, { canKeep: true, cost: 10 }, pos)), [0, 0, 9]);
     // With too small a player list, pasted ranks are used as before.
     const short = await keeperValuer({ ...options, kv: new MemoryKv(), ranks: null, profile: { ...profile, playersCsv: 'name,pos,adp\nA,RB,1' } });
     assert.match(short.why, /rest-of-season/);
@@ -223,6 +227,9 @@ try {
   const rosters = [[{ name: 'Alpha', cost: 2 }, { name: 'Charlie', cost: 3 }]];
   assert.deepEqual(Rules.projectKept(rosters, 1, board).map((k) => k.name), ['Alpha']);
   assert.deepEqual(Rules.projectKept(rosters, 1, { ...board, calls: { charlie: [1, 1] } }).map((k) => k.name), ['Charlie']);
+
+  assert.deepEqual(['K', 'DEF', 'DST', 'WR'].map((pos) => Rules.neverKept({ maxKeeperSeasons: 3 }, pos)), [true, true, true, false]);
+  assert.equal(Rules.neverKept({ annualIncrease: 1 }, 'K'), false);
 
   // A failed Yahoo read leaves a note and no costs.
   const failed = await keeperAdvice({ kv: new MemoryKv(), key: league, profile: { id: 'fantastic-auction', keeperCostType: 'dollar' },

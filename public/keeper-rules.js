@@ -167,5 +167,8 @@
   }
   // Which auction league's estimate orders a snake league.
   const estimateLeague=superflex=>superflex?'aeok-auction':'fantastic-auction';
-  root.KeeperRules={estimateLeague,nextSeasonAdp,LATER_WEIGHT,keeperTotal,TRADE_WEIGHTS,seasonLeft,priceTable,priceName,priceRange,parsePrices,LEAGUE_DEFAULTS,rulesFor,cost,yearsKept,outcome,nameKey,parseRanks,nextSeasonValue,best,projectKept,BID_RULE,bidChange};
+  // No one ever keeps a kicker or a defence in AEO (the user, 2026-12-31), the
+  // one league with a limit on keeper seasons.
+  const neverKept=(rules,pos)=>!!(rules&&rules.maxKeeperSeasons)&&['K','DEF','DST'].includes(String(pos||'').split(/[ ,/]+/)[0].toUpperCase());
+  root.KeeperRules={neverKept,estimateLeague,nextSeasonAdp,LATER_WEIGHT,keeperTotal,TRADE_WEIGHTS,seasonLeft,priceTable,priceName,priceRange,parsePrices,LEAGUE_DEFAULTS,rulesFor,cost,yearsKept,outcome,nameKey,parseRanks,nextSeasonValue,best,projectKept,BID_RULE,bidChange};
 })(typeof globalThis==='object'?globalThis:this);
