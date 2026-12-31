@@ -1,7 +1,7 @@
 # Keeper leagues: where things stand and what's next
 
-Pick-up notes, last updated 2026-12-31. Trade and waiver labels are in PRs that
-wait on the user to allow or do the merge; see "Next steps". Behavior is specified in `SPECS.md`
+Pick-up notes, last updated 2026-12-31. Open questions are under "Next
+steps". Behavior is specified in `SPECS.md`
 ("Yahoo NFL import" and "Keeper-adjusted round values"). Open requests are in
 `FEEDBACK.md`.
 
@@ -51,14 +51,12 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
 ## Next steps
 
 1. **Use keeper costs in trade and waiver decisions** (requested 2026-12-30;
-   labels built, not yet merged).
+   trade labels live, waiver labels in PR #187).
    - Done: the rules are in `public/keeper-rules.js`; Trade Lab's pending offers
      and MCP `get_pending_trades` show each player's cost and eligibility
      (`yahoo-keeper-costs.js`). Not yet checked on real Yahoo data.
    - Done: Waiver Lab reports label pickups and drops the same way. Also not
      checked on real data.
-   - Waiting on the user: merging [PR #184](https://github.com/hkeseyan/aeo-draft-lab/pull/184)
-     (trade offers), then the waiver PR stacked on it.
    - Questions for the user, with the recommended answer:
      1. Should keeper cost change bids, rankings or trade verdicts? Recommended:
         not yet. Keep labels until next-season values exist (item 4).
