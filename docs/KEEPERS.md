@@ -78,5 +78,8 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
    players still rostered, and keepers show at their cost round.
 3. **Dynasty valuation:** talk it through with the user before building. Options
    are in `docs/DYNASTY_VALUATION.md`.
+   An early 2027 price range with a keep or drop call is shown beside the cost
+   for Fantastic and AEOK (`docs/FANTASTIC_2026.md`). Not checked on real Yahoo
+   data.
 4. **Per-league auction values:** part of the valuation models; see `CLAUDE.md`
    → "Auction pricing architecture".

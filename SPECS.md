@@ -336,6 +336,10 @@ league from its own Yahoo settings. Two real redraft leagues imported fine
   - **Market $ blend (2026-12-31):** a league with `marketTargetBlend` shows
     Market $ as that share of Target $ plus the rest of the sourced market price,
     both after keeper inflation. Fantastic uses 0.5; other leagues use none.
+  - **Early next-season price (2026-12-31):** Fantastic and AEOK show a price
+    range for next season and a Keep, Close or Drop call beside the keeper cost,
+    in the next-season table and in waiver and trade labels. Built by hand with
+    `scripts/build-next-season-prices.mjs`; see `docs/FANTASTIC_2026.md`.
   - **Auction:** price + $1, unchanged by adds, drops or trades; undrafted $2
     (AEOK: undrafted QB $6). No limit on seasons or count beyond the non-IR
     roster and $200, with $1 held per empty non-IR spot.
