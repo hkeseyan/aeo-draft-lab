@@ -58,31 +58,32 @@ struct AccountSheetView: View {
                         }
                         .dlCard()
 
-                        // Push Notifications Phase 2 Card
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Label("Native Push Alerts (APNs)", systemImage: "bell.badge.fill")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(DLTheme.ink)
-                                Spacer()
-                                MetaTagPill(text: "Phase 2", tint: DLTheme.accent)
+                        // Push Notifications & Dry-Run Preview Card
+                        NavigationLink {
+                            AlertPreferencesView()
+                        } label: {
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Label("Alerts & Push Preferences", systemImage: "bell.badge.fill")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(DLTheme.ink)
+                                    Spacer()
+                                    MetaTagPill(
+                                        text: appState.apnsConfigured ? "APNs Live" : "Dry-Run Ready",
+                                        tint: appState.apnsConfigured ? DLTheme.positive : DLTheme.accent
+                                    )
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(DLTheme.muted)
+                                }
+                                Text("Configure quiet hours (PT), toggle actionable triggers, mute specific leagues, and dry-run preview the exact push notifications that would fire right now.")
+                                    .font(.caption)
+                                    .foregroundStyle(DLTheme.muted)
+                                    .multilineTextAlignment(.leading)
                             }
-                            Text("Once Apple Developer Program enrollment completes, APNs push notifications will replace temporary email alerts with actionable-only notifications:")
-                                .font(.caption)
-                                .foregroundStyle(DLTheme.muted)
-                            VStack(alignment: .leading, spacing: 4) {
-                                bullet("Confirmed OUT starter with healthy playing bench option")
-                                bullet("Empty legal starter slot or post-transaction lineup reset")
-                                bullet("Commissioner league-setting change or silent IL-rule drift")
-                                bullet("Pre-lock alert if a tracked Q star is ruled OUT")
-                            }
-                            .padding(.top, 2)
-                            Text("Always quiet on Q/GTD alone, deliberate Yahoo IL stashes, and games-cap roto idle swaps.")
-                                .font(.caption2)
-                                .foregroundStyle(DLTheme.muted.opacity(0.85))
-                                .padding(.top, 2)
+                            .dlCard()
                         }
-                        .dlCard()
+                        .buttonStyle(.plain)
 
                         // Safety Boundary Card
                         VStack(alignment: .leading, spacing: 6) {
@@ -132,15 +133,5 @@ struct AccountSheetView: View {
         let name = appState.auth.currentUser?.name ?? "AD"
         let parts = name.split(separator: " ").prefix(2)
         return parts.compactMap { $0.first.map(String.init) }.joined().uppercased()
-    }
-
-    private func bullet(_ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text("•")
-                .foregroundStyle(DLTheme.accent)
-            Text(text)
-                .font(.caption)
-                .foregroundStyle(DLTheme.ink)
-        }
     }
 }

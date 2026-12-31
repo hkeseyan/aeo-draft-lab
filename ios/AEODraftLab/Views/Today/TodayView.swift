@@ -224,11 +224,14 @@ struct TodayView: View {
                                     let matchedDetail = liveLeague?.issues.first(where: {
                                         $0.code == item.code && $0.message == item.message
                                     })?.detail
+                                    let urg = item.resolvedUrgency
                                     StructuredIssueRow(
                                         code: item.code,
                                         badgeTitle: item.badgeTitle,
                                         message: item.message,
-                                        detail: matchedDetail
+                                        detail: matchedDetail,
+                                        urgencyTier: urg.tier,
+                                        urgencyLabel: urg.label
                                     )
                                 }
                             }
@@ -436,9 +439,15 @@ struct TodayView: View {
     }
 
     private func groupedActions(_ items: [BriefingActionItem]) -> [ActionGroup] {
+        let sorted = items.sorted { lhs, rhs in
+            let l = lhs.resolvedUrgency
+            let r = rhs.resolvedUrgency
+            if l.tier != r.tier { return l.tier < r.tier }
+            return lhs.leagueName.localizedCaseInsensitiveCompare(rhs.leagueName) == .orderedAscending
+        }
         var order: [String] = []
         var map: [String: [BriefingActionItem]] = [:]
-        for item in items {
+        for item in sorted {
             if map[item.leagueId] == nil { order.append(item.leagueId) }
             map[item.leagueId, default: []].append(item)
         }

@@ -19,10 +19,13 @@ keeper costs.
 
 ## Where the code is
 
+`public/keeper-rules.js` holds the rules; `yahoo-keeper-costs.js` applies them
+on the server.
+
 In `public/index.html`:
 
-- `yahooKnownKeeperLeague`, `yahooKeeperCost`, `yahooLeagueBoard`: rules and
-  costs from Yahoo's draft results.
+- `yahooKnownKeeperLeague`, `yahooLeagueBoard`: costs from Yahoo's draft
+  results.
 - `showYahooKeeperCosts`: the next-season table on Draft → Teams & Keepers.
 - `keeperDraftBoard`, `projectKeepers`, `valuationKeepers`, `keepValue`: the
   "Goes" round and value.
@@ -31,7 +34,7 @@ In `public/index.html`:
 
 In `worker.js`: `/api/yahoo/league-rosters`, `/api/yahoo/draft-results`,
 `/api/yahoo/keeper-history`. Tests: `tests/yahoo-nfl.test.mjs` and the keeper
-checks in `tests/boot-smoke.mjs`.
+checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
 
 ## Checked on real data, and not
 
@@ -49,11 +52,10 @@ checks in `tests/boot-smoke.mjs`.
 
 1. **Use keeper costs in trade and waiver decisions** (requested 2026-12-30, not
    built).
-   - Today the costs are worked out only in the browser (`yahooKeeperCost`), so
-     the server-side trade, waiver and MCP tools can't use them. Suggested first
-     step: move the rules into one pure module that both the browser and the
-     Worker load. `public/keeper-analysis.js` already holds an auction surplus
-     function that nothing loads yet.
+   - Done: the rules are in `public/keeper-rules.js`; Trade Lab's pending offers
+     and MCP `get_pending_trades` show each player's cost and eligibility
+     (`yahoo-keeper-costs.js`). Not yet checked on real Yahoo data.
+   - To do: the same in waiver advice.
    - [PR #93](https://github.com/hkeseyan/aeo-draft-lab/pull/93) is **open,
      unmerged and conflicting with `main`**. It has server-side keeper costs and
      trade analysis for the two NFL auction leagues (`yahoo-auction-draft.js`,
@@ -62,6 +64,7 @@ checks in `tests/boot-smoke.mjs`.
      as is, and don't write a third copy of the rules.
 2. **League-specific lean for "Goes"** (for example, QBs going early). Deferred:
    ECR and ADP are good enough for now. "Goes" orders by ADP only today.
-3. **Dynasty valuation:** talk it through with the user before building.
+3. **Dynasty valuation:** talk it through with the user before building. Options
+   are in `docs/DYNASTY_VALUATION.md`.
 4. **Per-league auction values:** part of the valuation models; see `CLAUDE.md`
    → "Auction pricing architecture".
