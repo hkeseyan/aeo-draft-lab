@@ -125,6 +125,14 @@
           .join('')}</ul></div>`
       : '';
 
+    const weeklyGames = Array.isArray(entry.weeklyGames) ? entry.weeklyGames : [];
+    const totalWeeklyGames = weeklyGames.reduce((sum, g) => sum + (Number.isFinite(Number(g?.gamesInWindow)) ? Number(g.gamesInWindow) : 0), 0);
+    const weeklyGamesHtml = weeklyGames.length
+      ? `<details class="small" style="margin-top:8px"><summary class="muted">Weekly starter games (${weeklyGames.length} starters · ${totalWeeklyGames} total games)</summary><ul class="small muted" style="margin:4px 0 0 18px;padding:0">${weeklyGames
+          .map((g) => `<li><b>${esc(g.slot)}</b> · ${esc(g.name)}${g.team ? ` (${esc(g.team)})` : ''}: <b>${g.gamesInWindow != null ? `${esc(g.gamesInWindow)}g` : '?'}</b>${g.status ? ` [${esc(g.status)}]` : ''}</li>`)
+          .join('')}</ul></details>`
+      : '';
+
     const ackBtn =
       (entry.settings?.unacknowledgedChangeCount || 0) > 0
         ? `<button type="button" class="btn ghost small" data-cov-ack="${esc(entry.leagueId)}">Acknowledge setting change (${entry.settings.unacknowledgedChangeCount})</button>`
@@ -178,6 +186,7 @@
       ${issuesHtml}
       ${advHtml}
       ${uncHtml}
+      ${weeklyGamesHtml}
       <div data-cov-guillotine-panel="${esc(entry.leagueId)}" style="margin-top:8px"></div>
       <div data-cov-worthiness-panel="${esc(entry.leagueId)}" style="margin-top:8px"></div>
       <div data-cov-progression-panel="${esc(entry.leagueId)}" style="margin-top:8px"></div>

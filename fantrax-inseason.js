@@ -5,6 +5,7 @@
 // Never writes to Fantrax and never equates a missing key or failed read with safe.
 
 import { playerAvailability } from './player-status.js';
+import { normPlayerKey } from './player-opinions.js';
 
 const NON_STARTER_SLOTS = new Set(['BN', 'RES', 'RESERVE', 'IR', 'IR+', 'IL', 'IL+', 'INJ', 'MIN', 'MINORS', 'TAXI']);
 const IR_SLOT_RE = /^(IR|IR\+|IL|IL\+|INJ|INJURED_RESERVE)$/i;
@@ -207,6 +208,7 @@ export function normalizeFantraxRosterSnapshot({
   leagueInfo = {},
   teamRosters = {},
   playerIdsRaw = {},
+  knownInjuryStatusByName = null,
   meOwner = '',
   fantraxTeamId = '',
   sport = 'nhl',
@@ -313,7 +315,11 @@ export function normalizeFantraxRosterSnapshot({
       item?.team || item?.proTeam || meta?.team || meta?.teamAbbr || meta?.proTeam || legacy?.team || '',
       normalizedSport
     );
-    const injuryStatus = normalizeInjuryStatus(item, meta, legacy);
+    const directInjury = normalizeInjuryStatus(item, meta, legacy);
+    const fallbackInjury = !directInjury && knownInjuryStatusByName
+      ? normalizeInjuryStatus({ injuryStatus: knownInjuryStatusByName[normPlayerKey(name)] || '' }, null, null)
+      : '';
+    const injuryStatus = directInjury || fallbackInjury;
 
     rows.push({
       player_key: pid,
@@ -324,6 +330,7 @@ export function normalizeFantraxRosterSnapshot({
       roster_slot: rosterSlot,
       injury_status: injuryStatus,
       status: injuryStatus,
+      ...(fallbackInjury ? { injury_source: 'yahoo_injury_log' } : {}),
     });
   }
 
@@ -398,7 +405,9 @@ export function auditFantraxWeeklyLineup({
   const starters = roster.filter((p) => p?.roster_slot && !NON_STARTER_SLOTS.has(String(p.roster_slot).toUpperCase()));
   const bench = roster.filter((p) => String(p?.roster_slot || '').toUpperCase() === 'BN');
 
-  const hasSchedules = schedulesByTeam && typeof schedulesByTeam === 'object' && Object.keys(schedulesByTeam).length > 0;
+  const scheduleKeys = schedulesByTeam && typeof schedulesByTeam === 'object' ? Object.keys(schedulesByTeam) : [];
+  const hasSchedules = scheduleKeys.length > 0;
+  const isFullLeagueSchedule = scheduleKeys.length >= 10;
   const unresolvedTeams = new Set();
   const gamesForPlayer = (p) => {
     if (!hasSchedules) return null;
@@ -406,6 +415,7 @@ export function auditFantraxWeeklyLineup({
     if (!team) return null;
     const list = schedulesByTeam[team];
     if (!Array.isArray(list)) {
+      if (isFullLeagueSchedule) return 0;
       unresolvedTeams.add(team);
       return null;
     }
