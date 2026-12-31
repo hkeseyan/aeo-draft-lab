@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { handleDraftLabMcp, readMcpReturn } from "../draft-lab-mcp.js";
+import worker from "../worker.js";
 
 const origin = "https://aeo-draft-lab.hkeseyan.workers.dev";
 class MemoryKv {
@@ -115,7 +116,12 @@ const rpc = (method, params = {}, id = 1) => new Request(origin + "/mcp", {
 });
 res = await handleDraftLabMcp(rpc("initialize"), env, new URL(origin + "/mcp"), deps);
 assert.equal(res.status, 200);
-assert.ok((await res.json()).result.capabilities.tools);
+const initRes = (await res.json()).result;
+assert.ok(initRes.capabilities.tools);
+assert.equal(initRes.serverInfo.version, "1.3.0");
+assert.match(initRes.instructions, /guillotine FAAB history/i);
+assert.match(initRes.instructions, /Ranker valuation calibration/i);
+assert.match(initRes.instructions, /claim-queue validation/i);
 res = await handleDraftLabMcp(rpc("tools/list"), env, new URL(origin + "/mcp"), deps);
 const listed = (await res.json()).result.tools;
 assert.deepEqual(listed.map(x => x.name), ["list_yahoo_leagues", "get_pending_trades"]);
@@ -235,6 +241,25 @@ const extDeps = {
   getCategoryGaps: async (slug, teamId) => ({ tool: "category_gaps", leagueId: slug, teamId: teamId || "mine" }),
   getTradePartners: async (slug, teamId, topN) => ({ tool: "trade_partners", leagueId: slug, teamId: teamId || "mine", topN }),
   getAuctionReview: async (slug, topN) => ({ tool: "auction_review", leagueId: slug, topN }),
+  getGuillotineHistory: async (slug, opts, subject) => ({
+    leagueId: slug,
+    season: opts.season || "2025",
+    startingBudget: opts.startingBudget || 1000,
+    initialTeams: opts.teams || 18,
+    subject,
+    eliminationsDetected: 14,
+    totalFaabBids: 92,
+  }),
+  getRankerCalibration: async (opts, subject) => ({
+    sport: opts.sport,
+    filters: { format: opts.format || null, window: opts.window || null, superflex: opts.superflex ?? null },
+    pairCount: 18,
+    confidence: "medium",
+    suggestedWeights: { volume: 0.55, efficiency: 0.28, profile: 0.17 },
+    advisoryOnly: true,
+    mutatesDefaultWeights: false,
+    provenance: { readOnly: true, autoMutatesDefaults: false, source: "kv:rankings", sport: opts.sport, subject },
+  }),
 };
 const extParams = new URLSearchParams(params);
 extParams.set("scope", "coverage:read analysis:read");
@@ -260,18 +285,144 @@ const extRpc = (method, p = {}, id = 60) => new Request(origin + "/mcp", { metho
 });
 res = await handleDraftLabMcp(extRpc("tools/list"), env, new URL(origin + "/mcp"), extDeps);
 assert.deepEqual((await res.json()).result.tools.map(t => t.name),
-  ["list_yahoo_leagues", "get_coverage_summary", "get_daily_briefing", "get_league_snapshot", "get_category_gaps", "get_trade_partners", "get_auction_review"]);
+  [
+    "list_yahoo_leagues",
+    "get_coverage_summary",
+    "get_daily_briefing",
+    "get_league_snapshot",
+    "get_category_gaps",
+    "get_trade_partners",
+    "get_auction_review",
+    "get_guillotine_history",
+    "get_ranker_calibration",
+    "validate_claim_queue"
+  ]);
 // Cannot call trades tool with only coverage:read + analysis:read.
 res = await handleDraftLabMcp(extRpc("tools/call", { name: "get_pending_trades", arguments: { league: "aeok-auction" } }, 61), env, new URL(origin + "/mcp"), extDeps);
 assert.equal((await res.json()).error.code, -32602);
-// Existing trade-only token cannot call briefing or analysis tools.
+// Existing trade-only token cannot call briefing or analysis tools (including the 3 new analytics tools).
 res = await handleDraftLabMcp(rpc("tools/call", { name: "get_daily_briefing", arguments: {} }, 62), env, new URL(origin + "/mcp"), extDeps);
 assert.equal((await res.json()).error.code, -32602);
+for (const blockedTool of [
+  { name: "get_guillotine_history", arguments: { league: "guillotine-2025" } },
+  { name: "get_ranker_calibration", arguments: { sport: "nfl" } },
+  { name: "validate_claim_queue", arguments: { claims: [{ addPlayer: "Player A", dropPlayer: "Player B" }] } }
+]) {
+  res = await handleDraftLabMcp(rpc("tools/call", blockedTool, 620), env, new URL(origin + "/mcp"), extDeps);
+  assert.equal((await res.json()).error.code, -32602, `${blockedTool.name} must require analysis:read`);
+}
 // Valid coverage + analysis tool calls succeed cleanly.
 res = await handleDraftLabMcp(extRpc("tools/call", { name: "get_daily_briefing", arguments: {} }, 63), env, new URL(origin + "/mcp"), extDeps);
 assert.match((await res.json()).result.structuredContent.textSummary, /Fantasy briefing/);
 res = await handleDraftLabMcp(extRpc("tools/call", { name: "get_trade_partners", arguments: { league: "game-of-zones-2026", topN: 3 } }, 64), env, new URL(origin + "/mcp"), extDeps);
 assert.equal((await res.json()).result.structuredContent.topN, 3);
+
+// New analysis:read tool 1: get_guillotine_history
+res = await handleDraftLabMcp(extRpc("tools/call", {
+  name: "get_guillotine_history",
+  arguments: { league: "guillotine-league", season: "2025", startingBudget: 1000, teams: 18 }
+}, 65), env, new URL(origin + "/mcp"), extDeps);
+const guillotineOut = (await res.json()).result.structuredContent;
+assert.equal(guillotineOut.leagueId, "guillotine-league");
+assert.equal(guillotineOut.season, "2025");
+assert.equal(guillotineOut.startingBudget, 1000);
+assert.equal(guillotineOut.initialTeams, 18);
+assert.equal(guillotineOut.subject, "owner-id");
+// Invalid get_guillotine_history arguments are cleanly rejected.
+for (const badArgs of [
+  { league: "BAD SLUG!" },
+  { league: "guillotine-league", season: "25" },
+  { league: "guillotine-league", startingBudget: 0 },
+  { league: "guillotine-league", startingBudget: 200000 },
+  { league: "guillotine-league", teams: 1 },
+  { league: "guillotine-league", teams: 40 }
+]) {
+  res = await handleDraftLabMcp(extRpc("tools/call", { name: "get_guillotine_history", arguments: badArgs }, 651), env, new URL(origin + "/mcp"), extDeps);
+  assert.equal((await res.json()).error.code, -32602);
+}
+
+// New analysis:read tool 2: get_ranker_calibration
+res = await handleDraftLabMcp(extRpc("tools/call", {
+  name: "get_ranker_calibration",
+  arguments: { format: "dynasty", window: "rebuilding", decision: "trade", timeframe: "long_term", superflex: true, tePremium: false }
+}, 66), env, new URL(origin + "/mcp"), extDeps);
+const calOut = (await res.json()).result.structuredContent;
+assert.equal(calOut.sport, "nfl", "sport defaults to nfl");
+assert.equal(calOut.filters.format, "dynasty");
+assert.equal(calOut.filters.window, "rebuilding");
+assert.equal(calOut.filters.superflex, true);
+assert.equal(calOut.provenance.readOnly, true);
+assert.equal(calOut.provenance.autoMutatesDefaults, false);
+for (const badCal of [
+  { sport: "soccer" },
+  { format: "invalid_fmt" },
+  { window: "tanking" },
+  { decision: "cut" },
+  { timeframe: "decade" },
+  { superflex: "yes" },
+  { tePremium: 1 }
+]) {
+  res = await handleDraftLabMcp(extRpc("tools/call", { name: "get_ranker_calibration", arguments: badCal }, 661), env, new URL(origin + "/mcp"), extDeps);
+  assert.equal((await res.json()).error.code, -32602);
+}
+
+// New analysis:read tool 3: validate_claim_queue (REQ-18 shared-drop grouping + REQ-30 usableDates)
+res = await handleDraftLabMcp(extRpc("tools/call", {
+  name: "validate_claim_queue",
+  arguments: {
+    claims: [
+      { priority: 1, addPlayer: "Target A", dropPlayer: "Bench Guy", bid: 15 },
+      { priority: 2, addPlayer: "Target B", dropPlayer: "Bench Guy", bid: 8 },
+      { priority: 3, addPlayer: "Target C", dropPlayer: "Bench Guy", bid: 3 }
+    ],
+    remainingPickups: 1,
+    protectedPlayers: ["Core Star"],
+    scheduledDates: ["2026-10-12", "2026-10-14", "2026-10-16", "2026-10-19"],
+    clearDate: "2026-10-14",
+    windowEnd: "2026-10-18"
+  }
+}, 67), env, new URL(origin + "/mcp"), extDeps);
+const queueOut = (await res.json()).result.structuredContent;
+assert.equal(queueOut.validation.ok, true);
+assert.equal(queueOut.validation.totalClaims, 3);
+assert.equal(queueOut.validation.uniqueReplacements, 1, "REQ-18: shared drop groups into 1 replacement");
+assert.equal(queueOut.validation.maxAcquisitions, 1);
+assert.equal(queueOut.validation.sharedDropGroups.length, 1);
+assert.equal(queueOut.validation.sharedDropGroups[0].alternatives.length, 3);
+assert.deepEqual(queueOut.usableDates, ["2026-10-14", "2026-10-16"], "REQ-30: filters before clearDate and after windowEnd");
+
+// Protected drop warning & pickup cap error surface cleanly.
+res = await handleDraftLabMcp(extRpc("tools/call", {
+  name: "validate_claim_queue",
+  arguments: {
+    claims: [
+      { addPlayer: "Streamer 1", dropPlayer: "Core Star" },
+      { addPlayer: "Streamer 2", dropPlayer: "Other Bench" }
+    ],
+    remainingPickups: 1,
+    protectedPlayers: ["Core Star"]
+  }
+}, 68), env, new URL(origin + "/mcp"), extDeps);
+const queueWarnOut = (await res.json()).result.structuredContent;
+assert.equal(queueWarnOut.validation.ok, false);
+assert.ok(queueWarnOut.validation.errors.some(e => e.code === "exceeds_pickup_cap"));
+assert.ok(queueWarnOut.validation.warnings.some(w => w.code === "protected_drop"));
+assert.equal(queueWarnOut.usableDates, undefined);
+
+// Invalid validate_claim_queue arguments are cleanly rejected.
+for (const badQueue of [
+  { claims: "not-an-array" },
+  { claims: Array.from({ length: 51 }, (_, i) => ({ addPlayer: "P" + i, dropPlayer: "D" })) },
+  { claims: [{ addPlayer: 123 }] },
+  { claims: [{ addPlayer: "P1", bid: -5 }] },
+  { claims: [{ addPlayer: "P1", dropPlayer: "D1" }], remainingPickups: 99 },
+  { claims: [{ addPlayer: "P1", dropPlayer: "D1" }], scheduledDates: ["10/14/2026"] },
+  { claims: [{ addPlayer: "P1", dropPlayer: "D1" }], clearDate: "tomorrow" },
+  { claims: [{ addPlayer: "P1", dropPlayer: "D1" }], windowEnd: "2026-10" }
+]) {
+  res = await handleDraftLabMcp(extRpc("tools/call", { name: "validate_claim_queue", arguments: badQueue }, 681), env, new URL(origin + "/mcp"), extDeps);
+  assert.equal((await res.json()).error.code, -32602);
+}
 
 // Multi-client OAuth: RFC 7591 Dynamic Client Registration (Claude, Gemini, localhost Antigravity)
 // + default scopes/resource when omitted, while untrusted redirect hosts remain strictly blocked.
@@ -333,7 +484,7 @@ const claudeRpc = new Request(origin + "/mcp", {
   body: JSON.stringify({ jsonrpc: "2.0", method: "tools/list", id: 70 })
 });
 const claudeTools = (await (await handleDraftLabMcp(claudeRpc, env, new URL(origin + "/mcp"), extDeps)).json()).result.tools;
-assert.equal(claudeTools.length, 9, "default multi-client consent grants all 9 read-only tools");
+assert.equal(claudeTools.length, 12, "default multi-client consent grants all 12 read-only tools");
 
 // Loopback registration (Antigravity / local desktop MCP) & Gemini trusted host metadata document work too.
 const localReg = await invoke("/oauth/register", {
@@ -350,5 +501,88 @@ const geminiMetaAuth = await invoke("/oauth/authorize?" + new URLSearchParams({
   code_challenge_method: "S256"
 }), {}, extDeps);
 assert.equal(geminiMetaAuth.status, 200);
+
+// Worker integration: verify worker.js MCP deps for get_guillotine_history and get_ranker_calibration.
+{
+  const wKv = new MemoryKv();
+  const wEnv = { ...env, MOCKS: wKv };
+  // Seed a valid MCP access token for owner-id with analysis:read.
+  const rawAccess = "a".repeat(64);
+  const accessHashBytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(rawAccess));
+  const accessHash = [...new Uint8Array(accessHashBytes)].map(x => x.toString(16).padStart(2, "0")).join("");
+  await wKv.put("mcp:access:" + accessHash, JSON.stringify({
+    subject: "owner-id",
+    clientId: "https://chatgpt.com/oauth/client.json",
+    resource: origin + "/mcp",
+    scope: "analysis:read",
+    expiresAt: Date.now() + 60000
+  }));
+
+  const callWorkerMcp = (name, args, id = 90) => worker.fetch(new Request(origin + "/mcp", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + rawAccess, "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } })
+  }), wEnv);
+
+  // Missing guillotine archive returns an explicit tool error.
+  let wRes = await callWorkerMcp("get_guillotine_history", { league: "my-chop", season: "2025" }, 91);
+  let wJson = await wRes.json();
+  assert.equal(wJson.result.isError, true);
+  assert.match(wJson.result.content[0].text, /No transaction archive found/);
+
+  // Seed league profile + archived guillotine transactions.
+  await wKv.put("league:my-chop", JSON.stringify({ id: "my-chop", name: "My Chop", faabBudget: 1000, teams: 4 }));
+  await wKv.put("transactionArchive:my-chop:2025", JSON.stringify({
+    leagueId: "my-chop",
+    leagueName: "My Chop",
+    season: "2025",
+    transactions: [
+      {
+        transaction_key: "449.l.1.tr.1",
+        type: "drop",
+        timestamp: 1758000000,
+        players: Array.from({ length: 6 }, (_, i) => ({ type: "drop", name: "Chopped " + i, source_team_key: "449.l.1.t.4" }))
+      },
+      {
+        transaction_key: "449.l.1.tr.2",
+        type: "add/drop",
+        timestamp: 1758100000,
+        faab_bid: 250,
+        players: [{ type: "add", name: "Star RB", pos: "RB", team: "DET", destination_team_key: "449.l.1.t.1" }]
+      }
+    ]
+  }));
+  wRes = await callWorkerMcp("get_guillotine_history", { league: "my-chop", season: "2025" }, 92);
+  wJson = await wRes.json();
+  assert.equal(wJson.result.isError, undefined);
+  assert.equal(wJson.result.structuredContent.startingBudget, 1000);
+  assert.equal(wJson.result.structuredContent.initialTeams, 4);
+  assert.equal(wJson.result.structuredContent.eliminationsDetected, 1);
+  assert.equal(wJson.result.structuredContent.totalFaabBids, 1);
+  assert.equal(wJson.result.structuredContent.cumulativeDeadBudget, 1000);
+
+  // Seed rankings + valuation profiles for admin owner-id (admin uses unscoped rankings:nfl).
+  await wKv.put("rankings:nfl", JSON.stringify({
+    version: 1,
+    sport: "nfl",
+    events: [
+      { id: "e1", createdAt: 1000, sport: "nfl", winner: { id: "p1", name: "Alpha WR", pos: "WR" }, loser: { id: "p2", name: "Beta WR", pos: "WR" }, context: { format: "dynasty", teamWindow: "rebuilding" } }
+    ]
+  }));
+  await wKv.put("valuationProfiles:nfl", JSON.stringify({
+    p1: { id: "p1", name: "Alpha WR", pos: "WR", volume: 80, efficiency: 75, profile: 70, youngUpside: true },
+    p2: { id: "p2", name: "Beta WR", pos: "WR", volume: 65, efficiency: 70, profile: 60, veteran: true }
+  }));
+  wRes = await callWorkerMcp("get_ranker_calibration", { sport: "nfl", format: "dynasty", window: "rebuilding" }, 93);
+  wJson = await wRes.json();
+  assert.equal(wJson.result.isError, undefined);
+  const wCal = wJson.result.structuredContent;
+  assert.equal(wCal.pairCount, 1);
+  assert.equal(wCal.confidence, "insufficient");
+  assert.equal(wCal.provenance.readOnly, true);
+  assert.equal(wCal.provenance.autoMutatesDefaults, false);
+  assert.equal(wCal.provenance.source, "kv:rankings");
+  assert.equal(wCal.provenance.sport, "nfl");
+}
 
 console.log("Draft Lab MCP OAuth, multi-client DCR (ChatGPT/Claude/Gemini/Antigravity), independent consent, read-only tool and security tests passed.");

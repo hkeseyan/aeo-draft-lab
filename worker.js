@@ -2569,7 +2569,56 @@ var worker_default = {
         getLeagueSnapshot: (slug) => toolLeagueSnapshot(env.MOCKS, slug),
         getCategoryGaps: (slug, teamId) => toolCategoryGapsFromCache(env.MOCKS, slug, teamId),
         getTradePartners: (slug, teamId, topN) => toolTradePartnersFromCache(env.MOCKS, slug, teamId, topN),
-        getAuctionReview: (slug, topN) => toolAuctionReviewFromCache(env.MOCKS, slug, topN)
+        getAuctionReview: (slug, topN) => toolAuctionReviewFromCache(env.MOCKS, slug, topN),
+        getGuillotineHistory: async (lg, opts = {}) => {
+          const season = opts?.season ? String(opts.season).trim() : "";
+          const archiveKey = season ? `transactionArchive:${lg}:${season}` : `transactionArchive:${lg}`;
+          const archived = await env.MOCKS.get(archiveKey, { type: "json" });
+          if (!archived) {
+            throw new Error(`No transaction archive found for ${lg}${season ? ` (${season})` : ""}. Archive it first via POST /api/inseason/archive-transactions.`);
+          }
+          const profile = await env.MOCKS.get(leagueProfileKey(lg), { type: "json" });
+          const startingBudget = Number(opts?.startingBudget) || Number(profile?.faabBudget) || 1000;
+          const initialTeams = Number(opts?.teams) || Number(profile?.teams) || null;
+          return reconstructGuillotineMarket(archived, { startingBudget, initialTeams });
+        },
+        getRankerCalibration: async (opts = {}, subject) => {
+          const sport = ["nfl", "nba", "nhl", "mlb"].includes(String(opts?.sport || "nfl").toLowerCase())
+            ? String(opts?.sport || "nfl").toLowerCase()
+            : "nfl";
+          const userObj = subject ? await env.MOCKS.get("user:" + subject, { type: "json" }) : null;
+          const rKey = userObj ? scoped(rankingsKey(sport), userObj) : rankingsKey(sport);
+          const pKey = userObj ? scoped(valuationProfilesKey(sport), userObj) : valuationProfilesKey(sport);
+          const [rankState, profilesDoc] = await Promise.all([
+            env.MOCKS.get(rKey, { type: "json" }),
+            env.MOCKS.get(pKey, { type: "json" })
+          ]);
+          const events = Array.isArray(rankState?.events) ? rankState.events : [];
+          const filters = {
+            ...(opts?.format && opts.format !== "all" ? { format: opts.format } : {}),
+            ...(opts?.window && opts.window !== "all" ? { window: opts.window } : {}),
+            ...(opts?.decision && opts.decision !== "all" ? { decision: opts.decision } : {}),
+            ...(opts?.timeframe && opts.timeframe !== "all" ? { timeframe: opts.timeframe } : {}),
+            ...(typeof opts?.superflex === "boolean" ? { superflex: opts.superflex } : {}),
+            ...(typeof opts?.tePremium === "boolean" ? { tePremium: opts.tePremium } : {})
+          };
+          const report = calibrateValuationFromRanker({
+            events,
+            playerProfiles: profilesDoc || {},
+            filters,
+            sport
+          });
+          return {
+            ...report,
+            provenance: {
+              readOnly: true,
+              autoMutatesDefaults: false,
+              source: "kv:rankings",
+              sport,
+              generatedAt: Date.now()
+            }
+          };
+        }
       });
     }
     if (path.startsWith("/auth/mobile/")) {
