@@ -61,11 +61,14 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
    - **The bid rule is a first guess** (1% of budget per round, or per $2; cap
      10%). The user wants it tested against many examples and more data, then
      modelled. Change `BID_RULE` in `public/keeper-rules.js`.
-   - **Multi-year keeper value** (the user's direction, 2026-12-31). This
-     season counts by far the most, then next season; later seasons little.
-     Unlike dynasty, keeping costs money or a pick, so a later season counts only
-     if the player would be kept the season before. Auction first; basketball and
-     next season's rookies later.
+   - **This season and the season after are built for the football auction
+     leagues** (`SPECS.md` → "Next-season keeper value"). The user's direction:
+     this season counts by far the most, then next; later seasons little, and
+     keeping costs something, unlike dynasty. Weights (`LATER_WEIGHT`,
+     `TRADE_WEIGHTS` in `public/keeper-rules.js`) are unfitted; test them on
+     real trades. Still to do: AEO (snake), then basketball, and a value for
+     next season's rookies at draft prep. The age step stands in for a dynasty
+     ranking in the later season.
    - To consider: have the model avoid suggesting a keeper-worthy player as the
      drop; today the bid only goes down for it.
    - Decided 2026-12-31: Fantastic and AEOK bids and trade verdicts use the

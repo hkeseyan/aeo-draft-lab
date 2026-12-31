@@ -1132,6 +1132,16 @@ ok &= check('no errors in NBA auction',()=>errors.slice(0,3).join(' | '),'');
     const run=(giving,receiving,complete=true)=>keeperVerdict(info,{complete,giving,receiving},3);
     return JSON.stringify([run([k('d',2)],[k('in',6)]),run([k('a',5)],[k('in',6,false)]),run([k('a',5)],[k('odd',null)]),run([],[],false)]);
   })()`), '[{"before":12,"after":15},{"before":12,"after":9},{"unknown":["odd"]},null]');
+  ok &= check('an in-season verdict weighs this season above keeping, less when out of it', () => ev(`(()=>{
+    const p=(key,now,value,next=value)=>({key,name:key,now,keeper:{canKeep:true,value,next}});
+    const info={costType:'dollar',maxKeepers:null,thisSeason:true,roster:[p('vet',30,4)]};
+    const o={complete:true,giving:[p('vet',30,4)],receiving:[p('kid',10,20,16)]};
+    const read=()=>keeperVerdictLine(info,o).replace(/<[^>]+>/g,'').trim();
+    const contending=read();
+    localStorage.setItem('aeoTradeStance:'+CURRENT_LEAGUE_ID,'out');const out=read();
+    localStorage.removeItem('aeoTradeStance:'+CURRENT_LEAGUE_ID);
+    return [contending,out].join(' | ');
+  })()`), 'Overall: worse for you by $12. This season −$20, keeping +$16 (counted half). | Overall: better for you by $3. This season −$20 (counted a quarter), keeping +$16 (counted half).');
   ok &= check('pasted rankings: CSV or plain lines, best first', () => ev(`JSON.stringify([
     KeeperRules.parseRanks('"RK",TIERS,"PLAYER NAME",TEAM\\n"2",1,"Kenneth Walker III",KC\\n"1",1,"Bijan Robinson",ATL'),
     KeeperRules.parseRanks('1. Puka Nacua (LAR)\\nJosh Allen, BUF')])`), '[["Bijan Robinson","Kenneth Walker III"],["Puka Nacua","Josh Allen"]]');
