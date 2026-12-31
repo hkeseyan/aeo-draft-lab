@@ -601,6 +601,9 @@ export function buildCoverageEntry({
     issues,
     advisories,
     uncertainty,
+    ...(Array.isArray(lineupAudit?.gamesByStarter) && lineupAudit.gamesByStarter.length
+      ? { weeklyGames: lineupAudit.gamesByStarter }
+      : {}),
     evidence: {
       rosterSource,
       availableSource,

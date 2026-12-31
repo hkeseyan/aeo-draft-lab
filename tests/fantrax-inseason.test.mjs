@@ -309,6 +309,91 @@ try {
   assert.equal(entryClean.issues.length, 0);
   assert.equal(entryClean.status, COVERAGE_STATUS.PARTIAL, 'stays honestly PARTIAL while Fantrax transactions/pool remain unscanned');
   assert.ok(entryClean.uncertainty.some((u) => /Fantrax free-agent pool and transaction diff/i.test(u)));
+  assert.equal(entryClean.weeklyGames.length, 2, 'weekly starter games summary exposed on coverage entry');
+
+  // 4c. Live NHL Fantrax sync passes 7-day `days` array to NHL schedule API AND cross-references
+  //     live Yahoo injuryLog statuses when Fantrax getTeamRosters omits injuryStatus.
+  const nhlToday = new Date().toISOString().slice(0, 10);
+  const nhlDays = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(`${nhlToday}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + i);
+    return d.toISOString().slice(0, 10);
+  });
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('api-web.nhle.com/v1/schedule/')) {
+      return new Response(JSON.stringify({
+        gameWeek: nhlDays.map((date) => ({
+          date,
+          games: [
+            { gameType: 2, awayTeam: { abbrev: 'EDM' }, homeTeam: { abbrev: 'BOS' } },
+            { gameType: 2, awayTeam: { abbrev: 'NYR' }, homeTeam: { abbrev: 'MTL' } },
+            { gameType: 2, awayTeam: { abbrev: 'DET' }, homeTeam: { abbrev: 'TBL' } },
+            { gameType: 2, awayTeam: { abbrev: 'MIN' }, homeTeam: { abbrev: 'LAK' } },
+            { gameType: 2, awayTeam: { abbrev: 'VGK' }, homeTeam: { abbrev: 'NYI' } },
+          ],
+        })),
+      }), { status: 200 });
+    }
+    if (u.includes('getLeagueInfo')) return new Response(JSON.stringify(leagueInfo), { status: 200 });
+    if (u.includes('getTeamRosters')) {
+      return new Response(JSON.stringify({
+        period: 14,
+        rosters: {
+          t8: {
+            teamName: 'Tkachuk Norris',
+            rosterItems: [
+              { id: 'p1', position: 'F', status: 'ACTIVE' },
+              { id: 'p2', position: 'F', status: 'ACTIVE' }, // Fantrax omits injuryStatus; injuryLog supplies OUT!
+              { id: 'p3', position: 'D', status: 'ACTIVE' }, // COL absent from 10-team full NHL slate -> 0 games!
+              { id: 'p4', position: 'G', status: 'ACTIVE' },
+              { id: 'p5', position: 'F', status: 'RESERVE' },
+              { id: 'p6', position: 'D', status: 'RESERVE' },
+            ],
+          },
+        },
+      }), { status: 200 });
+    }
+    if (u.includes('getPlayerIds')) return new Response(JSON.stringify(playerIdsRaw), { status: 200 });
+    throw new Error('Unexpected fetch: ' + u);
+  };
+
+  const kvNhl = makeKv({
+    'fantraxAuth:bdd8aa7jmtjj0e84': { apiKey: 'fx-nhl-key' },
+    'injuryLog': {
+      sports: {
+        nhl: {
+          readAt: NOW,
+          players: {
+            '465.p.2': { name: 'Matthew Tkachuk', team: 'FLA', status: 'OUT' },
+          },
+        },
+      },
+    },
+    'league:trax50-classic-draft-76': {
+      id: 'trax50-classic-draft-76',
+      name: 'TRAX50 Classic Draft (76)',
+      sport: 'nhl',
+      platform: 'fantrax',
+      fantraxLeagueId: 'bdd8aa7jmtjj0e84',
+      meOwner: 'Tkachuk Norris',
+      lineupPeriod: 'weekly',
+      starters: { F: 2, D: 1, G: 1 },
+    },
+  });
+
+  const resNhl = await worker.fetch(
+    new Request('https://example.test/api/inseason/coverage?league=trax50-classic-draft-76&runAudit=1', {
+      headers: { 'x-auth-token': 'secret' },
+    }),
+    { MOCKS: kvNhl, AUTH_TOKEN: 'secret' }
+  );
+  assert.equal(resNhl.status, 200);
+  const entryNhl = await resNhl.json();
+  assert.equal(entryNhl.lineupHorizonChecked.complete, true, 'NHL 7-day schedule resolved completely');
+  assert.equal(entryNhl.status, COVERAGE_STATUS.ACTION_REQUIRED);
+  assert.ok(entryNhl.issues.some((i) => i.code === 'injured_starter_weekly' && /Matthew Tkachuk/i.test(i.message)), 'Yahoo injuryLog cross-ref catches OUT Fantrax starter');
+  assert.ok(entryNhl.issues.some((i) => i.code === 'zero_game_starter_weekly' && /Cale Makar/i.test(i.message)), '0-game NHL bye-week starter caught on full slate');
 } finally {
   globalThis.fetch = origFetch;
 }

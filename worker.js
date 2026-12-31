@@ -2437,15 +2437,24 @@ async function syncFantraxInseason(env, kv, profile, { now = Date.now(), forceSe
   const idsCachedAt = await kv.get(idsTsKey);
   const idsStale = !playerIdsRaw || !idsCachedAt || now - Number(idsCachedAt) > 24 * 60 * 60 * 1000;
 
-  const [leagueInfo, teamRosters, freshIds] = await Promise.all([
+  const [leagueInfo, teamRosters, freshIds, injuryLogDoc] = await Promise.all([
     fxGet("getLeagueInfo", { leagueId: fxId }),
     fxGet("getTeamRosters", { leagueId: fxId }),
-    idsStale ? fxGet("getPlayerIds", { sport: sportUpper }).catch(() => null) : Promise.resolve(null)
+    idsStale ? fxGet("getPlayerIds", { sport: sportUpper }).catch(() => null) : Promise.resolve(null),
+    kv.get(INJURY_LOG_KEY, { type: "json" }).catch(() => null)
   ]);
   if (freshIds && !freshIds.error) {
     playerIdsRaw = freshIds;
     await kv.put(idsCacheKey, JSON.stringify(freshIds));
     await kv.put(idsTsKey, String(now));
+  }
+
+  const knownInjuryStatusByName = {};
+  const sportInjuryPlayers = injuryLogDoc?.sports?.[sport]?.players || {};
+  for (const row of Object.values(sportInjuryPlayers)) {
+    const st = String(row?.status || "").trim();
+    const nk = normPlayerKey(row?.name);
+    if (nk && st && !knownInjuryStatusByName[nk]) knownInjuryStatusByName[nk] = st;
   }
 
   const snapshot = normalizeFantraxRosterSnapshot({
@@ -2454,6 +2463,7 @@ async function syncFantraxInseason(env, kv, profile, { now = Date.now(), forceSe
     leagueInfo,
     teamRosters,
     playerIdsRaw: playerIdsRaw || {},
+    knownInjuryStatusByName,
     meOwner: profile.meOwner || "",
     fantraxTeamId: profile.fantraxTeamId || "",
     sport,
@@ -2486,14 +2496,15 @@ async function syncFantraxInseason(env, kv, profile, { now = Date.now(), forceSe
   let lineupAudit = await kv.get(lineupAuditKey(profile.id), { type: "json" });
   if (snapshot.sourceStatus?.fantrax?.ok && snapshot.myTeam?.key) {
     const today = localDate(new Date(now));
-    const end7 = shiftDate(today, 6);
+    const days = Array.from({ length: 7 }, (_, i) => shiftDate(today, i));
+    const end7 = days[days.length - 1];
     let schedulesByTeam = null;
     if (sport === "nba") {
       const nbaSeasonSnap = await kv.get(nbaSeasonKey(currentNbaSeason(new Date(now))), { type: "json" });
       schedulesByTeam = nbaSeasonSnap?.teams || null;
     } else if (sport === "nhl") {
       try {
-        const sched = await fetchGameSchedule(kv, "nhl", { start: today, end: end7 }, { env });
+        const sched = await fetchGameSchedule(kv, "nhl", { start: today, end: end7, days }, { env });
         schedulesByTeam = sched?.teams || null;
       } catch (e) {
         console.error({ event: "fantrax_nhl_schedule_failed", leagueId: profile.id, error: e.message });
