@@ -1126,17 +1126,43 @@ ok &= check('no errors in NBA auction',()=>errors.slice(0,3).join(' | '),'');
     const u = String(url), json = body => ({ ok: true, json: async () => body });
     if (u.includes('league-rosters')) return json({ teams: [{ id: '470.l.5.t.1', name: 'Solo', mine: true, players: [
       { player_key: '470.p.2', name: 'Justin Jefferson', pos: 'WR', team: 'Min' }, { player_key: '470.p.3', name: 'Josh Allen', pos: 'QB', team: 'Buf' }] }] });
-    if (u.includes('keeper-history')) return json({ seasons: [{ keepers: [] }] });
-    if (u.includes('draft-results')) return json({ results: [{ teamKey: 'x', playerKey: '470.p.2', round: 1, pick: 1 }, { teamKey: 'x', playerKey: '470.p.3', round: 2, pick: 14 }] });
+    if (u.includes('keeper-history')) return json({ seasons: [{ keepers: ['2', '3'] }, { keepers: ['2'] }, { keepers: ['2'] }] });
+    if (u.includes('draft-results')) return json({ results: [{ teamKey: 'x', playerKey: '470.p.2', round: 5, pick: 49 }, { teamKey: 'x', playerKey: '470.p.3', round: 2, pick: 14 }] });
     return before(url);
   };
   ok &= check('the keeper-cost button shows for a Yahoo keeper league', () => w.document.getElementById('nextKeeperBtn').style.display, '');
   await ev('showYahooKeeperCosts()');
   w.fetch = before;
-  ok &= check('next season costs are listed per team', () => w.document.getElementById('nextKeeperCosts').textContent,
-    'SoloQB Josh Allendrafted R2 · keep R1WR Justin Jeffersondrafted R1 · can’t keep: 1st-round pick');
-  ok &= check('unknown keeper history is called out', () => w.document.getElementById('nextKeeperStatus').textContent, v => /Nothing was saved.*3-season limit by hand/.test(v));
+  const table = () => [...w.document.querySelectorAll('#nextKeeperCosts tr')].map(tr => [...tr.cells].map(c => c.textContent).join('|')).join('\n');
+  ok &= check('next season costs are a table with years kept', table,
+    'Player|Drafted|Yrs kept|Keep\nQB Josh Allen|R2|1|R1\nWR Justin Jefferson|R5|3|✕');
+  ok &= check('the note is short and says nothing was saved', () => w.document.getElementById('nextKeeperStatus').textContent, 'Nothing saved. ✕ = can’t be kept.');
   ok &= check('showing costs leaves the saved league alone', () => ev('LEAGUES["aeo-keepers"].rostersRaw') === saved, true);
+}
+
+// Keeper-adjusted rounds: with players kept at late picks, everyone else moves up.
+{
+  ev('switchLeague("aeo-keepers")');
+  await new Promise(r => setTimeout(r, 350));
+  ev('var ranked = PLAYERS.slice().sort((a,b) => marketAdp(a) - marketAdp(b)); var none = keeperDraftBoard([]);');
+  ev('var ten = ranked.slice(0,10).map((p,i) => ({name:p.name, team:i+1, round:10})); var goes = keeperDraftBoard(ten);');
+  // A player whose ADP nobody shares, so his place is unambiguous.
+  ev('var i = ranked.findIndex((p,k) => k>=29 && marketAdp(ranked[k-1])<marketAdp(p) && marketAdp(p)<marketAdp(ranked[k+1]))');
+  ok &= check('with nobody kept a player goes at his ADP place', 'none(ranked[i]) - i', 1);
+  ok &= check('ten keepers ahead of him move him up ten picks', 'goes(ranked[i]) - i', -9);
+  ok &= check('a kept player is priced with his own pick handed back', 'goes(ranked[0])', 1);
+  ok &= check('a keeper paid with an early pick leaves it used',
+    () => ev('keeperDraftBoard([{name:ranked[100].name, team:1, round:1}])(ranked[0])'), 2);
+  ev('assigned.clear(); applyAndReset()');
+  ok &= check('rivals with none ticked are assumed to keep up to 3 each',
+    () => ev('(() => { const v = valuationKeepers(); const per = {}; v.list.forEach(k => per[k.team] = (per[k.team]||0) + 1); return [v.assumed > 10, Math.max(...Object.values(per))].join(); })()'), 'true,3');
+  ok &= check('the switch turns the assumption off', () => ev('PROJECT_KEEPERS=false; const n = valuationKeepers().assumed; PROJECT_KEEPERS=true; n'), 0);
+  ok &= check('team cards head their columns once', () => w.document.querySelector('#teamsWrap .keeper-head').textContent, 'PlayerCostGoesVal');
+  ok &= check('team card rows show cost, where he goes and value',
+    () => [...w.document.querySelector('#teamsWrap label .kcols').children].map(c => c.textContent).join(' '), v => /^R\d+ (R\d+|FA|—) ([+-]?\d+|—)$/.test(v));
+  ok &= check('round colours get steadily darker from round 1 to the last',
+    () => ev('Array.from({length:LEAGUE.rounds},(_,r)=>relativeLuminance(roundColor(r+1))).every((l,k,a)=>!k||l<a[k-1])'), true);
+  ok &= check('no errors after keeper valuation', () => errors.slice(0, 3).join(' | '), v => v === '');
 }
 
 console.log(ok ? '\nALL CHECKS PASSED' : '\nSOME CHECKS FAILED');

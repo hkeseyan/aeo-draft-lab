@@ -19,6 +19,41 @@
     ERROR: { label: 'Error', bg: '#991b1b', fg: '#fee2e2' },
   };
 
+  function localDatePt(now = new Date()) {
+    try {
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/Los_Angeles',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).formatToParts(now);
+      const get = (k) => parts.find((p) => p.type === k)?.value || '';
+      return `${get('year')}-${get('month')}-${get('day')}`;
+    } catch {
+      return now.toISOString().slice(0, 10);
+    }
+  }
+
+  function shiftDate(iso, days) {
+    const d = new Date(`${iso}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + days);
+    return d.toISOString().slice(0, 10);
+  }
+
+  function issueUrgency(issue) {
+    const today = localDatePt();
+    const tomorrow = shiftDate(today, 1);
+    const date = issue?.detail?.date || (/^(\d{4}-\d{2}-\d{2}):/.exec(String(issue?.message || ''))?.[1] || '');
+    if (!date) return { tier: 0, label: 'NOW', bg: '#991b1b', fg: '#fee2e2', date: '' };
+    if (date <= today) return { tier: 0, label: 'TODAY', bg: '#991b1b', fg: '#fee2e2', date };
+    if (date === tomorrow) return { tier: 1, label: 'TOMORROW', bg: '#9a3412', fg: '#ffedd5', date };
+    return { tier: 2, label: date, bg: '#374151', fg: '#f3f4f6', date };
+  }
+
+  function urgencyPill(u) {
+    return `<span style="display:inline-block;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:700;letter-spacing:.3px;background:${u.bg};color:${u.fg};margin-right:6px">${esc(u.label)}</span>`;
+  }
+
   function statusBadge(status) {
     const m = STATUS_META[status] || { label: status || 'Unknown', bg: '#374151', fg: '#f3f4f6' };
     return `<span style="display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;background:${m.bg};color:${m.fg}">${esc(m.label)}</span>`;
@@ -69,9 +104,12 @@
         ? `${manualIl} (manual${manualNote ? ` — ${manualNote}` : ''})`
         : 'not exposed by Yahoo API';
 
-    const issuesHtml = (entry.issues || []).length
-      ? `<div style="margin-top:8px"><b class="small">Action items (${entry.issues.length})</b><ul class="small" style="margin:4px 0 0 18px;padding:0">${entry.issues
-          .map((i) => `<li style="margin-bottom:4px">${esc(i.message)}</li>`)
+    const sortedIssues = (entry.issues || [])
+      .map((i) => ({ issue: i, urg: issueUrgency(i) }))
+      .sort((a, b) => a.urg.tier - b.urg.tier || a.urg.date.localeCompare(b.urg.date));
+    const issuesHtml = sortedIssues.length
+      ? `<div style="margin-top:8px"><b class="small">Action items (${sortedIssues.length})</b><ul class="small" style="margin:4px 0 0 18px;padding:0">${sortedIssues
+          .map(({ issue, urg }) => `<li style="margin-bottom:5px">${urgencyPill(urg)}${esc(issue.message)}</li>`)
           .join('')}</ul></div>`
       : '';
 

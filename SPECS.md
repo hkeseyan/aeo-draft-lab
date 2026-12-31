@@ -331,12 +331,16 @@ league from its own Yahoo settings. Not yet tried against a live league.
     a 10th. At most 3 keepers per team, and 3 keeper seasons per player, not
     counting the season drafted or added; the count resets after a year not
     kept. Keeper rights move with an offseason trade. Past seasons are read from
-    Yahoo (`GET /api/yahoo/keeper-history`); **not yet verified on real data**,
-    and the import says when Yahoo lists no keepers.
+    Yahoo (`GET /api/yahoo/keeper-history`); looked right at a glance on AEO's
+    real data (2026-12-30), not checked player by player, and the import says when Yahoo lists no keepers.
 - **Where to see them:** Draft → Teams & Keepers shows the costs saved in the
   league. For a Yahoo keeper league, **Show next season's keeper costs** reads
-  this season's draft and lists each team's players with the cost, or why one
-  can't be kept. It saves nothing.
+  this season's draft and lists each team's players in a table: drafted, years
+  kept running (leagues with a limit), keep cost (✕ = can't be kept), and for
+  snake leagues where he'd go and the value, best first. It saves nothing.
+- **Round colours:** every snake keeper cost is a chip on one scale, pale yellow
+  (round 1) through orange, red and purple to deep blue (last round). Team cards
+  head their Cost / Goes / Val columns once instead of repeating words per row.
 - **Renewed league before its draft:** rosters and costs come from last season's
   league, if it has the same number of teams.
 - **Pool:** the 2026 half-PPR preseason pool, not rescored to the league.
@@ -965,9 +969,18 @@ export/import (JSON) as an offline backup independent of the cloud Mocks
 feature. Also has a button to save the pasted player-pool CSV directly onto
 the active league's cloud profile (see "League profiles").
 
+**Keeper-adjusted round values (2026-12-30, snake keeper leagues).** A player's
+value is his cost round minus the round he'd really go in this league: the
+picks keepers are paid with are used up, everyone not kept fills the rest in
+ADP order, and a kept player is priced with his own pick handed back. Rivals
+with none ticked are assumed to keep their best 3 by that value (switch on
+Teams & Keepers; off once the league's declarations are locked). Next season's
+keeper-cost list shows the same figure with every team assumed. League habits
+beyond keepers (such as QBs going early) are not modelled.
+
 **Keeper cost/value**: a dedicated table, every currently-kept player
-league-wide with owner, position, cost round, ADP round, and surplus value
-(cost round − ADP round; positive = a bargain, negative = an overpay),
+league-wide with owner, position, cost round, ADP round, the round he'd go
+here, and surplus value (cost round − that round; positive = a bargain),
 sorted best value first — the same `keepValue()` math Teams & Keepers shows
 inline per-team, surfaced as its own cross-league view. Only shown for
 classic round-cost keeper leagues (`leagueType==='keeper' &&
