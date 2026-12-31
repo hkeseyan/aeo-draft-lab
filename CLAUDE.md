@@ -147,7 +147,8 @@ The embedded 2026 auction inputs use authenticated Yahoo **League Value** plus Y
 ## Keeper leagues
 Before touching keeper costs, or player value in trades or waivers for a keeper
 league, read `docs/KEEPERS.md`: rules per league, where the code is, what is not
-yet checked on real data, next steps, and the unmerged PR #93.
+yet checked on real data, next steps. Unbuilt trade-analysis ideas
+(from the closed PR #93) are in `docs/TRADE_ANALYSIS_IDEAS.md`.
 
 ## Roadmap
 Check `FEEDBACK.md` for unaddressed 🆕 items first — that's the live backlog, more

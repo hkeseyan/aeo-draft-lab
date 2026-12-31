@@ -152,6 +152,8 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
 
 ## Entries
 
+- 🆕 2026-12-31 — **Later: the unbuilt trade-analysis ideas from PR #93** ("make sure we also capture the unfinished ideas"). Not being built now; written up with what each needs in `docs/TRADE_ANALYSIS_IDEAS.md`.
+- ✅ 2026-12-31 — **Tighten the Yahoo sign-in using the check from PR #93, then close that PR** ("Port fix then close"). Done: the Yahoo connection is saved only for a sign-in the signed-in admin started in the same browser.
 - 🔧 2026-12-31 — **Fantastic and AEOK: judge keeper value from the early 2027 price estimate** ("Use 2027 estimate"), not rest-of-season rank, so bids and trade verdicts agree with the Keep / Close / Drop call. Follow-up to the ROS-rank entry. **Built the same day**; not checked on real data.
 - 🔧 2026-12-31 — **Keeper value in bids and rankings: use rest-of-season (ROS) rank, not preseason ADP, which is already outdated; try 1% of budget per round of keeper value as a first pass.** The user is unsure that rule is right: it needs many examples and more data, then a model. A separate future-year projection is probably wanted too (later). **Built the same day** (see SPECS.md → "Next-season keeper value"); not checked on real data.
 - 🔧 2026-12-31 — **Keeper cost must change bids, rankings and trade verdicts, not just show as a label** ("yes, it absolutely has an impact on those"). Follow-up to the 2026-12-30 keeper-cost entry. Built: pending trade offers, waiver bids and waiver order now weigh it.

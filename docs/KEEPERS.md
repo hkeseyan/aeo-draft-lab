@@ -68,8 +68,9 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
      drop; today the bid only goes down for it.
    - Decided 2026-12-31: Fantastic and AEOK bids and trade verdicts use the
      middle of the 2027 price range, not ROS rank.
-   - Question for the user: close PR #93? Recommended: yes. Its cost rules are
-     covered, and its analysis code stays readable on the branch.
+   - [PR #93](https://github.com/hkeseyan/aeo-draft-lab/pull/93) was never merged
+     and is closed; its Yahoo sign-in check is now on `main`. Its unbuilt ideas
+     are written up in `docs/TRADE_ANALYSIS_IDEAS.md`.
 2. **League-specific lean for "Goes"**: built 2026-12-31 (`SPECS.md` → "League
    draft habit"). **Waiting on the user, once per league:** sign in, open the
    league, Draft → Teams & Keepers → **Read past drafts from Yahoo**. Until then
