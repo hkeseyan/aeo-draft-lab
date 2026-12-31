@@ -48,6 +48,22 @@ struct MetaTagPill: View {
     }
 }
 
+struct UrgencyPill: View {
+    let tier: Int
+    let label: String
+
+    var body: some View {
+        let bg: Color = tier == 0 ? DLTheme.errorBg : (tier == 1 ? DLTheme.actionBg : DLTheme.unverifiedBg)
+        let fg: Color = tier == 0 ? DLTheme.errorFg : (tier == 1 ? DLTheme.actionFg : DLTheme.unverifiedFg)
+        Text(label)
+            .font(.system(size: 9, weight: .heavy, design: .rounded))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(bg))
+            .foregroundStyle(fg)
+    }
+}
+
 struct CoverageSummaryStrip: View {
     let counts: CoverageCounts
     var onSelectStatus: ((CoverageStatus) -> Void)?
@@ -162,17 +178,22 @@ struct StructuredIssueRow: View {
     let badgeTitle: String
     let message: String
     let detail: CoverageIssueDetail?
+    var urgencyTier: Int? = nil
+    var urgencyLabel: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
+                if let tier = urgencyTier, let label = urgencyLabel, !label.isEmpty {
+                    UrgencyPill(tier: tier, label: label)
+                }
                 Text(badgeTitle)
                     .font(.system(size: 10, weight: .bold))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
                     .background(Capsule().fill(DLTheme.actionOrange.opacity(0.22)))
                     .foregroundStyle(DLTheme.actionFg)
-                if let date = detail?.date, !date.isEmpty {
+                if let date = detail?.date, !date.isEmpty, urgencyLabel != date {
                     Text(date)
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(DLTheme.muted)

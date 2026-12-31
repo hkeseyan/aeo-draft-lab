@@ -1,0 +1,275 @@
+import CryptoKit
+import Foundation
+import XCTest
+@testable import AEODraftLab
+
+final class AEODraftLabTests: XCTestCase {
+    func testPKCES256ChallengeMatchesVerifier() {
+        let a = PKCEPair.generate()
+        let b = PKCEPair.generate()
+
+        XCTAssertGreaterThanOrEqual(a.verifier.count, 43)
+        XCTAssertGreaterThanOrEqual(a.state.count, 16)
+        XCTAssertNotEqual(a.verifier, b.verifier)
+        XCTAssertFalse(a.challenge.contains("="))
+        XCTAssertFalse(a.challenge.contains("+"))
+        XCTAssertFalse(a.challenge.contains("/"))
+
+        let digest = SHA256.hash(data: Data(a.verifier.utf8))
+        let expected = Data(digest)
+            .base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        XCTAssertEqual(a.challenge, expected)
+    }
+
+    func testCoverageSummaryDecodesWorkerPayloadWithLineupModeAndHeterogeneousSettings() throws {
+        let json = """
+        {
+          "generatedAt": 1798560000000,
+          "total": 2,
+          "pilotCount": 1,
+          "counts": {
+            "VERIFIED_SAFE": 1,
+            "ACTION_REQUIRED": 1,
+            "PARTIAL": 0,
+            "UNVERIFIED": 0,
+            "ERROR": 0
+          },
+          "actionRequiredLeagues": ["yahoo-exhibit-10"],
+          "errorLeagues": [],
+          "leagues": [
+            {
+              "leagueId": "yahoo-exhibit-10",
+              "leagueName": "Exhibit 10",
+              "platform": "yahoo",
+              "sport": "nba",
+              "format": "categories / redraft",
+              "pilot": true,
+              "status": "ACTION_REQUIRED",
+              "lastSuccessfulReadAt": 1798559000000,
+              "lineupHorizonChecked": { "days": 3, "dates": ["2026-12-30"], "complete": true },
+              "lineupMode": {
+                "efficiencyMode": true,
+                "ignoreIdleSwaps": false,
+                "intentionalBench": ["Jayson Tatum", "Stephen Curry"],
+                "note": "Protecting FG%"
+              },
+              "settings": {
+                "checkedAt": 1798559000000,
+                "ilSlots": [{ "position": "IL+", "count": 2 }],
+                "manualIlEligibleStatuses": "INJ, O, OFS, Q, D, P",
+                "rules": {
+                  "waiver_type": "FR",
+                  "max_weekly_adds": 4,
+                  "nested_meta": { "enabled": true }
+                },
+                "unacknowledgedChangeCount": 0,
+                "recentChanges": []
+              },
+              "issues": [
+                {
+                  "code": "injured_starter_with_replacement",
+                  "severity": "action",
+                  "message": "2026-12-30: Starter (O) out while bench plays.",
+                  "detail": {
+                    "date": "2026-12-30",
+                    "slot": "PG",
+                    "starter": { "player_key": "p1", "name": "Starter", "status": "O", "team": "GSW" },
+                    "replacements": [{ "player_key": "p2", "name": "Bench Guard", "pos": "PG", "team": "BOS" }]
+                  }
+                }
+              ],
+              "advisories": [],
+              "uncertainty": []
+            },
+            {
+              "leagueId": "yahoo-prize-cat-3175",
+              "leagueName": "Yahoo Prize H2H-Cat 3175",
+              "platform": "yahoo",
+              "sport": "nhl",
+              "format": "categories",
+              "pilot": false,
+              "status": "VERIFIED_SAFE",
+              "issues": [],
+              "advisories": [],
+              "uncertainty": []
+            }
+          ]
+        }
+        """
+
+        let decoded = try JSONDecoder().decode(CoverageSummaryResponse.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded.total, 2)
+        XCTAssertEqual(decoded.counts.actionRequired, 1)
+        XCTAssertEqual(decoded.leagues.count, 2)
+        let ex10 = try XCTUnwrap(decoded.leagues.first)
+        XCTAssertEqual(ex10.lineupMode?.efficiencyMode, true)
+        XCTAssertEqual(ex10.lineupMode?.intentionalBench, ["Jayson Tatum", "Stephen Curry"])
+        XCTAssertEqual(ex10.settings?.rules["max_weekly_adds"]?.displayString, "4")
+        XCTAssertEqual(ex10.issues.first?.detail?.starter?.name, "Starter")
+    }
+
+    func testBriefingUrgencyAndActionUrgencyHelper() throws {
+        let json = """
+        {
+          "generatedAt": 1798560000000,
+          "coverage": { "total": 1, "counts": { "ACTION_REQUIRED": 1 } },
+          "waiverOutcomes": [
+            {
+              "leagueId": "fantastic-auction",
+              "leagueName": "Fantastic Keeper Auction",
+              "sport": "nfl",
+              "transaction_key": "t1",
+              "faab_bid": 18,
+              "mine": true,
+              "added": [{ "name": "Jauan Jennings", "pos": "WR", "team": "SF" }],
+              "dropped": []
+            }
+          ],
+          "newlyDropped": [],
+          "actionItems": [
+            {
+              "leagueId": "fantastic-auction",
+              "leagueName": "Fantastic Keeper Auction",
+              "sport": "nfl",
+              "status": "ACTION_REQUIRED",
+              "code": "empty_starter_slot",
+              "date": "2026-12-30",
+              "urgencyTier": 0,
+              "urgencyLabel": "TODAY",
+              "message": "2026-12-30: 1 empty FLEX slot."
+            }
+          ],
+          "advisories": [],
+          "uncertainty": [],
+          "textSummary": "Fantasy briefing"
+        }
+        """
+
+        let brief = try JSONDecoder().decode(DailyBriefingResponse.self, from: Data(json.utf8))
+        XCTAssertEqual(brief.actionItems.first?.resolvedUrgency.tier, 0)
+        XCTAssertEqual(brief.actionItems.first?.resolvedUrgency.label, "TODAY")
+        XCTAssertEqual(brief.waiverOutcomes.first?.faabBid, 18)
+
+        // Verify Pacific Time fallback helper when urgencyLabel is absent (legacy saved briefings).
+        let refDate = ISO8601DateFormatter().date(from: "2026-12-30T17:00:00Z")! // 9am PST Dec 30
+        let today = ActionUrgencyHelper.urgency(dateString: nil, message: "2026-12-30: swap", referenceDate: refDate)
+        XCTAssertEqual(today.tier, 0)
+        XCTAssertEqual(today.label, "TODAY")
+
+        let tomorrow = ActionUrgencyHelper.urgency(dateString: nil, message: "2026-12-31: swap", referenceDate: refDate)
+        XCTAssertEqual(tomorrow.tier, 1)
+        XCTAssertEqual(tomorrow.label, "TOMORROW")
+
+        let now = ActionUrgencyHelper.urgency(dateString: nil, message: "League setting changed", referenceDate: refDate)
+        XCTAssertEqual(now.tier, 0)
+        XCTAssertEqual(now.label, "NOW")
+    }
+
+    func testRosterPlayerRowHandlesCorruptedNumericStatusAndByeWeekTypes() throws {
+        let json = """
+        [
+          { "player_key": "p1", "name": "Healthy Star", "pos": "PG", "team": "GSW", "roster_slot": "PG", "injury_status": "", "status": "1", "bye_week": 11 },
+          { "player_key": "p2", "name": "Injured Wing", "pos": "SF", "team": "BOS", "roster_slot": "IL+", "injury_status": "O", "status": "0", "bye_week": "12" },
+          { "player_key": "p3", "name": "Bench Big", "pos": "C", "team": "NOP", "roster_slot": "BN", "injury_status": "Q", "status": "Q" }
+        ]
+        """
+        let rows = try JSONDecoder().decode([RosterPlayerRow].self, from: Data(json.utf8))
+        XCTAssertEqual(rows.count, 3)
+        // Yahoo's keeper flag sometimes writes "1" into status; displayInjuryStatus ignores it!
+        XCTAssertEqual(rows[0].displayInjuryStatus, "")
+        XCTAssertEqual(rows[0].byeWeek, "11")
+        XCTAssertEqual(rows[1].displayInjuryStatus, "O")
+        XCTAssertTrue(rows[1].isReserve)
+        XCTAssertTrue(rows[2].isBench)
+        XCTAssertEqual(rows[2].displayInjuryStatus, "Q")
+    }
+
+    func testPendingTradesAndPushPreviewDecoding() throws {
+        let tradesJSON = """
+        {
+          "source": "Yahoo Fantasy Sports API",
+          "verifiedLiveYahoo": true,
+          "count": 1,
+          "offers": [
+            {
+              "transactionKey": "478.l.69840.pt.1",
+              "status": "proposed",
+              "direction": "incoming",
+              "partnerTeamName": "Sunny",
+              "proposedAt": "2026-12-30T10:00:00.000Z",
+              "note": "Need 3s",
+              "giving": [{ "key": "p1", "name": "Player A", "position": "SG" }],
+              "receiving": [{ "key": "p2", "name": "Player B", "position": "C" }],
+              "containsDraftPicks": false,
+              "complete": true
+            }
+          ]
+        }
+        """
+        let trades = try JSONDecoder().decode(PendingYahooTradesResponse.self, from: Data(tradesJSON.utf8))
+        XCTAssertEqual(trades.count, 1)
+        XCTAssertEqual(trades.offers.first?.direction, "incoming")
+        XCTAssertEqual(trades.offers.first?.receiving.first?.name, "Player B")
+
+        let previewJSON = """
+        {
+          "ok": true,
+          "dryRun": true,
+          "apnsConfigured": false,
+          "inQuietHours": false,
+          "registeredDevices": 1,
+          "readyToSend": 1,
+          "alreadySentCount": 0,
+          "suppressedCount": 2,
+          "suppressedReasons": [{ "reason": "advisory:stuck_ir_context", "count": 2 }],
+          "notifications": [
+            {
+              "fingerprint": "fp1",
+              "leagueId": "fantastic-auction",
+              "leagueName": "Fantastic Keeper Auction",
+              "sport": "nfl",
+              "category": "empty_slot",
+              "urgencyLabel": "TODAY",
+              "interruptionLevel": "time-sensitive",
+              "title": "Fantastic Keeper Auction (NFL · TODAY)",
+              "body": "1 empty FLEX slot",
+              "deepLink": "aeodraftlab://league/fantastic-auction",
+              "itemCount": 1
+            }
+          ]
+        }
+        """
+        let preview = try JSONDecoder().decode(MobilePushPreviewResponse.self, from: Data(previewJSON.utf8))
+        XCTAssertEqual(preview.readyToSend, 1)
+        XCTAssertEqual(preview.suppressedReasons.first?.count, 2)
+        XCTAssertEqual(preview.notifications.first?.deepLink, "aeodraftlab://league/fantastic-auction")
+    }
+
+    @MainActor
+    func testAppStateUrgencySortingFiltersAndDeepLinks() {
+        let state = AppState()
+        state.coverageSummary = SampleData.coverageSummary
+
+        // Action Required always sorts before Partial and Verified Safe.
+        let ordered = state.sortedLeagues
+        XCTAssertEqual(ordered.first?.status, .actionRequired)
+        XCTAssertEqual(ordered.last?.status, .verifiedSafe)
+
+        // Filter by sport + status.
+        state.sportFilter = "nba"
+        XCTAssertTrue(state.sortedLeagues.allSatisfy { $0.sport == "nba" })
+        state.statusFilter = .verifiedSafe
+        XCTAssertEqual(state.sortedLeagues.map(\.leagueId), ["game-of-zones-dynasty"])
+
+        // Deep-link handling.
+        state.handleIncomingURL(URL(string: "aeodraftlab://league/yahoo-exhibit-10")!)
+        XCTAssertEqual(state.selectedTab, .leagues)
+        XCTAssertEqual(state.pendingDeepLinkLeagueId, "yahoo-exhibit-10")
+
+        state.handleIncomingURL(URL(string: "aeodraftlab://today")!)
+        XCTAssertEqual(state.selectedTab, .today)
+    }
+}

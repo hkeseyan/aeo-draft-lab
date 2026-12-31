@@ -16,6 +16,23 @@ import {
   readMobileReturn,
   resolveMobileBearerUser
 } from './mobile-auth.js';
+import {
+  DEFAULT_BUNDLE_ID,
+  DEFAULT_PUSH_PREFS,
+  MAX_DEVICES_PER_USER,
+  apnsConfigured,
+  buildApnsJwt,
+  buildPushDigest,
+  mobileDevicesKey,
+  mobilePushPrefsKey,
+  mobilePushStateKey,
+  nextSentPushState,
+  normalizeDeviceToken,
+  normalizePushPrefs,
+  privateJson,
+  sanitizeDeviceRecord,
+  sendApnsNotification
+} from './mobile-push.js';
 import { PlayerPools, SportConfig, AuctionReview, CategoryGaps, RotoForecast, TradePartners, loadSportPool, buildServerRotoInput, projectServerRoto } from './roto-server.js';
 import { BRIEF_EMAIL_CONFIG_KEY, BRIEF_INDEX_KEY, MAX_SAVED_BRIEFINGS, briefContentHash, briefKey, briefingEmailHtml, buildDailyBriefing } from './daily-briefing.js';
 import { reconstructGuillotineMarket } from './guillotine-faab-history.js';
@@ -2132,6 +2149,13 @@ async function runInjuryLog(env, date) {
   }
   const log = nextInjuryLog(await kv.get(INJURY_LOG_KEY, { type: "json" }), reads, date.getTime(), failure);
   await kv.put(INJURY_LOG_KEY, JSON.stringify(log));
+  if (apnsConfigured(env)) {
+    try {
+      await dispatchScheduledMobilePush(env, kv, { source: "injury_log", injuryLog: log });
+    } catch (e) {
+      console.error({ event: "mobile_push_injury_log_failed", error: e.message });
+    }
+  }
 }
 __name(runInjuryLog, "runInjuryLog");
 async function loadCoverageOverview(kv) {
@@ -2286,6 +2310,125 @@ async function toolAuctionReviewFromCache(kv, lg, topN = 5) {
   };
 }
 __name(toolAuctionReviewFromCache, "toolAuctionReviewFromCache");
+async function dispatchMobilePushForUser(env, kv, userId, {
+  dryRun = false,
+  force = false,
+  ignoreQuietHours = false,
+  coverageSummary = null,
+  injuryLog = null,
+  now = Date.now(),
+  fetchImpl = fetch
+} = {}) {
+  const [devicesDoc, prefsDoc, sentState] = await Promise.all([
+    kv.get(mobileDevicesKey(userId), { type: "json" }),
+    kv.get(mobilePushPrefsKey(userId), { type: "json" }),
+    kv.get(mobilePushStateKey(userId), { type: "json" })
+  ]);
+  const devices = Array.isArray(devicesDoc?.devices) ? devicesDoc.devices : [];
+  const prefs = { ...DEFAULT_PUSH_PREFS, ...(prefsDoc || {}) };
+  const summary = coverageSummary || await loadCoverageOverview(kv);
+  const injLog = injuryLog !== undefined && injuryLog !== null ? injuryLog : await kv.get(INJURY_LOG_KEY, { type: "json" });
+  const digest = await buildPushDigest({
+    coverageSummary: summary,
+    injuryLog: injLog,
+    prefs,
+    sentState: force ? null : sentState,
+    now
+  });
+  const configured = apnsConfigured(env);
+  if (dryRun || !configured || !devices.length || !digest.notifications.length || (digest.inQuietHours && !ignoreQuietHours)) {
+    return {
+      ok: true,
+      dryRun: dryRun || !configured,
+      apnsConfigured: configured,
+      inQuietHours: digest.inQuietHours,
+      deferredForQuietHours: digest.inQuietHours && !ignoreQuietHours && digest.notifications.length > 0,
+      registeredDevices: devices.length,
+      readyToSend: digest.notifications.length,
+      sentCount: 0,
+      failedCount: 0,
+      alreadySentCount: digest.alreadySentCount,
+      suppressedCount: digest.suppressedCount,
+      suppressedReasons: digest.suppressedReasons,
+      notifications: digest.notifications
+    };
+  }
+  const jwt = await buildApnsJwt(env, Math.floor(now / 1e3));
+  const bundleId = String(env.APNS_BUNDLE_ID || DEFAULT_BUNDLE_ID).trim();
+  const badgeCount = (summary?.counts?.ACTION_REQUIRED || 0);
+  const deliveredFingerprints = new Set();
+  const deadTokenHashes = new Set();
+  const results = [];
+  let sentCount = 0;
+  let failedCount = 0;
+  for (const notif of digest.notifications) {
+    let anyDelivered = false;
+    for (const dev of devices) {
+      if (deadTokenHashes.has(dev.tokenHash)) continue;
+      const res = await sendApnsNotification({
+        device: dev,
+        notification: notif,
+        jwt,
+        bundleId,
+        badgeCount,
+        fetchImpl
+      });
+      results.push({ leagueId: notif.leagueId, tokenHash: dev.tokenHash, ...res });
+      if (res.ok) {
+        sentCount += 1;
+        anyDelivered = true;
+      } else {
+        failedCount += 1;
+        if (res.invalidToken) deadTokenHashes.add(dev.tokenHash);
+      }
+    }
+    if (anyDelivered) deliveredFingerprints.add(notif.fingerprint);
+  }
+  if (deadTokenHashes.size > 0) {
+    const remaining = devices.filter((d) => !deadTokenHashes.has(d.tokenHash));
+    await kv.put(mobileDevicesKey(userId), JSON.stringify({ devices: remaining, updatedAt: now }));
+  }
+  if (deliveredFingerprints.size > 0) {
+    const nextState = nextSentPushState(sentState, [...deliveredFingerprints], now);
+    await kv.put(mobilePushStateKey(userId), JSON.stringify(nextState));
+  }
+  return {
+    ok: true,
+    dryRun: false,
+    apnsConfigured: true,
+    inQuietHours: digest.inQuietHours,
+    deferredForQuietHours: false,
+    registeredDevices: devices.length - deadTokenHashes.size,
+    readyToSend: digest.notifications.length,
+    sentCount,
+    failedCount,
+    prunedDevices: deadTokenHashes.size,
+    alreadySentCount: digest.alreadySentCount,
+    suppressedCount: digest.suppressedCount,
+    suppressedReasons: digest.suppressedReasons,
+    notifications: digest.notifications,
+    results
+  };
+}
+__name(dispatchMobilePushForUser, "dispatchMobilePushForUser");
+async function dispatchScheduledMobilePush(env, kv, { source = "scheduled", injuryLog = null } = {}) {
+  if (!apnsConfigured(env) || !kv) return { skipped: true, reason: "apns_not_configured" };
+  const idx = await kv.get(USERS_INDEX, { type: "json" }) || [];
+  const admins = idx.filter((u) => u && u.admin && u.id);
+  if (!admins.length) return { skipped: true, reason: "no_admins" };
+  const coverageSummary = await loadCoverageOverview(kv);
+  const summaries = [];
+  for (const admin of admins) {
+    const res = await dispatchMobilePushForUser(env, kv, admin.id, {
+      dryRun: false,
+      coverageSummary,
+      injuryLog
+    });
+    summaries.push({ userId: admin.id, source, sentCount: res.sentCount, readyToSend: res.readyToSend });
+  }
+  return { skipped: false, summaries };
+}
+__name(dispatchScheduledMobilePush, "dispatchScheduledMobilePush");
 async function runScheduledLeagueRefresh(env) {
   if (!env.MOCKS) return;
   const kv = env.MOCKS;
@@ -2420,6 +2563,13 @@ async function runScheduledLeagueRefresh(env) {
     if (refresh.status !== "fresh") console.log({ event: "nba_schedule_refresh", ...refresh });
   } catch (e) {
     console.error({ event: "nba_schedule_refresh_failed", error: e.message });
+  }
+  if (apnsConfigured(env)) {
+    try {
+      await dispatchScheduledMobilePush(env, kv, { source: "league_refresh" });
+    } catch (e) {
+      console.error({ event: "mobile_push_refresh_failed", error: e.message });
+    }
   }
 }
 __name(runScheduledLeagueRefresh, "runScheduledLeagueRefresh");
@@ -3798,6 +3948,120 @@ var worker_default = {
         if (request.method !== "GET") return J({ error: "method" }, 405);
         const snapshot = await kv.get(leagueSnapshotKey(lg), { type: "json" });
         return snapshot ? J(snapshot) : J({ error: "no league snapshot yet" }, 404);
+      }
+      if (path === "/api/mobile/devices" || path.startsWith("/api/mobile/devices/")) {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        const key = mobileDevicesKey(me.id);
+        const existingDoc = await kv.get(key, { type: "json" }) || { devices: [] };
+        const existingDevices = Array.isArray(existingDoc.devices) ? existingDoc.devices : [];
+        if (path === "/api/mobile/devices") {
+          if (request.method === "GET") {
+            return privateJson({
+              apnsConfigured: apnsConfigured(env),
+              count: existingDevices.length,
+              devices: existingDevices.map(sanitizeDeviceRecord)
+            });
+          }
+          if (request.method === "POST") {
+            let b;
+            try { b = await request.json(); } catch { return privateJson({ error: "bad json" }, 400); }
+            const token = normalizeDeviceToken(b?.deviceToken || b?.token);
+            if (!token) return privateJson({ error: "Valid hex APNs deviceToken is required." }, 400);
+            const tokenHash = await sha256Hex(token);
+            const now = Date.now();
+            const environment = String(b?.environment || "production").toLowerCase() === "sandbox" ? "sandbox" : "production";
+            const deviceName = String(b?.deviceName || "iPhone").replace(/[\r\n\t]+/g, " ").trim().slice(0, 64) || "iPhone";
+            const bundleId = String(b?.bundleId || env.APNS_BUNDLE_ID || DEFAULT_BUNDLE_ID).trim().slice(0, 128);
+            const prev = existingDevices.find((d) => d.tokenHash === tokenHash);
+            const nextRec = {
+              tokenHash,
+              token,
+              environment,
+              deviceName,
+              bundleId,
+              registeredAt: prev?.registeredAt || now,
+              updatedAt: now
+            };
+            const merged = [nextRec, ...existingDevices.filter((d) => d.tokenHash !== tokenHash)].slice(0, MAX_DEVICES_PER_USER);
+            await kv.put(key, JSON.stringify({ devices: merged, updatedAt: now }));
+            return privateJson({
+              ok: true,
+              apnsConfigured: apnsConfigured(env),
+              device: sanitizeDeviceRecord(nextRec),
+              count: merged.length
+            }, prev ? 200 : 201);
+          }
+          return privateJson({ error: "method" }, 405);
+        }
+        if (request.method === "DELETE") {
+          const targetHash = decodeURIComponent(path.slice("/api/mobile/devices/".length)).trim().toLowerCase();
+          if (!/^[a-f0-9]{64}$/.test(targetHash)) return privateJson({ error: "Invalid device tokenHash." }, 400);
+          const remaining = existingDevices.filter((d) => d.tokenHash !== targetHash);
+          if (remaining.length !== existingDevices.length) {
+            await kv.put(key, JSON.stringify({ devices: remaining, updatedAt: Date.now() }));
+          }
+          return privateJson({ ok: true, removed: remaining.length !== existingDevices.length, count: remaining.length });
+        }
+        return privateJson({ error: "method" }, 405);
+      }
+      if (path === "/api/mobile/push/prefs") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        const pKey = mobilePushPrefsKey(me.id);
+        const devicesDoc = await kv.get(mobileDevicesKey(me.id), { type: "json" });
+        const registeredDevices = Array.isArray(devicesDoc?.devices) ? devicesDoc.devices.length : 0;
+        if (request.method === "GET") {
+          const stored = await kv.get(pKey, { type: "json" });
+          const prefs = { ...DEFAULT_PUSH_PREFS, ...(stored || {}) };
+          return privateJson({
+            apnsConfigured: apnsConfigured(env),
+            registeredDevices,
+            prefs
+          });
+        }
+        if (request.method === "PUT" || request.method === "POST") {
+          let b;
+          try { b = await request.json(); } catch { return privateJson({ error: "bad json" }, 400); }
+          const existing = await kv.get(pKey, { type: "json" });
+          const prefs = normalizePushPrefs(b, existing || DEFAULT_PUSH_PREFS);
+          await kv.put(pKey, JSON.stringify(prefs));
+          return privateJson({
+            ok: true,
+            apnsConfigured: apnsConfigured(env),
+            registeredDevices,
+            prefs
+          });
+        }
+        return privateJson({ error: "method" }, 405);
+      }
+      if (path === "/api/mobile/push/preview") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "GET") return privateJson({ error: "method" }, 405);
+        const includeSent = url.searchParams.get("includeSent") === "1";
+        const res = await dispatchMobilePushForUser(env, kv, me.id, {
+          dryRun: true,
+          force: includeSent,
+          ignoreQuietHours: true
+        });
+        return privateJson(res);
+      }
+      if (path === "/api/mobile/push/dispatch") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "POST") return privateJson({ error: "method" }, 405);
+        let b = {};
+        try { b = await request.json(); } catch {}
+        const dryRun = b?.dryRun === true || url.searchParams.get("dryRun") === "1";
+        const force = b?.force === true;
+        const ignoreQuietHours = b?.ignoreQuietHours === true;
+        const res = await dispatchMobilePushForUser(env, kv, me.id, {
+          dryRun,
+          force,
+          ignoreQuietHours
+        });
+        return privateJson(res);
       }
       if (path === "/api/inseason/briefing") {
         const denied = requireAdmin();
