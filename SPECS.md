@@ -336,6 +336,10 @@ league from its own Yahoo settings. Two real redraft leagues imported fine
   - **Market $ blend (2026-12-31):** a league with `marketTargetBlend` shows
     Market $ as that share of Target $ plus the rest of the sourced market price,
     both after keeper inflation. Fantastic uses 0.5; other leagues use none.
+  - **Early next-season price (2026-12-31):** Fantastic and AEOK show a price
+    range for next season and a Keep, Close or Drop call beside the keeper cost,
+    in the next-season table and in waiver and trade labels. Built by hand with
+    `scripts/build-next-season-prices.mjs`; see `docs/FANTASTIC_2026.md`.
   - **Auction:** price + $1, unchanged by adds, drops or trades; undrafted $2
     (AEOK: undrafted QB $6). No limit on seasons or count beyond the non-IR
     roster and $200, with $1 held per empty non-IR spot.
@@ -369,10 +373,40 @@ renewed league has not drafted) and any keeper history, cached a day in KV
 kept, or why he can't be kept; auction offers also total each side. Waiver Lab
 reports (and the scheduled FAAB email) label pickups, suggested drops and, for
 basketball, the roster table the same way, for synced Yahoo players only; only
-the admin's reports carry them, and bids and rankings ignore them. A player
+the admin's reports carry them. A player
 whose price is unknown gets no label, and a failed read adds a note without
 failing the offers. The labels are information only: they accept or reject
 nothing.
+
+**Next-season keeper value (2026-12-31).** Judged from rest-of-season (ROS)
+ranks, not preseason ADP. The ranks are pasted under In-season → Waiver Lab →
+League data sources (`GET/PUT /api/ros-ranks`, admin only; for one league or all
+leagues of that sport); basketball otherwise uses the synced Hashtag table. A
+player's value is the rounds saved (snake: cost round minus the round his rank
+would go, with other teams' likely keepers off the board and a keeper taken to
+use the middle of his round) or dollars saved (auction: the price of that rank
+on the profile's player values, else on the last draft's prices, minus cost;
+keeper inflation is not modelled). Without ranks nothing is valued, and there is
+no fall-back to preseason numbers.
+
+**Fantastic and AEOK use the early 2027 price estimate instead** (chosen
+2026-12-31): the middle of the player's range minus keeper cost, so bids and
+verdicts agree with the Keep / Close / Drop call. No pasted ranks are needed. A
+kicker or defence counts at the minimum bid; a skill player outside the estimate
+has no value. After the estimate expires these leagues fall back to ROS ranks.
+
+- **Trade offers:** each pending offer says whether the best players you could
+  keep, up to the league's limit, are worth more or less after it. This season
+  is not scored. It says it can't judge when a traded player has no rank or the
+  offer includes draft picks.
+- **FAAB bids (first pass, not fitted to data):** the suggested bid moves by 1%
+  of the season budget per round of keeper value gained (auction: per $2),
+  capped at 10% either way, net of the suggested drop, and claims are reordered
+  by the new bid. A pickup who would not crack your keepers adds nothing. A bid
+  or verdict set by hand, and a player with no rank, are left alone.
+- **Basketball waiver reports** have no suggested bid, so keeper value only
+  reorders players within their group.
+- The MCP trade result carries each player's value but not the verdict.
 
 **Yahoo NBA import (2026-10-17).** The Leagues tab's Yahoo card lists **NBA**
 leagues too; its sport dropdown starts on the active sport. An NBA league is
@@ -662,6 +696,37 @@ changing the Sport dropdown swaps in that sport's slots.
   NHL player dictionary);
 - Yahoo's own projections;
 - team logos.
+
+## Dynasty values (added 2026-12-31)
+
+In-season → **Dynasty values** (NFL, admin only) covers every Sleeper-linked
+league profile. Rosters, traded picks, lineup slots and scoring are read live
+from Sleeper. Code: `dynasty-values.js`, `public/dynasty-ui.js`, routes
+`GET /api/dynasty/leagues` and `GET /api/dynasty/board?league=`. Background and
+open points: `docs/DYNASTY_VALUATION.md`.
+
+Each player has two separate numbers:
+
+- **Market:** FantasyCalc's dynasty value for the league's QB format (1 or
+  superflex), team count, PPR and TE premium (under 0.75 per catch = `te+`, else
+  `te++`; this split is ours). All 18 QB/PPR/TE combinations at 12 teams are
+  pulled by the 15-minute cron, three per tick, each at most every 4 hours, into
+  KV `market:dynasty:nfl`, with one dated copy a day. It does not reflect passing
+  TD points. Only `GET /values/current` is called. Every page showing it carries
+  a FantasyCalc credit link. KeepTradeCut is never pulled.
+- **Mine:** points per game over the last two seasons (latest counts double, at
+  least 6 games) under the league's scoring, moved along a simple position age
+  curve, minus the replacement starter for that league's lineups, times 15 games,
+  for each of the next three seasons. Each team's outlook (contending, neutral,
+  rebuilding; set on the page, kept in the browser) weights the three seasons.
+  Production is `nfl-production.js`, rebuilt by hand with
+  `node scripts/build-nfl-production.mjs <season>` (nflverse stats, CC-BY-4.0).
+
+**Gap** is market rank minus Mine rank among rostered players. **Trade check**
+totals Mine only, under each side's outlook; picks and unrated players are listed
+as left out. Market values are never totalled, because FantasyCalc's terms bar a
+substitute for its trade calculator. Picks (next three drafts, after Sleeper's
+trades) carry market value only.
 
 ## App shape
 
@@ -1007,17 +1072,32 @@ keeper-cost list shows the same figure with every team assumed.
 Until the league's past drafts have been read, "Goes" is ADP only. **Read past
 drafts from Yahoo** (Draft → Teams & Keepers, signed in) reads up to three past
 drafts of the same size (`GET /api/yahoo/draft-history?key=`, one season per
-call) and saves the result on the league as `draftLean`: for each position, the
-average pick at which the league took its 1st, 2nd, 3rd… one, with keeper picks
-left out and the rest renumbered. "Goes" then mixes positions that way; players
-of one position stay in ADP order, and ADP and ECR are not changed. Past the
-most ever taken at a position, ADP decides. A switch turns it off (remembered in
-the browser), and **What it changes compared with ADP only** shows QB/RB/WR/TE
-gone by the end of rounds 2, 4, 6, 9 and 12 (league vs ADP) and every rostered
-player who changes round. It affects keeper values and assumed rival keepers,
-not the mock draft's rival picks. The line beside the switch says how many picks
-and keeper picks were read from each season, so a short or unmarked draft shows.
-Code: `public/draft-lean.js`.
+call) and saves the result on the league as `draftLean`. Keeper picks are left
+out, and "Goes" then mixes positions the league's way; players of one position
+stay in ADP order, and the ADP and ECR shown are not changed.
+- **Measured against that season's ADP** (from Yahoo, on the same requests),
+  when there is ADP for at least 80% of the picks: for each position, the median
+  of pick place ÷ ADP place among the players drafted, in three ADP bands
+  (rounds 1-4, 5-9, later). A season that kept the best tight ends therefore does
+  not push a tight end who is not kept down the board.
+- **Without it:** the average pick at which the league took its 1st, 2nd, 3rd…
+  of each position, moving a player at most two rounds early or one late. Past
+  the most ever taken at a position, ADP decides.
+
+A switch turns it off (remembered in the browser), and **What it changes compared
+with ADP only** shows QB/RB/WR/TE gone by the end of rounds 2, 4, 6, 9 and 12
+(league vs ADP, on this board) and every rostered player who changes round. It
+affects keeper values and assumed rival keepers, not the mock draft's rival
+picks. The line beside the switch says how many picks, keeper picks and ADP
+figures were read from each season. Code: `public/draft-lean.js`.
+
+**AEO keeper habits (2026-12-31).** When likely keepers are picked (assumed
+rivals and **Auto-assign**), a running back counts 2 rounds more than his value,
+and a tight end worth under 6 rounds counts 2 less. The value shown is not
+changed. It applies to AEO, copies included (the one league with a keeper-season
+limit), follows the same switch, and the panel lists who it puts in and takes out.
+Not modelled: teams usually taking one RB and one WR in rounds 1-2 unless they
+keep two of one, and trading for better keepers.
 
 **Keeper cost/value**: a dedicated table, every currently-kept player
 league-wide with owner, position, cost round, ADP round, the round he'd go

@@ -122,6 +122,21 @@ assert.deepEqual(dupManual.teams.BOS,[days[0]],'Duplicate team/date row counts o
 assert.equal(dupManual.teams.ZZZ,undefined,'Row outside window ignored');
 assert.throws(()=>run({}, {...profile,lineupPeriod:'lock_in'}),/Lock-In/);
 assert.throws(()=>run({}, {...profile,starters:{}}),/starting lineup slots/);
+assert.ok(run({dataFreshness:{roster:{current:false}}}).warnings.some(w=>/not current/.test(w)),'Stale roster data warns');
+assert.equal(run({dataFreshness:{roster:{current:true},available:{current:true}}}).warnings.some(w=>/not current/.test(w)),false);
+assert.ok(run({streamingSlots:2,acquisitionsRemaining:1}).warnings.some(w=>/cannot fill all selected streaming slots/.test(w)),'Budget below slots warns');
+assert.equal(run({streamingSlots:2,acquisitionsRemaining:2}).warnings.some(w=>/cannot fill all selected streaming slots/.test(w)),false);
+const aliased=run({gameSchedule:{days,teams:{LAK:[days[1]]}},roster:[{name:'Kings LW',pos:'LW',team:'LA',fppg:5,drop_class:'replaceable'}],available:[]});
+assert.equal(aliased.rosterOpportunity[0].team,'LAK','LA is treated as LAK');
+assert.equal(aliased.rosterOpportunity[0].scheduledGames,1);
+const preferred=run({rosterPreferences:[{name:'Star LW',pos:'LW',dropClass:'replaceable'}]});
+assert.equal(preferred.rosterOpportunity.find(p=>p.name==='Star LW').dropClass,'replaceable','Roster preference overrides drop class');
+assert.equal(preferred.dropCandidates.some(p=>p.name==='Star LW'),true);
+const nbaFg={...profile,sport:'nba',starters:{F:1,G:1}};
+assert.deepEqual(fitLineup([{name:'Guard',pos:'PG',priority:10},{name:'Forward',pos:'PF',priority:8},{name:'Centre',pos:'C',priority:5}],nbaFg).players.map(p=>p.name).sort(),['Forward','Guard'],'NBA F and G slots accept forwards and guards, not centres');
+const nhlUtil={...profile,starters:{UTIL:1}};
+assert.equal(fitLineup([{name:'Goalie',pos:'G',priority:10}],nhlUtil).players.length,0,'NHL UTIL excludes goalies');
+assert.equal(fitLineup([{name:'Goalie',pos:'G',priority:10},{name:'Skater',pos:'C',priority:5}],nhlUtil).players[0].name,'Skater');
 const nbaO=run({roster:[],openRosterSpots:1,available:[{name:'Resting guard',pos:'PG',team:'COL',fppg:5,status:'O'}]},{...profile,sport:'nba',starters:{UTIL:1}});
 assert.equal(nbaO.recommendations[0].usableGames,3,'NBA O still counts games');
 

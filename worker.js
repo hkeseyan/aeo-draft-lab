@@ -2,10 +2,12 @@ import { analyzeScheduleWaivers, planningWindow, localDate, shiftDate } from './
 import { advanceNbaSeasonRefresh, currentNbaSeason, fetchGameSchedule, manualGameSchedule, nbaSeasonKey, nbaTeamsScheduleResponse } from './waiver-schedules.js';
 import { buildYahooHockeyWaiverExport } from './yahoo-hockey-export.js';
 import { normalizeYahooPendingTrades } from './yahoo-pending-trades.js';
-import { isKeeperLeague, keeperAdvice, keeperSeasons, labelWaiverReport } from './yahoo-keeper-costs.js';
+import { isKeeperLeague, keeperAdvice, keeperSeasons, keeperValuer, labelWaiverReport, rosRanks, rosRanksKey } from './yahoo-keeper-costs.js';
 import { chooseSleeperDraft, needsSleeperPlayerLookup, normalizeSleeperDraft } from './sleeper-draft.js';
 import { extractSleeperSettingsSummary, normalizeSleeperRosterSnapshot, normalizeSleeperTransactions } from './sleeper-inseason.js';
 import { normalizeFantraxDraft } from './fantrax-draft.js';
+import { MARKET_GRID, MARKET_KEY, buildDynastyBoard, dueMarketKeys, marketHistoryKey, marketKey, refreshMarket, settingsFromSleeper } from './dynasty-values.js';
+import { NFL_PRODUCTION } from './nfl-production.js';
 import { IR_SLOTS, nextIrState } from './ir-alerts.js';
 import { INJURY_LOG_CRON, INJURY_LOG_KEY, INJURY_LOG_SPORTS, isInjuryLogTime, nextInjuryLog } from './injury-log.js';
 import { buildFootballCopy } from './football-copies.js';
@@ -34,6 +36,7 @@ import {
   sanitizeDeviceRecord,
   sendApnsNotification
 } from './mobile-push.js';
+import './public/keeper-rules.js';
 import { PlayerPools, SportConfig, AuctionReview, CategoryGaps, RotoForecast, TradePartners, loadSportPool, buildServerRotoInput, projectServerRoto } from './roto-server.js';
 import { BRIEF_EMAIL_CONFIG_KEY, BRIEF_INDEX_KEY, MAX_SAVED_BRIEFINGS, briefContentHash, briefKey, briefingEmailHtml, buildDailyBriefing } from './daily-briefing.js';
 import { reconstructGuillotineMarket } from './guillotine-faab-history.js';
@@ -314,6 +317,7 @@ async function upsertUser(kv, profile) {
 __name(upsertUser, "upsertUser");
 var scoped = /* @__PURE__ */ __name((base, me) => me && me.admin ? base : `${base}:u:${me.id}`, "scoped");
 var YAHOO_AUTH_KEY = "yahooAuth:default";
+var YAHOO_STATE_COOKIE = "aeo_yahoo_oauth_state";
 var yahooRedirectUri = /* @__PURE__ */ __name((url) => `${url.origin}/auth/yahoo/callback`, "yahooRedirectUri");
 async function yahooTokenRequest(env, params) {
   const basic = btoa(`${env.YAHOO_CLIENT_ID}:${env.YAHOO_CLIENT_SECRET}`);
@@ -383,6 +387,7 @@ function parseCsvObjects(text) {
   return rows.slice(1).map((r) => Object.fromEntries(header.map((h, i) => [h, r[i] == null ? "" : r[i]]))).filter((r) => r.name || r.player);
 }
 __name(parseCsvObjects, "parseCsvObjects");
+var KeeperRules = globalThis.KeeperRules;
 var n = /* @__PURE__ */ __name((v, fallback = 0) => Number.isFinite(Number(v)) ? Number(v) : fallback, "n");
 var clamp = /* @__PURE__ */ __name((v, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v)), "clamp");
 function ratio(v, fallback = 0) {
@@ -814,6 +819,8 @@ function analyzeFaab(input, profile = {}) {
       claimAction,
       reasons,
       managerNotes: manager.notes || "",
+      // A bid or verdict the manager set by hand is left as it is.
+      bidFixed: Boolean(manager.targetBid != null || manager.maxBid != null || manager.decision),
       managerOverrideApplied: Boolean(manager.targetBid != null || manager.maxBid != null || manager.primaryDrop || manager.secondaryDrop || manager.decision || manager.notes),
       confidence: p.weekProjection && p.rosRank < 999 && p.weekProjectionSource !== "ownership proxy" ? "medium" : "low"
     };
@@ -1225,7 +1232,25 @@ async function yahooPendingTradesLive(env, kv, originUrl, profile) {
   if (keeper) for (const offer of offers) for (const side of [offer.giving, offer.receiving, offer.unassigned]) {
     for (const player of side) player.keeper = keeper.player({ key: player.key, pos: player.position });
   }
-  return { ...(keeper && { keeper: keeper.summary }), source: "Yahoo Fantasy Sports API", verifiedLiveYahoo: true, fetchedAt: new Date().toISOString(),
+  // My whole roster, priced too: a trade only changes next season as far as it
+  // changes which players I would keep.
+  let summary = keeper?.summary;
+  if (keeper) {
+    try {
+      const rows = yahooPlayerRows(await yahooJson(token, "team/" + mine.team_key + "/roster"), "", profile.sport);
+      summary = { ...summary, roster: rows.map(p => ({ key: p.player_key, name: p.name, pos: p.pos, keeper: keeper.player({ key: p.player_key, pos: p.pos }) })) };
+    } catch (e) {
+      summary = { ...summary, notes: [...summary.notes, "Your roster could not be read, so offers are not judged for next season."] };
+    }
+    const { valuer, note } = await yahooKeeperValues(kv, token, profile, key, keeper);
+    if (valuer?.from) summary = { ...summary, valueFrom: valuer.from };
+    if (note) summary = { ...summary, valueNote: note };
+    if (valuer?.value) {
+      const players = [...offers.flatMap(o => [...o.giving, ...o.receiving, ...o.unassigned]), ...(summary.roster || [])];
+      for (const p of players) if (p.keeper) p.keeper.value = valuer.value(p.name, p.keeper, p.position || p.pos);
+    }
+  }
+  return { ...(summary && { keeper: summary }), source: "Yahoo Fantasy Sports API", verifiedLiveYahoo: true, fetchedAt: new Date().toISOString(),
     leagueKey: key, leagueName: profile.name || "", team: { key: mine.team_key, name: mine.name || "" },
     count: offers.length, offers };
 }
@@ -1242,13 +1267,28 @@ async function withKeeperCosts(env, kv, originUrl, profile, input, report) {
     if (!token) return report;
     const key = input.dataSourceStatus?.yahoo?.yahooLeagueKey || await resolveYahooLeagueKey(token, profile);
     const advice = await yahooKeeperAdvice(token, kv, profile, key);
-    return advice ? labelWaiverReport(report, input, advice) : report;
+    if (!advice) return report;
+    const { valuer, note } = await yahooKeeperValues(kv, token, profile, key, advice);
+    labelWaiverReport(report, input, advice, valuer);
+    const said = note || (valuer?.from && `Keeper value is from ${valuer.from.source} (${valuer.from.date}).`);
+    if (said) report.keeper = { ...report.keeper, notes: [...(report.keeper.notes || []), said] };
+    return report;
   } catch (e) {
     report.keeper = { notes: [`Keeper costs could not be read (${e.message}).`] };
     return report;
   }
 }
 __name(withKeeperCosts, "withKeeperCosts");
+async function yahooKeeperValues(kv, token, profile, key, advice) {
+  try {
+    const ranks = await rosRanks(kv, profile, hashtagRosKey("ros"));
+    const valuer = await keeperValuer({ kv, profile, advice, ranks, teamRosters: () => yahooTeamRosters(token, key, profile.sport || "nfl") });
+    return { valuer, note: valuer.why };
+  } catch (e) {
+    return { note: `Next-season values could not be worked out (${e.message}).` };
+  }
+}
+__name(yahooKeeperValues, "yahooKeeperValues");
 async function yahooFaabSnapshot(env, kv, originUrl, profile, options = {}) {
   const token = await getYahooAccessToken(env, kv, originUrl);
   if (!token) throw new Error("Yahoo account is not connected.");
@@ -1339,12 +1379,22 @@ async function yahooDraftSeason(token, key) {
   if (made.length) {
     const [season] = await keeperSeasons((path) => yahooJson(token, path), key, 1, { collect: collectYahooEntities, playerRows: yahooPlayerRows });
     const kept = new Set(season.keepers);
-    const keys = [...new Set(made.map((p) => p.player_key))], pos = new Map();
+    const keys = [...new Set(made.map((p) => p.player_key))], pos = new Map(), adp = new Map();
+    let withAdp = true;
     for (let i = 0; i < keys.length; i += 25) {
-      yahooPlayerRows(await yahooJson(token, `players;player_keys=${keys.slice(i, i + 25).join(",")}`))
-        .forEach((p) => pos.set(p.player_key, p.pos.split("/")[0]));
+      const path = `players;player_keys=${keys.slice(i, i + 25).join(",")}`;
+      // That season's ADP comes on the same request. If Yahoo refuses it,
+      // carry on with positions only.
+      let raw = null;
+      if (withAdp) try { raw = await yahooJson(token, `${path}/draft_analysis`); } catch (_) { withAdp = false; }
+      if (!raw) raw = await yahooJson(token, path);
+      yahooPlayerRows(raw).forEach((p) => pos.set(p.player_key, p.pos.split("/")[0]));
+      collectYahooEntities(raw, "player").forEach((p) => {
+        const value = Number(p.preseason_average_pick) || Number(p.average_pick);
+        if (value > 0) adp.set(p.player_key, value);
+      });
     }
-    picks = made.map((p) => ({ pick: Number(p.pick), pos: pos.get(p.player_key) || "", keeper: kept.has((/\.p\.(\d+)$/.exec(p.player_key) || [])[1]) }));
+    picks = made.map((p) => ({ pick: Number(p.pick), pos: pos.get(p.player_key) || "", keeper: kept.has((/\.p\.(\d+)$/.exec(p.player_key) || [])[1]), adp: adp.get(p.player_key) || null }));
   }
   return { key, season: meta.season || "", teams: Number(meta.num_teams) || 0, previous: prev ? `${prev[1]}.l.${prev[2]}` : "", picks };
 }
@@ -2240,6 +2290,45 @@ async function runInjuryLog(env, date) {
   }
 }
 __name(runInjuryLog, "runInjuryLog");
+// Keeps every QB/PPR/TE-premium market combination current, a few per 15-minute
+// tick so one run never makes many requests. One dated copy a day is kept.
+async function runDynastyMarket(env, date) {
+  if (!env.MOCKS) return;
+  const kv = env.MOCKS;
+  try {
+    const now = date.getTime();
+    const store = await kv.get(MARKET_KEY, { type: "json" }) || {};
+    const due = dueMarketKeys(store, now, 3);
+    if (!due.length) return;
+    await refreshMarket(store, due, fetch, now);
+    const today = date.toISOString().slice(0, 10);
+    if (store.historyDate !== today && MARKET_GRID.every((c) => now - (store.combos[marketKey(c)]?.fetchedAt || 0) < 86400000)) {
+      store.historyDate = today;
+      await kv.put(marketHistoryKey(today), JSON.stringify(store));
+    }
+    await kv.put(MARKET_KEY, JSON.stringify(store));
+  } catch (e) {
+    console.error({ event: "dynasty_market_failed", error: e.message });
+  }
+}
+async function dynastyBoard(kv, sleeperLeagueId) {
+  const read = async (path) => {
+    const res = await fetch(`https://api.sleeper.app/v1/league/${sleeperLeagueId}${path}`);
+    if (!res.ok) throw new Error(`Sleeper returned ${res.status}`);
+    return res.json();
+  };
+  const [league, rosters, users, traded] = await Promise.all([read(""), read("/rosters"), read("/users"), read("/traded_picks")]);
+  if (!league?.scoring_settings || !Array.isArray(rosters)) throw new Error("Sleeper league not found.");
+  const store = await kv.get(MARKET_KEY, { type: "json" }) || {};
+  const key = marketKey(settingsFromSleeper(league));
+  const now = Date.now();
+  // Before the schedule has reached this combination, or for another team count.
+  if (!store.combos?.[key]?.values && now - (store.combos?.[key]?.attemptedAt || 0) >= 3 * 60 * 60 * 1000) {
+    await refreshMarket(store, [key], fetch, now);
+    await kv.put(MARKET_KEY, JSON.stringify(store));
+  }
+  return buildDynastyBoard({ league, rosters, users, traded, store, production: NFL_PRODUCTION });
+}
 async function loadCoverageOverview(kv) {
   const covList = await kv.list({ prefix: "coverage:" });
   const entriesById = new Map();
@@ -2965,19 +3054,28 @@ var worker_default = {
       const yme = env.MOCKS ? await currentUser(request, env, env.MOCKS) : null;
       if (!yme || !yme.admin) return new Response("Only the admin can connect a Yahoo account.", { status: 403 });
       if (url.searchParams.get("force") === "1" && env.MOCKS) await env.MOCKS.delete(YAHOO_AUTH_KEY);
+      // Ties the reply from Yahoo to the admin and browser that asked for it.
+      const state = crypto.randomUUID();
       const authUrl = "https://api.login.yahoo.com/oauth2/request_auth?" + new URLSearchParams({
         client_id: env.YAHOO_CLIENT_ID,
         redirect_uri: yahooRedirectUri(url),
         response_type: "code",
         language: "en-us",
-        prompt: "consent"
+        prompt: "consent",
+        state
       }).toString();
-      return Response.redirect(authUrl, 302);
+      return new Response(null, { status: 302, headers: { Location: authUrl, "Set-Cookie": setCookie(YAHOO_STATE_COOKIE, state + ":" + yme.id, 600) } });
     }
     if (path === "/auth/yahoo/callback") {
       const code = url.searchParams.get("code");
       if (!code) return new Response("Missing ?code from Yahoo.", { status: 400 });
       if (!env.MOCKS) return new Response("KV namespace 'MOCKS' is not bound.", { status: 500 });
+      const owner = await currentUser(request, env, env.MOCKS);
+      const state = url.searchParams.get("state");
+      const expectedState = readCookie(request, YAHOO_STATE_COOKIE);
+      if (!owner?.admin || !state || !expectedState || !safeEqual(state + ":" + owner.id, expectedState)) {
+        return new Response("Yahoo sign-in could not be verified. Start again from the Leagues tab.", { status: 403 });
+      }
       try {
         const tok = await yahooTokenRequest(env, {
           grant_type: "authorization_code",
@@ -2996,7 +3094,7 @@ var worker_default = {
           connected_at: Date.now(),
           client_id: env.YAHOO_CLIENT_ID || null
         }));
-        return new Response("Yahoo account connected. You can close this tab and go back to the app's Leagues tab.", { headers: { "Content-Type": "text/plain" } });
+        return new Response("Yahoo account connected. You can close this tab and go back to the app's Leagues tab.", { headers: { "Content-Type": "text/plain", "Set-Cookie": setCookie(YAHOO_STATE_COOKIE, "", 0) } });
       } catch (e) {
         return new Response("Yahoo auth failed: " + e.message, { status: 500 });
       }
@@ -3694,6 +3792,22 @@ var worker_default = {
           });
         } catch (e) {
           return J({ error: "Sleeper import failed: " + e.message }, 502);
+        }
+      }
+      if (path === "/api/dynasty/leagues" || path === "/api/dynasty/board") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        const listed = await kv.list({ prefix: "league:" });
+        const linked = (await Promise.all(listed.keys.map((k) => kv.get(k.name, { type: "json" }))))
+          .filter((p) => p && p.sleeperLeagueId && String(p.sport || "nfl") === "nfl");
+        if (path === "/api/dynasty/leagues") return J({ leagues: linked.map((p) => ({ id: p.id, name: p.name || p.id })) });
+        const profile = linked.find((p) => p.id === url.searchParams.get("league"));
+        if (!profile) return J({ error: "Not a Sleeper-linked NFL league." }, 404);
+        try {
+          return J(await dynastyBoard(kv, encodeURIComponent(String(profile.sleeperLeagueId))));
+        } catch (e) {
+          return J({ error: "Dynasty values failed: " + e.message }, 502);
         }
       }
       if (path === "/api/exposure") {
@@ -4834,6 +4948,26 @@ var worker_default = {
         }
         return J({ error: "method" }, 405);
       }
+      if (path === "/api/ros-ranks") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        const profile = await kv.get(leagueProfileKey(lg), { type: "json" });
+        if (!profile) return J({ error: "league profile not found" }, 404);
+        const sport = profile.sport || "nfl";
+        if (request.method === "PUT") {
+          let body;
+          try { body = await request.json(); } catch { return J({ error: "bad json" }, 400); }
+          const storeKey = rosRanksKey(sport, body.leagueOnly ? profile.id : "");
+          if (!String(body.text || "").trim()) await kv.delete(storeKey);
+          else {
+            const names = KeeperRules.parseRanks(String(body.text).slice(0, 200000)).slice(0, 1000);
+            if (names.length < 20) return J({ error: "Paste at least 20 ranked players: a CSV with a player column, or one name per line." }, 400);
+            await kv.put(storeKey, JSON.stringify({ updatedAt: new Date().toISOString(), names }));
+          }
+        } else if (request.method !== "GET") return J({ error: "method" }, 405);
+        const ranks = await rosRanks(kv, profile, hashtagRosKey("ros"));
+        return J(ranks ? { source: ranks.source, scope: ranks.scope, updatedAt: ranks.updatedAt, count: ranks.names.length, top: ranks.names.slice(0, 3) } : { count: 0 });
+      }
       if (path === "/api/inseason/reports") {
         const reportsKey = scoped(inSeasonReportsKey(lg), me);
         if (request.method === "GET") return J(await kv.get(reportsKey, { type: "json" }) || []);
@@ -5401,7 +5535,10 @@ var worker_default = {
     ctx.waitUntil((async () => {
       const scheduledDate = new Date(event.scheduledTime || Date.now());
       // Its own schedule: the heavier league refresh must not run every 15 minutes.
-      if (event.cron === INJURY_LOG_CRON) return runInjuryLog(env, scheduledDate);
+      if (event.cron === INJURY_LOG_CRON) {
+        await runDynastyMarket(env, scheduledDate);
+        return runInjuryLog(env, scheduledDate);
+      }
       await runScheduledLeagueRefresh(env);
       await runScheduledFaab(env, scheduledDate);
       await runScheduledSportsWaivers(env, scheduledDate);

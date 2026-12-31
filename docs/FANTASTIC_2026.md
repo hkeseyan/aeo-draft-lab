@@ -169,6 +169,28 @@ ECR and projections; Yahoo's league value and average salary (Market); and
 FantasyPros Salary Cap Calculator values set to the league (Target). Keeper
 inflation and the blend then apply on top.
 
+## Early 2027 price range (2026-12-31)
+
+For keep-or-drop calls before real 2027 values exist. It is for Fantastic and
+AEOK and lives in `public/next-season-prices.js`.
+
+- Two readings of a player's place at his position: FantasyPros dynasty rank
+  (the superflex list for AEOK) and 2026 points per game, six games or more
+  (Sleeper stat lines, full PPR, 6-point passing TDs for both leagues).
+- Each rank is priced on the league's own 2026 Target $ scale. **Low** is the
+  lower one. **High** is the higher one plus 2026's keeper inflation
+  (×1.31 Fantastic, ×1.34 AEOK).
+- **Call:** keep if the keeper cost is under the range, drop if over it,
+  otherwise close. On Fantastic's draft-day rosters (209 non-defense players):
+  66 keep, 75 close, 64 drop. Of the 81 costing $10 or more: 11 keep, 38 close,
+  32 drop.
+- **How rough:** only the scoring half can be tested. 2025 scoring alone, priced
+  this way, missed 2026 auction prices by $5.56 a player across 84 purchases and
+  by $13.80 on sales of $20 or more ($5.72 and $9.87 with inflation). Dynasty
+  ranks favor youth, so veterans get wide ranges.
+- Refresh with `node scripts/build-next-season-prices.mjs`. The range stops
+  showing after 2027-08-01.
+
 ## Stars versus balanced-build assumption
 
 The 2026 draft challenged the pre-draft assumption that a balanced structure such as **$40 + $25 + $10 + $10** would reliably beat **$60+ + cheaper depth**.

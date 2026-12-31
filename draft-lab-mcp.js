@@ -21,8 +21,13 @@ const TRUSTED_HTTPS_HOSTS = new Set([
   "aistudio.google.com",
   "codeassist.google.com",
   "antigravity.google",
-  "oauth.googleusercontent.com"
+  "vertexaisearch.cloud.google.com",
+  "oauth.googleusercontent.com",
+  "oauth-redirect.googleusercontent.com",
+  "oauth-redirect-sandbox.googleusercontent.com",
+  "oauth-redirect-test.googleusercontent.com"
 ]);
+const GOOGLE_OAUTH_REDIRECT_HOST_RE = /^oauth-redirect(?:-[a-z0-9-]+)?\.googleusercontent\.com$/;
 const CLIENT_TTL = 2592000;
 const SCOPE = "trades:read";
 const ROSTER_SCOPE = "rosters:read";
@@ -30,10 +35,14 @@ const COVERAGE_SCOPE = "coverage:read";
 const ANALYSIS_SCOPE = "analysis:read";
 const SCOPES = [SCOPE, ROSTER_SCOPE, COVERAGE_SCOPE, ANALYSIS_SCOPE];
 const ALLOWED_SCOPES = new Set(SCOPES);
+function isTrustedHttpsHost(hostname) {
+  const host = String(hostname || "").toLowerCase();
+  return TRUSTED_HTTPS_HOSTS.has(host) || GOOGLE_OAUTH_REDIRECT_HOST_RE.test(host);
+}
 function isTrustedRedirectUri(raw) {
   try {
     const u = new URL(String(raw || ""));
-    if (u.protocol === "https:" && TRUSTED_HTTPS_HOSTS.has(u.hostname.toLowerCase())) return true;
+    if (u.protocol === "https:" && isTrustedHttpsHost(u.hostname)) return true;
     if (u.protocol === "http:" && (u.hostname === "127.0.0.1" || u.hostname === "localhost")) return true;
     return false;
   } catch {
@@ -46,7 +55,12 @@ function inferClientName(redirectUris = [], provided = "") {
   const first = String(redirectUris[0] || "").toLowerCase();
   if (first.includes("claude.ai") || first.includes("claude.com")) return "Claude";
   if (first.includes("chatgpt.com") || first.includes("openai.com")) return "ChatGPT";
-  if (first.includes("gemini.google.com") || first.includes("google")) return "Gemini";
+  if (
+    first.includes("gemini.google.com") ||
+    first.includes("vertexaisearch.cloud.google.com") ||
+    first.includes("oauth-redirect") ||
+    first.includes("google")
+  ) return "Gemini";
   if (first.includes("127.0.0.1") || first.includes("localhost")) return "Local MCP Client";
   return "MCP Client";
 }
@@ -67,7 +81,7 @@ async function resolveClient(kv, clientId, redirectUri = "") {
   // (e.g. claude.ai, gemini.google.com, chatgpt.com) without requiring prior /oauth/register.
   try {
     const u = new URL(id);
-    if (u.protocol === "https:" && TRUSTED_HTTPS_HOSTS.has(u.hostname.toLowerCase())) {
+    if (u.protocol === "https:" && isTrustedHttpsHost(u.hostname)) {
       const uris = redirectUri && isTrustedRedirectUri(redirectUri) ? [redirectUri] : [];
       return { clientId: id, clientName: inferClientName(uris.length ? uris : [id]), redirectUris: uris, isMetadataDoc: true };
     }
@@ -132,7 +146,11 @@ async function oauthRegister(req, kv) {
   const body = await req.json().catch(() => null);
   if (!body || typeof body !== "object") return OAuthError("invalid_client_metadata");
   const uris = Array.isArray(body.redirect_uris) ? body.redirect_uris.map(u => String(u || "").trim()).filter(Boolean) : [];
-  if (!uris.length || uris.length > 10 || uris.some(u => !isTrustedRedirectUri(u))) {
+  if (!uris.length || uris.length > 20 || uris.some(u => !isTrustedRedirectUri(u))) {
+    const rejectedHosts = uris
+      .filter(u => !isTrustedRedirectUri(u))
+      .map(u => { try { return new URL(u).hostname; } catch { return "invalid-url"; } });
+    console.warn({ event: "mcp_dcr_rejected_redirect", count: uris.length, rejectedHosts });
     return OAuthError("invalid_redirect_uri");
   }
   const clientId = "dcr_" + randomToken().slice(0, 32);

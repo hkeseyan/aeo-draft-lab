@@ -51,32 +51,40 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
 
 ## Next steps
 
-1. **Use keeper costs in trade and waiver decisions** (requested 2026-12-30;
-   labels live once PR #187 merges).
-   - Done: the rules are in `public/keeper-rules.js`; Trade Lab's pending offers
-     and MCP `get_pending_trades` show each player's cost and eligibility
-     (`yahoo-keeper-costs.js`). Not yet checked on real Yahoo data.
-   - Done: Waiver Lab reports label pickups and drops the same way. Also not
-     checked on real data.
-   - Questions for the user, with the recommended answer:
-     1. Should keeper cost change bids, rankings or trade verdicts? Recommended:
-        not yet. Keep labels until next-season values exist (item 4).
-     2. Close PR #93? Recommended: yes. Its cost rules are covered; its market
-        value and projection analysis can be read from the branch later.
-   - [PR #93](https://github.com/hkeseyan/aeo-draft-lab/pull/93) is **open,
-     unmerged and conflicting with `main`**. It has server-side keeper costs and
-     trade analysis for the two NFL auction leagues (`yahoo-auction-draft.js`,
-     `yahoo-trade-analysis.js`, `docs/YAHOO_TRADE_ANALYSIS.md`, tests). Its cost
-     rules match the table above. Reuse the parts rather than merging the branch
-     as is, and don't write a third copy of the rules.
+1. **Keeper cost in trade and waiver decisions** (built 2026-12-31; `SPECS.md` →
+   "Next-season keeper value"). Rules and values are in `public/keeper-rules.js`,
+   the server side in `yahoo-keeper-costs.js`. Nothing is checked against real
+   Yahoo data.
+   - Waiting on the user: paste a football ROS ranking in Waiver Lab (for AEO;
+     Fantastic and AEOK don't need one). Check that the basketball Hashtag sync
+     has run.
+   - **The bid rule is a first guess** (1% of budget per round, or per $2; cap
+     10%). The user wants it tested against many examples and more data, then
+     modelled. Change `BID_RULE` in `public/keeper-rules.js`.
+   - **Later: a separate future-year projection.** ROS rank says how good a
+     player is now, not next year (age, role, contracts, rookies). Fantastic
+     and AEOK have an early price estimate for it; the other leagues don't.
+   - To consider: have the model avoid suggesting a keeper-worthy player as the
+     drop; today the bid only goes down for it.
+   - Decided 2026-12-31: Fantastic and AEOK bids and trade verdicts use the
+     middle of the 2027 price range, not ROS rank.
+   - [PR #93](https://github.com/hkeseyan/aeo-draft-lab/pull/93) was never merged
+     and is closed; its Yahoo sign-in check is now on `main`. Its unbuilt ideas
+     are written up in `docs/TRADE_ANALYSIS_IDEAS.md`.
 2. **League-specific lean for "Goes"**: built 2026-12-31 (`SPECS.md` → "League
-   draft habit"). **Waiting on the user, once per league:** sign in, open the
-   league, Draft → Teams & Keepers → **Read past drafts from Yahoo**. Until then
-   "Goes" is ADP only. Not checked on real Yahoo data: that past drafts and their
-   keeper marks read correctly, and that the result matches how AEO drafts. No
-   lean was taken from the built-in AEO drafted-round column: it covers only
-   players still rostered, and keepers show at their cost round.
+   draft habit" and "AEO keeper habits"). The user read AEO's real drafts the same
+   day: position counts look right while the usual players are kept. Their notes
+   on why are in `FEEDBACK.md`, and led to measuring against each season's ADP
+   and to the keeper habits. **Waiting on the user:** press **Re-read** once, then
+   check the result. Not checked on real Yahoo data: that Yahoo returns ADP for
+   past seasons (without it the older pick-position method is used, and the
+   status line says so). Not built: the one-RB-one-WR habit in rounds 1-2, which
+   needs a team-by-team simulation, and any habit for kickers and defences (the
+   app still assumes some are kept).
 3. **Dynasty valuation:** talk it through with the user before building. Options
    are in `docs/DYNASTY_VALUATION.md`.
+   An early 2027 price range with a keep or drop call is shown beside the cost
+   for Fantastic and AEOK (`docs/FANTASTIC_2026.md`). The user looked at Fantastic's column and
+   said it looks right (2026-12-31); AEOK not checked.
 4. **Per-league auction values:** part of the valuation models; see `CLAUDE.md`
    → "Auction pricing architecture".

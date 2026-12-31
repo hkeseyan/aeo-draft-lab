@@ -268,6 +268,7 @@
       <button type="button" data-view="inseason">Waiver Lab</button>
       <button type="button" data-view="coverage">Safety &amp; Coverage</button>
       <button type="button" data-view="season-trades">Trade Lab</button>
+      <button type="button" data-view="dynasty">Dynasty values</button>
       <button type="button" data-view="roto">Roto standings</button>
       <button type="button" data-view="report">League report</button>
       <button type="button" data-view="h2h">H2H matchups <span class="nav-planned">Planned</span></button>
@@ -338,6 +339,37 @@
       <div id="yahooTradeList" class="small"></div>
     </div>
     <div class="card"><h2>Trade analysis <span class="tag">Planned</span></h2><p>Next: evaluate these offers using current rosters, scoring and each team's goals. Draft Trades currently handles keeper rights, draft rosters and picks.</p></div>
+  </section>
+  <section class="view" id="view-dynasty" aria-label="Dynasty values">
+    <div class="card">
+      <h2>Dynasty values</h2>
+      <div class="row" style="margin-bottom:8px">
+        <label class="small">League <select id="dynastyLeague"></select></label>
+      </div>
+      <p class="small muted" id="dynastyStatus">Sleeper-linked NFL leagues.</p>
+    </div>
+    <div id="dynastyBody" style="display:none">
+      <div class="card">
+        <div class="row" style="margin-bottom:8px">
+          <label class="small">My team <select id="dynastyTeam"></select></label>
+          <label class="small">My outlook <select id="dynastyOutlook"></select></label>
+        </div>
+        <h2>Trade check</h2>
+        <div id="dynastyPartnerWrap" style="display:none"><label class="small">Their outlook <select id="dynastyPartnerOutlook"></select></label></div>
+        <div id="dynastyTrade" class="small"></div>
+      </div>
+      <div class="card">
+        <div class="row" style="margin-bottom:8px">
+          <label class="small">Show <select id="dynastyScope"></select></label>
+          <label class="small">Position <select id="dynastyPos"><option value="all">All</option><option>QB</option><option>RB</option><option>WR</option><option>TE</option></select></label>
+          <label class="small">Sort <select id="dynastySort"><option value="market">Market</option><option value="mine">Mine</option><option value="high">We like more than market</option><option value="low">Market likes more than we do</option></select></label>
+        </div>
+        <div id="dynastyPlayers" class="small" style="overflow-x:auto"></div>
+        <h2 style="margin-top:14px">Picks</h2>
+        <div id="dynastyPicks" class="small"></div>
+      </div>
+      <p class="small muted" id="dynastyNotes"></p>
+    </div>
   </section>
   <section class="view" id="view-h2h" aria-label="H2H matchup projections">
     <div class="card"><h2>H2H matchup projections <span class="tag">Planned</span></h2><p>Project upcoming matchups using scoring settings, expected lineups, player availability and schedules.</p><p class="small muted">Matchup calculations are planned.</p></div>
@@ -759,6 +791,15 @@
         <button class="btn ghost" id="faabSourceSync">Refresh now</button>
       </div>
       <div class="small muted" id="faabSourceStatus" style="margin-top:8px">No source refresh has run yet.</div>
+      <details id="rosRanksPanel" style="margin-top:12px"><summary><b>Rest-of-season rankings</b> <span class="small muted">· for keeper value</span></summary>
+        <p class="small muted">Paste a rest-of-season ranking, best first: a CSV with a player column, or one name per line. Keeper value, bids and trade verdicts use it in place of preseason ADP (Fantastic and AEOK use the 2027 price estimate instead). Basketball uses the synced Hashtag table when nothing is pasted. Save it empty to remove it.</p>
+        <textarea id="rosRanksText" spellcheck="false" style="min-height:110px;font-family:monospace" aria-label="Rest-of-season rankings"></textarea>
+        <div class="row" style="margin-top:6px">
+          <label class="small"><input type="checkbox" id="rosRanksLeagueOnly"> this league only</label>
+          <button class="btn ghost" id="rosRanksSave">Save rankings</button>
+          <span class="small muted" id="rosRanksStatus"></span>
+        </div>
+      </details>
       <div id="hockeyYahooExportPanel" style="display:none;margin-top:12px">
         <h3 style="margin:0 0 6px">Yahoo NHL: verified live waiver snapshot</h3>
         <p class="small muted">For your Yahoo points/categories hockey leagues. Refreshes this league's Yahoo roster, available waiver/free-agent pool and official scoring/roster settings via the existing connection. Copy or download the result for a ChatGPT add/drop review. The JSON is private league data; it is not a public share link. The export does not place claims or verify remaining weekly adds.</p>
@@ -1089,8 +1130,10 @@
     </details>
   </section>
 </main>
+<p class="small muted" style="text-align:center">Dynasty market values by <a href="https://fantasycalc.com" style="color:inherit">FantasyCalc</a></p>
 <script src="/auction-values.js"></script>
 <script src="/keeper-rules.js"></script>
+<script src="/next-season-prices.js"></script>
 <script src="/player-pools.js"></script>
 <script src="/sport-config.js"></script>
 <script src="/roto-forecast.js"></script>
@@ -1106,6 +1149,7 @@
 <script src="/player-lookup-ui.js"></script>
 <script src="/draft-lean.js"></script>
 <script src="/coverage-ui.js"></script>
+<script src="/dynasty-ui.js"></script>
 <script>
 // ---------- LEAGUE CONFIG ----------
 // LEAGUE / mySlot are set per active league profile by applyLeagueProfile() (see LEAGUES registry + INIT below).
@@ -3580,7 +3624,7 @@ async function loadMe(){
 }
 // Tabs only an admin should ever see: league administration and anything that
 // edits shared league structure rather than your own draft prep.
-const ADMIN_ONLY_VIEWS = ['commish','leagues','data','coverage'];
+const ADMIN_ONLY_VIEWS = ['commish','leagues','data','coverage','dynasty'];
 function canSave(){ return !GUEST_MODE && (ME.admin || ME.signedIn); }
 function roomOnly(){ return GUEST_MODE || (ME.accountsEnabled && !ME.signedIn); }
 function applyAccessUI(){
@@ -4840,11 +4884,27 @@ function payKeepers(keepers,pickOwner){
 // he were not kept (null = he'd go undrafted), by ADP among everyone not kept,
 // with positions mixed the way this league has drafted them when that is known
 // and switched on (draft-lean.js).
+function draftHabitsOff(){try{return !!localStorage.getItem('draftLeanOff:'+CURRENT_LEAGUE_ID);}catch(e){return false;}}
 function activeLean(){
   const lean=LEAGUE.draftLean;
-  if(!lean||lean.teams!==LEAGUE.teams)return null;
-  try{if(localStorage.getItem('draftLeanOff:'+CURRENT_LEAGUE_ID))return null;}catch(e){}
-  return lean;
+  return lean&&lean.teams===LEAGUE.teams&&!draftHabitsOff()?lean:null;
+}
+// Who AEO spends its keeper spots on, used only to pick likely keepers (the
+// user, 2026-12-31): a running back with any value is very likely kept; a tight
+// end needs tremendous value, or a team without 3 better options. So an RB
+// counts 2 rounds extra, and a TE worth under 6 rounds counts 2 less. The shown
+// value is unchanged. AEO, copies included, is the one league with a limit on
+// keeper seasons.
+const AEO_KEEPER_HABITS={rbExtra:2,teShort:2,teFull:6};
+function leagueKeeperHabits(){
+  return SPORT.id==='nfl'&&LEAGUE.leagueType==='keeper'&&LEAGUE.keeperCostType==='round'&&(LEAGUE.keeperRules||{}).maxKeeperSeasons?AEO_KEEPER_HABITS:null;
+}
+function activeKeeperHabits(){return draftHabitsOff()?null:leagueKeeperHabits();}
+// Positive values first, ordered with the league's keeper habits counted.
+function byKeeperChoice(habits){
+  const group=x=>x.val===null?2:x.val>0?0:1;
+  const want=x=>!habits?x.val:x.pos==='RB'?x.val+habits.rbExtra:x.pos==='TE'&&x.val<habits.teFull?x.val-habits.teShort:x.val;
+  return (a,b)=>group(a)-group(b)||(group(a)===0?want(b)-want(a):group(a)===1?b.val-a.val:0);
 }
 function keeperDraftBoard(keepers,pickOwner,lean=activeLean()){
   const {paid}=payKeepers(keepers,pickOwner||ownerOf);
@@ -4880,14 +4940,15 @@ const roundOfPick=pick=>pick==null?LEAGUE.rounds+1:Math.ceil(pick/LEAGUE.teams);
 // Rivals keep their best players, so before declarations each team in `teams`
 // ([{slot, roster:[{name, round}]}]) is given up to maxKeepers positive-value
 // keepers. Two passes: the second prices them against the first's board.
-function projectKeepers(base,teams,pickOwner){
+function projectKeepers(base,teams,pickOwner,habits=activeKeeperHabits()){
   let extra=[];
+  const choice=byKeeperChoice(habits);
   for(let pass=0;pass<2;pass++){
     const goes=keeperDraftBoard(base.concat(extra),pickOwner);
     extra=teams.flatMap(t=>t.roster.map(r=>{
         const p=findPlayer(r.name);if(!p)return null;
-        const pick=goes(p);return {name:r.name,team:t.slot,round:r.round,pick,val:r.round-roundOfPick(pick)};
-      }).filter(x=>x&&x.val>0).sort((a,b)=>b.val-a.val||a.pick-b.pick)
+        const pick=goes(p);return {name:r.name,team:t.slot,round:r.round,pick,pos:p.pos,val:r.round-roundOfPick(pick)};
+      }).filter(x=>x&&x.val>0).sort((a,b)=>choice(a,b)||a.pick-b.pick)
       .slice(0,LEAGUE.maxKeepers||0).map(x=>({name:x.name,team:x.team,round:x.round})));
   }
   return base.concat(extra);
@@ -4898,9 +4959,13 @@ let PROJECT_KEEPERS=true;
 function valuationKeepers(){
   const base=KEEPERS.slice();
   if(!PROJECT_KEEPERS||leagueKeeperKeys().length||!(LEAGUE.maxKeepers>0))return {list:base,ticked:base.length,assumed:0};
-  const idle=OWNERS.filter(o=>o!==ME_OWNER&&!base.some(k=>k.team===OWNER_SLOT[o]));
-  const list=projectKeepers(base,idle.map(o=>({slot:OWNER_SLOT[o]||1,roster:effRoster(o).filter(r=>r.keeper!=null).map(r=>({name:r.player,round:r.keeper}))})));
+  const list=projectKeepers(base,idleKeeperTeams(base));
   return {list,ticked:base.length,assumed:list.length-base.length};
+}
+// Rivals with none ticked, and whom they could keep.
+function idleKeeperTeams(base){
+  return OWNERS.filter(o=>o!==ME_OWNER&&!base.some(k=>k.team===OWNER_SLOT[o]))
+    .map(o=>({slot:OWNER_SLOT[o]||1,roster:effRoster(o).filter(r=>r.keeper!=null).map(r=>({name:r.player,round:r.keeper}))}));
 }
 function slotForOverall(ov){const N=LEAGUE.teams;const r=Math.ceil(ov/N);const idx=ov-(r-1)*N;if(LEAGUE.draftType==='linear')return {round:r,slot:idx};const s=isForwardRound(r)?idx:(N-idx+1);return {round:r,slot:s};}
 function pickTakenAt(ov){return picks.find(p=>p.overall===ov);}
@@ -6781,36 +6846,55 @@ async function readDraftHistory(){
 function renderDraftLean(keepers){
   const box=el('draftLeanBox');if(!box)return;
   const lean=LEAGUE.draftLean&&LEAGUE.draftLean.teams===LEAGUE.teams?LEAGUE.draftLean:null;
-  const linked=yahooLinked(LEAGUES[CURRENT_LEAGUE_ID]||{});
-  box.style.display=keepers&&LEAGUE.leagueType==='keeper'&&(lean||linked)?'':'none';
+  const linked=yahooLinked(LEAGUES[CURRENT_LEAGUE_ID]||{}), habits=leagueKeeperHabits();
+  box.style.display=keepers&&LEAGUE.leagueType==='keeper'&&(lean||linked||habits)?'':'none';
   if(box.style.display)return;
   el('draftLeanRead').style.display=linked?'':'none';
   el('draftLeanRead').textContent=lean?'Re-read':'Read past drafts from Yahoo';
   el('draftLeanRead').onclick=readDraftHistory;
-  el('draftLeanSwitch').style.display=lean?'':'none';
-  el('draftLeanDetails').style.display=lean?'':'none';
-  el('draftLeanOn').checked=!!activeLean();
+  el('draftLeanSwitch').style.display=lean||habits?'':'none';
+  el('draftLeanDetails').style.display=lean||habits?'':'none';
+  el('draftLeanOn').checked=(!!lean||!!habits)&&!draftHabitsOff();
   el('draftLeanOn').onchange=e=>{
     try{e.target.checked?localStorage.removeItem('draftLeanOff:'+CURRENT_LEAGUE_ID):localStorage.setItem('draftLeanOff:'+CURRENT_LEAGUE_ID,'1');}catch(err){}
     renderTeams();renderKeeperValueTable();
   };
   // What was read, per season, so a short or unmarked draft stands out.
-  const read=lean&&(lean.counts||[]).map(c=>`${c.season}: ${c.picks} picks, ${c.keepers} of them keepers`).join('; ');
-  el('draftLeanStatus').textContent=lean?'From the '+lean.seasons.join(', ')+' draft'+(lean.seasons.length>1?'s':'')+'; keeper picks not counted.'+(read?' Read '+read+'.':''):'ADP only until the past drafts are read.';
-  if(lean)renderDraftLeanDiff(lean,keepers);
+  const counts=(lean&&lean.counts)||[];
+  const read=counts.map(c=>`${c.season}: ${c.picks} picks, ${c.keepers} of them keepers`+(c.adp!=null?`, ADP for ${c.adp}`:'')).join('; ');
+  const how=!lean?'':lean.method==='adp'?' Each pick is compared with that season’s ADP.'
+    :counts.some(c=>c.adp!=null)?' Yahoo gave too little ADP for those drafts, so pick positions are compared, moving a player at most 2 rounds early or 1 late.'
+    :' Press Re-read to compare with each season’s ADP.';
+  const habitText=habits?` Likely keepers: an RB counts ${habits.rbExtra} rounds extra; a TE worth under ${habits.teFull} rounds counts ${habits.teShort} less.`:'';
+  el('draftLeanStatus').textContent=(lean?'From the '+lean.seasons.join(', ')+' draft'+(lean.seasons.length>1?'s':'')+'; keeper picks not counted.'+(read?' Read '+read+'.':'')+how:linked?'ADP only until the past drafts are read.':'')+habitText;
+  if(lean||habits)renderDraftLeanDiff(lean,keepers);
 }
 // League habit against ADP: how many of each position are gone by a round, and
 // which rostered players land in a different round because of it.
 function renderDraftLeanDiff(lean,keepers){
   const wrap=el('draftLeanDiff');wrap.innerHTML='';
+  const habits=activeKeeperHabits();
+  if(leagueKeeperHabits()&&PROJECT_KEEPERS&&!leagueKeeperKeys().length&&LEAGUE.maxKeepers>0){
+    const base=KEEPERS.slice(), teams=idleKeeperTeams(base);
+    const names=h=>projectKeepers(base,teams,undefined,h).slice(base.length).map(k=>k.name);
+    const with_=names(leagueKeeperHabits()), without=names(null);
+    const added=with_.filter(n=>!without.includes(n)), dropped=without.filter(n=>!with_.includes(n));
+    const line=document.createElement('div');line.style.marginBottom='4px';
+    line.textContent=added.length||dropped.length?'Keeper habits change who rivals are assumed to keep'+(habits?'':' (switched off)')+': in '+(added.join(', ')||'none')+'; out '+(dropped.join(', ')||'none')+'.':'Keeper habits change no assumed keeper.';
+    wrap.appendChild(line);
+  }
+  if(!lean)return;
   const gone=new Set(keepers.map(k=>(findPlayer(k.name)||{}).id));
   const free=PLAYERS.filter(p=>!gone.has(p.id)).sort((a,b)=>marketAdp(a)-marketAdp(b));
+  const theirs=DraftLean.order(free,lean), used=new Set(payKeepers(keepers,ownerOf).paid.map(x=>x.pick));
   const rounds=[2,4,6,9,12].filter(r=>r<=LEAGUE.rounds);
   const table=document.createElement('table');table.className='keeper-table';
   const row=(cells,tag)=>{const tr=table.insertRow();cells.forEach(c=>{const td=document.createElement(tag||'td');td.textContent=c;tr.appendChild(td);});};
   row(['Gone by end of',...rounds.map(r=>'R'+r)],'th');
+  // Of this board, kept players aside: only the picks keepers have not used are drafted.
   ['QB','RB','WR','TE'].forEach(pos=>row([pos+' (league / ADP)',...rounds.map(r=>{
-    const n=r*LEAGUE.teams;return DraftLean.goneBy(lean,pos,n)+' / '+free.slice(0,n).filter(p=>p.pos===pos).length;})]));
+    let n=0;for(let o=1;o<=r*LEAGUE.teams;o++)if(!used.has(o))n++;
+    return [theirs,free].map(list=>list.slice(0,n).filter(p=>p.pos===pos).length).join(' / ');})]));
   const plain=keeperDraftBoard(keepers,undefined,null), leaned=keeperDraftBoard(keepers,undefined,lean);
   const moved=[...new Set(OWNERS.flatMap(o=>effRoster(o).filter(r=>r.keeper!=null).map(r=>findPlayer(r.player)).filter(Boolean)))]
     .map(p=>({p,a:roundOfPick(plain(p)),b:roundOfPick(leaned(p))}))
@@ -6835,7 +6919,7 @@ function autoKeepers(){
   const goes=keeperDraftBoard(valuationKeepers().list);
   OWNERS.forEach(owner=>{ if(owner===ME_OWNER)return;
     const elig=(ROSTERS[owner]||[]).filter(r=>r.keeper!=null)
-      .map(r=>({...r,val:keepValue(r.player,r.keeper,goes)})).sort(byValueDesc);
+      .map(r=>({...r,val:keepValue(r.player,r.keeper,goes),pos:(findPlayer(r.player)||{}).pos})).sort(byKeeperChoice(activeKeeperHabits()));
     elig.slice(0,max).forEach(r=>assigned.add(owner+'|'+r.player));
   });
   applyAndReset();
@@ -7757,6 +7841,20 @@ async function yahooLeagueBoard(key,teamList,slot,{auction,rules,meta,keeperLeag
 }
 // Read-only: what each rostered player would cost to keep next season, worked
 // out from this season's Yahoo draft. The saved league is left alone.
+// The early price range for next season's auction, for the leagues it was built
+// for (public/next-season-prices.js). It lapses before that season's real values.
+function nextSeasonTable(){
+  return KeeperRules.priceTable(globalThis.NextSeasonPrices,CURRENT_LEAGUE_ID,new Date().toISOString().slice(0,10));
+}
+function nextSeasonPrice(name,pos){
+  return KeeperRules.priceRange(nextSeasonTable(),name,pos);
+}
+function priceRangeText(range){return range[0]===range[1]?'$'+range[0]:'$'+range[0]+'–'+range[1];}
+// Keep below the whole range, drop above it, otherwise it could go either way.
+function keepCall(cost,range){return cost<range[0]?'Keep':cost>range[1]?'Drop':'Close';}
+function nextSeasonNote(){
+  return nextSeasonTable()?'“'+globalThis.NextSeasonPrices.season+' price” is an early, rough range for that auction, from rankings and scoring as of '+globalThis.NextSeasonPrices.asOf+'.':'';
+}
 async function showYahooKeeperCosts(){
   const id=CURRENT_LEAGUE_ID, profile=LEAGUES[id]||{}, status=el('nextKeeperStatus'), box=el('nextKeeperCosts');
   box.innerHTML='';status.textContent='Reading the draft from Yahoo…';
@@ -7777,6 +7875,7 @@ async function showYahooKeeperCosts(){
       goes=keeperDraftBoard(projectKeepers([],teams,own),own);
     }
     const showYears=!!rules.maxKeeperSeasons;
+    const showPrice=auction&&!!nextSeasonTable();
     const addRow=(section,cells,tag)=>{
       const tr=document.createElement('tr');
       cells.forEach(c=>{const td=document.createElement(tag);if(c instanceof Node)td.appendChild(c);else td.textContent=c;tr.appendChild(td);});
@@ -7786,11 +7885,14 @@ async function showYahooKeeperCosts(){
       const card=document.createElement('div');card.className='card';
       const head=document.createElement('h2');head.textContent=owner;card.appendChild(head);
       const table=document.createElement('table');table.className='keeper-table';
-      addRow(table.createTHead(),['Player','Drafted',...(showYears?['Yrs kept']:[]),'Keep',...(goes?['Goes','Val']:[])],'th');
+      addRow(table.createTHead(),['Player','Drafted',...(showYears?['Yrs kept']:[]),'Keep',...(goes?['Goes','Val']:[]),...(showPrice?[globalThis.NextSeasonPrices.season+' price','Call']:[])],'th');
       const body=table.createTBody();
       const mine=board.rows.filter(r=>r.owner===owner).map(r=>{
         const p=goes&&r.cost!=='NONE'?findPlayer(r.name):null, pick=p?goes(p):null;
-        return {...r,p,pick,val:p?r.cost-roundOfPick(pick):null};
+        const range=showPrice?nextSeasonPrice(r.name,r.pos):null;
+        // With a price range, "value" is its middle over what keeping costs.
+        const val=p?r.cost-roundOfPick(pick):range&&r.cost!=='NONE'?(range[0]+range[1])/2-r.cost:null;
+        return {...r,p,pick,range,val};
       });
       // Best value first, then what can't be valued, then what can't be kept.
       const rank=r=>r.cost==='NONE'?2:r.val===null?1:0;
@@ -7802,6 +7904,10 @@ async function showYahooKeeperCosts(){
         if(showYears)cells.push(r.years===null?'?':String(r.years));
         cells.push(r.cost==='NONE'?'✕':auction?'$'+r.cost:roundChip(r.cost));
         if(goes)cells.push(r.p?goesText(r.pick):'—',keeperCell(r.p?valText(r.val):'—',keeperValClass(r.val)));
+        if(showPrice){
+          const call=r.range&&r.cost!=='NONE'?keepCall(r.cost,r.range):'—';
+          cells.push(r.range?priceRangeText(r.range):'—',keeperCell(call,call==='Keep'?'val-good':call==='Drop'?'val-bad':''));
+        }
         const tr=addRow(body,cells,'td');
         if(r.cost==='NONE'&&r.why)tr.title='Can’t keep: '+r.why;
       });
@@ -7809,6 +7915,7 @@ async function showYahooKeeperCosts(){
     });
     status.textContent=(board.priced?'Nothing saved. ✕ = can’t be kept.':'No costs to show.')
       +(goes?' “Goes” assumes each team keeps its best '+LEAGUE.maxKeepers+', on last preseason’s ADP'+(activeLean()?', mixed by position the way this league drafts':'')+'.':'')
+      +(showPrice?' '+nextSeasonNote():'')
       +(board.notes.length?' ⚠ '+board.notes.join('; ')+'.':'');
   }catch(e){status.textContent='⚠ '+e.message;}
 }
@@ -7958,6 +8065,7 @@ async function importYahooProfile(slotOverride){
       if(extra.leagueType==='keeper')Object.assign(extra,{keeperRules:rules,keeperCostType:auction?'dollar':'round'});
       if(auction)Object.assign(extra,{auctionBudget:built.auctionBudget||(known&&known.auctionBudget)||200,minBid:1});
       if(known&&known.maxKeepers!=null)extra.maxKeepers=known.maxKeepers;
+      if(known&&known.draftLean)extra.draftLean=known.draftLean;
       if(known&&auction)Object.assign(extra,yahooAuctionCarryover(known,built));
     }
     if(Object.values(LEAGUES).some(p=>p.name===built.name))extra.name=built.name+' (Yahoo)';
@@ -8052,7 +8160,7 @@ async function loadYahooPendingTrades(){
     const offers=d.offers||[];
     status.textContent='✓ Live Yahoo · '+new Date(d.fetchedAt).toLocaleString()+' · '+offers.length+' pending trade'+(offers.length===1?'':'s')+' for '+(d.team?.name||'your team');
     if(!offers.length){list.textContent='No pending offers were returned for this team. This does not include trade suggestions or completed trades.';return;}
-    const names=players=>players?.length?players.map(p=>faabEsc(p.name)+keeperTag(p.keeper)).join(', '):'None reported';
+    const names=players=>players?.length?players.map(p=>faabEsc(p.name)+keeperTag(p.keeper,p)).join(', '):'None reported';
     list.innerHTML=keeperNote(d.keeper)+offers.map(o=>{
       const time=o.proposedAt?new Date(o.proposedAt).toLocaleString():'Time unavailable';
       const caution=o.complete?'':' <span class="muted">⚠ Some players or draft picks require manual verification in Yahoo.</span>';
@@ -8062,6 +8170,7 @@ async function loadYahooPendingTrades(){
         '<p style="margin:8px 0 4px"><b>You receive:</b> '+names(o.receiving)+'</p>'+
         '<p style="margin:4px 0"><b>You send:</b> '+names(o.giving)+'</p>'+
         keeperTotals(d.keeper,o)+
+        keeperVerdictLine(d.keeper,o)+
         (o.note?'<p class="muted">Note: '+faabEsc(o.note)+'</p>':'')+caution+'</div>';
     }).join('');
   }catch(e){
@@ -8070,13 +8179,16 @@ async function loadYahooPendingTrades(){
   }finally{if(selected===CURRENT_LEAGUE_ID)refresh.disabled=false;}
 }
 // Next season's keeper cost, in keeper leagues only (the Worker leaves it off elsewhere).
-function keeperTag(k){
-  return k?' <span class="muted">('+faabEsc(k.label+(k.canKeep&&k.yearsKept?', kept '+k.yearsKept+' yr':''))+')</span>':'';
+function keeperTag(k,p){
+  if(!k)return '';
+  const range=p&&k.canKeep&&k.cost!=null?nextSeasonPrice(p.name,p.pos):null;
+  const price=range?' · '+globalThis.NextSeasonPrices.season+' price '+priceRangeText(range)+': '+keepCall(k.cost,range).toLowerCase():'';
+  return ' <span class="muted">('+faabEsc(k.label+(k.canKeep&&k.yearsKept?', kept '+k.yearsKept+' yr':'')+price)+')</span>';
 }
 function keeperNote(info){
   if(!info)return '';
   const rule=info.costType?'In brackets: what each player costs to keep next season'+(info.maxKeepers?', at most '+info.maxKeepers+' per team':'')+'. ':'';
-  return '<p class="muted">'+faabEsc(rule+(info.notes||[]).join(' '))+'</p>';
+  return '<p class="muted">'+faabEsc(rule+(info.notes||[]).join(' ')+(info.costType==='dollar'&&nextSeasonTable()?' '+nextSeasonNote():''))+'</p>';
 }
 // Auction prices add up; rounds don't, so snake leagues get no total.
 function keeperTotals(info,o){
@@ -8089,11 +8201,47 @@ function keeperTotals(info,o){
   const get=side(o.receiving),give=side(o.giving);
   return get&&give?'<p class="muted" style="margin:4px 0">To keep them all next season: '+faabEsc('receive '+get+' · send '+give)+'</p>':'';
 }
+// What an offer does to next season: the keeper value of the best players I
+// could keep, before and after it. The Worker works the values out.
+function keeperVerdict(info,o,max){
+  if(!info?.roster||!o.complete||info.valueNote)return null;
+  const worth=p=>p.keeper?.canKeep?p.keeper.value:0;
+  const unknown=[...o.giving,...o.receiving].filter(p=>!p.keeper||worth(p)==null).map(p=>p.name);
+  if(unknown.length)return {unknown};
+  const best=list=>KeeperRules.best(list.map(p=>worth(p)||0),max);
+  const gone=new Set(o.giving.map(p=>p.key));
+  return {before:best(info.roster),after:best([...info.roster.filter(p=>!gone.has(p.key)),...o.receiving])};
+}
+function keeperVerdictLine(info,o){
+  const dollars=info?.costType==='dollar';
+  const v=keeperVerdict(info,o,info?.maxKeepers??LEAGUE.maxKeepers);
+  if(!v)return info?.valueNote?'<p class="muted" style="margin:4px 0">Next season: can’t judge. '+faabEsc(info.valueNote)+'</p>':'';
+  let text;
+  if(v.unknown)text='Next season: can’t judge, no rank for '+v.unknown.join(', ')+'.';
+  else{
+    const change=v.after-v.before, size=dollars?'$'+Math.abs(change):Math.abs(change)+' round'+(Math.abs(change)===1?'':'s');
+    text='Next season: '+(change>0?'better for you by '+size:change<0?'worse for you by '+size:'no change')+' of keeper value.';
+  }
+  const from=info.valueFrom?'From '+info.valueFrom.source+' ('+info.valueFrom.date+'); ':'';
+  return '<p style="margin:4px 0"><b>'+faabEsc(text)+'</b> <span class="muted">'+faabEsc(from+'this season’s games aren’t scored.')+'</span></p>';
+}
 async function copyYahooPendingTrades(){
   if(!YAHOO_PENDING_TRADES)return;
   const json=JSON.stringify(YAHOO_PENDING_TRADES,null,2);
   try{await navigator.clipboard.writeText(json);el('yahooTradeStatus').textContent='✓ Copied verified Yahoo proposals for analysis.';}
   catch(e){el('yahooTradeStatus').textContent='Clipboard unavailable; please use your browser clipboard permissions.';}
+}
+// Rest-of-season ranks behind keeper value. GET with no body, PUT with one.
+async function rosRanks(body){
+  const status=el('rosRanksStatus');if(!status)return;
+  const league=CURRENT_LEAGUE_ID;
+  try{
+    const r=await fetch('/api/ros-ranks?league='+encodeURIComponent(league),body?{method:'PUT',headers:{...tokenHdr(),'Content-Type':'application/json'},body:JSON.stringify(body)}:{headers:tokenHdr(),cache:'no-store'});
+    const d=await r.json();if(!r.ok)throw new Error(d.error||('HTTP '+r.status));
+    if(league!==CURRENT_LEAGUE_ID)return;
+    status.textContent=d.count?d.source+': '+d.count+' players for '+d.scope+', saved '+new Date(d.updatedAt).toLocaleDateString()+' ('+d.top.join(', ')+'…)':'Nothing loaded.';
+    if(body)el('rosRanksText').value='';
+  }catch(e){status.textContent='⚠ '+e.message;}
 }
 function faabCsvCell(v){const s=String(v==null?'':v);return /[",\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;}
 function faabRowsCsv(rows,headers){return headers.join(',')+'\n'+(rows||[]).map(r=>headers.map(h=>faabCsvCell(r[h])).join(',')).join('\n');}
@@ -8454,7 +8602,7 @@ function renderScheduleWaiverReport(report){
     +'<h3>Daily lineup coverage</h3><div class="scroll"><table><thead><tr><th>Day</th><th>Position assignments</th><th>Benched</th><th>Open positions</th></tr></thead><tbody>'
     +(report.rosterDays||[]).map(d=>`<tr><td>${faabEsc(d.date)}</td><td>${faabEsc((d.assignments||[]).filter(a=>a.player).map(a=>a.slot+': '+a.player).join(' · '))}</td><td>${faabEsc(d.benched.join(', ')||'—')}</td><td>${faabEsc(d.openSlots.join(', ')||'Full')}</td></tr>`).join('')+'</tbody></table></div>'
     +'<h3>Roster first: schedules, usable games and drop choices</h3><div class="scroll"><table><thead><tr><th>Player / eligible positions</th><th>Disposition</th><th>Schedule / lineup fit</th><th>Usable + backup</th><th>First / last usable</th></tr></thead><tbody>'
-    +(report.rosterOpportunity||report.dropCandidates||[]).map((p,i)=>`<tr><td>${faabEsc(p.name)} · ${faabEsc(p.pos)}${p.reserve?' · IR stash':''}${keeperTag(p.keeper)}</td><td><select data-roster-disposition="${i}" ${p.reserve?'disabled':''}>${['unclassified','protected','conditional','replaceable','dead'].map(v=>`<option value="${v}" ${p.dropClass===v?'selected':''}>${v}</option>`).join('')}</select></td><td>${faabEsc((p.scheduledDates||[]).map(d=>d+': '+(p.usableDates.includes(d)?'start':(p.contingentDates||[]).includes(d)?'bench backup':p.reserve?'IR':'out / unknown')).join(' · '))}</td><td><b>${p.usableGames==null?'Unknown':p.usableGames}</b> + ${p.contingentGames||0} backup<div class="small muted">provisional backup credit ${p.contingentCredit||0}</div></td><td>${faabEsc((p.firstUsableDate||'—')+' / '+(p.lastUsableDate||'—'))}<div class="small muted">${faabEsc(p.dropNotes||'')}</div></td></tr>`).join('')+'</tbody></table></div>'
+    +(report.rosterOpportunity||report.dropCandidates||[]).map((p,i)=>`<tr><td>${faabEsc(p.name)} · ${faabEsc(p.pos)}${p.reserve?' · IR stash':''}${keeperTag(p.keeper,p)}</td><td><select data-roster-disposition="${i}" ${p.reserve?'disabled':''}>${['unclassified','protected','conditional','replaceable','dead'].map(v=>`<option value="${v}" ${p.dropClass===v?'selected':''}>${v}</option>`).join('')}</select></td><td>${faabEsc((p.scheduledDates||[]).map(d=>d+': '+(p.usableDates.includes(d)?'start':(p.contingentDates||[]).includes(d)?'bench backup':p.reserve?'IR':'out / unknown')).join(' · '))}</td><td><b>${p.usableGames==null?'Unknown':p.usableGames}</b> + ${p.contingentGames||0} backup<div class="small muted">provisional backup credit ${p.contingentCredit||0}</div></td><td>${faabEsc((p.firstUsableDate||'—')+' / '+(p.lastUsableDate||'—'))}<div class="small muted">${faabEsc(p.dropNotes||'')}</div></td></tr>`).join('')+'</tbody></table></div>'
     +'<h3>Drop candidates: fewest usable games first</h3><p class="small">'+faabEsc((report.dropCandidates||[]).map(p=>p.name+': '+p.usableGames+' usable games').join(' · ')||'No drop candidates marked. Candidate lineup fit is still shown; a roster cut must be resolved separately.')+'</p>'
     +(report.streamingPlan?'<h3>Streaming slot budget</h3><p class="small">'+faabEsc(report.streamingPlan.plannedSlots+' slots · '+(report.streamingPlan.planningBudget==null?'unknown':report.streamingPlan.planningBudget)+' adds '+(report.streamingPlan.budgetAssumed?'(assumed weekly budget)':'remaining')+' · '+report.streamingPlan.initialAdds+' initial adds · '+(report.streamingPlan.followUpAdds==null?'unknown':report.streamingPlan.followUpAdds)+' follow-up adds')+'</p><p class="small muted">'+faabEsc(report.streamingPlan.note)+'</p>':'')
     +(report.streamingPaths&&report.streamingPaths.length?'<h3>Keep the early game, then reconsider the slot</h3><div class="scroll"><table><thead><tr><th>Current streamer</th><th>Use through</th><th>Next add</th><th>Active from</th><th>Gain / budget</th></tr></thead><tbody>'+report.streamingPaths.map(p=>`<tr><td>${faabEsc(p.hold)}</td><td>${faabEsc(p.useThrough)}</td><td>${faabEsc(p.replaceWith)}</td><td>${faabEsc(p.activeFrom)}</td><td>+${p.netGames} net starts · ${p.addsRequired} add</td></tr>`).join('')+'</tbody></table></div><p class="small muted">Alternatives, not simultaneous claims. Verify game completion and the host’s next-day processing cutoff; rerun as the week changes.</p>':'')
@@ -8471,7 +8619,7 @@ function renderScheduleWaiverReport(report){
       const bid=el('waiverMethod').value==='faab'&&lane!=='excluded'?`<label class="small">Manual bid $<input type="number" min="0" step="1" data-sports-bid="${p._reportIndex}" style="width:70px" value="${p.recommendedBid==null?'':p.recommendedBid}"></label>`:'Manual claim review';
       const news=p.injurySource&&p.injurySource.startsWith('https://')?`<a href="${faabEsc(p.injurySource)}" target="_blank" rel="noopener">Injury source</a>${p.injuryCheckedAt?' · checked '+faabEsc(p.injuryCheckedAt):''}`:'Recent news not independently verified';
       const net=p.netGames==null?'Net games unresolved — choose a drop':(p.netGames>=0?'+':'')+p.netGames+' net starting games';
-      html.push(`<tr><td><b>${faabEsc(p.name)}</b>${keeperTag(p.keeper)}<div class="small muted">${faabEsc(p.team)} · ${faabEsc(p.pos)} · ${faabEsc(p.injuryStatus||'No host injury tag')}</div><select data-waiver-target="${p._reportIndex}">${Object.entries(labels).map(([v,label])=>`<option value="${v}" ${p.targetClass===v?'selected':''}>${label}</option>`).join('')}</select></td><td><b>${p.usableGames==null?'Usable starts unknown':p.usableGames+' usable'} / ${p.scheduledGames} scheduled</b><div class="small">${faabEsc(net)}${p.lineupUpgrade==null?'':' · '+p.lineupUpgrade+' net pts'}</div><div class="small muted">${faabEsc(p.usableDates.join(', ')||'No usable dates')} · ${p.contingentGames||0} backup games (+${p.contingentCredit||0} provisional)${p.earlyUsableGames?' · early-week usable '+p.earlyUsableGames:''}</div><div class="small">${p.suggestedDrop?'Drop '+faabEsc(p.suggestedDrop)+keeperTag(p.dropKeeper):p.dropResolved?'Open roster spot':'Drop unresolved'}</div></td><td>${bid}<div class="small muted">${faabEsc(p.acquisitionsActiveFrom?'Active from '+p.acquisitionsActiveFrom:'Effective date required')}</div></td><td class="small">${(p.reasons||[]).map(faabEsc).join(' · ')}<div>${news}</div>${p.injuryNote?'<div>'+faabEsc(p.injuryNote)+'</div>':''}</td><td>${p.claimAction==='review'?`<button class="btn ghost" data-create-ticket="${p._reportIndex}">Create ticket</button>`:lane==='excluded'?'Do not claim':'Review constraints'}<div><select data-waiver-feedback="${faabEsc(key)}"><option value="">No verdict</option>${['agree','too_high','too_low','wrong_drop','would_not_claim','needs_context'].map(v=>`<option value="${v}" ${fb===v?'selected':''}>${v.replace(/_/g,' ')}</option>`).join('')}</select></div></td></tr>`);
+      html.push(`<tr><td><b>${faabEsc(p.name)}</b>${keeperTag(p.keeper,p)}<div class="small muted">${faabEsc(p.team)} · ${faabEsc(p.pos)} · ${faabEsc(p.injuryStatus||'No host injury tag')}</div><select data-waiver-target="${p._reportIndex}">${Object.entries(labels).map(([v,label])=>`<option value="${v}" ${p.targetClass===v?'selected':''}>${label}</option>`).join('')}</select></td><td><b>${p.usableGames==null?'Usable starts unknown':p.usableGames+' usable'} / ${p.scheduledGames} scheduled</b><div class="small">${faabEsc(net)}${p.lineupUpgrade==null?'':' · '+p.lineupUpgrade+' net pts'}</div><div class="small muted">${faabEsc(p.usableDates.join(', ')||'No usable dates')} · ${p.contingentGames||0} backup games (+${p.contingentCredit||0} provisional)${p.earlyUsableGames?' · early-week usable '+p.earlyUsableGames:''}</div><div class="small">${p.suggestedDrop?'Drop '+faabEsc(p.suggestedDrop)+keeperTag(p.dropKeeper):p.dropResolved?'Open roster spot':'Drop unresolved'}</div></td><td>${bid}<div class="small muted">${faabEsc(p.acquisitionsActiveFrom?'Active from '+p.acquisitionsActiveFrom:'Effective date required')}</div></td><td class="small">${(p.reasons||[]).map(faabEsc).join(' · ')}<div>${news}</div>${p.injuryNote?'<div>'+faabEsc(p.injuryNote)+'</div>':''}</td><td>${p.claimAction==='review'?`<button class="btn ghost" data-create-ticket="${p._reportIndex}">Create ticket</button>`:lane==='excluded'?'Do not claim':'Review constraints'}<div><select data-waiver-feedback="${faabEsc(key)}"><option value="">No verdict</option>${['agree','too_high','too_low','wrong_drop','would_not_claim','needs_context'].map(v=>`<option value="${v}" ${fb===v?'selected':''}>${v.replace(/_/g,' ')}</option>`).join('')}</select></div></td></tr>`);
     }
   }
   body.innerHTML=html.join('')||'<tr><td colspan="5" class="muted">No available players supplied.</td></tr>';
@@ -8490,7 +8638,7 @@ function renderFaabReport(report){
   el('faabReportMeta').textContent=showFaab?`Week ${report.week} · ${report.teamsAlive} alive · $${report.remainingBudget} left · ${new Date(report.createdAt).toLocaleString()}`:`Week ${report.week} · claim route: ${(el('waiverMethod').value||'unknown').replace(/_/g,' ')} · ${new Date(report.createdAt).toLocaleString()}`;
   const body=el('faabResults'),rows=waiverReviewRows(report);
   body.innerHTML=rows.map((p)=>{const key=waiverReviewKey(report,p),fb=WAIVER_REVIEW_FEEDBACK[key]||'';return `<tr>
-    <td><b>${faabEsc(p.name)}</b>${keeperTag(p.keeper)}<div class="small muted">${faabEsc(p.team)} · ${faabEsc(p.pos)} · ${faabEsc(p.tier)}${p.discoveryRank?' · discovery #'+p.discoveryRank:''}</div><div class="small muted">${p.rosterPct!=null?p.rosterPct.toFixed(1)+'% rostered':'roster % —'}${p.rosterTrend!=null?' · '+(p.trendMetric==='adds'?Math.round(p.rosterTrend)+' adds':(p.rosterTrend>=0?'+':'')+p.rosterTrend.toFixed(1)+' own. trend'):''}${p.trendSource?' · '+faabEsc(p.trendSource):''}${p.trendWindowHours?' / '+p.trendWindowHours+'h':''}</div><div class="small ${p.claimAction==='bid'?'faab-good':'faab-pass'}">${p.claimAction==='zero_claim'?'Worthwhile $0 claim':p.claimAction==='pass'?'Pass — leave as a free agent':showFaab?(p.marketReachable?'Bid — market is within your ceiling':'Bid only at your disciplined price'):'Candidate for manual claim review'}</div></td>
+    <td><b>${faabEsc(p.name)}</b>${keeperTag(p.keeper,p)}<div class="small muted">${faabEsc(p.team)} · ${faabEsc(p.pos)} · ${faabEsc(p.tier)}${p.discoveryRank?' · discovery #'+p.discoveryRank:''}</div><div class="small muted">${p.rosterPct!=null?p.rosterPct.toFixed(1)+'% rostered':'roster % —'}${p.rosterTrend!=null?' · '+(p.trendMetric==='adds'?Math.round(p.rosterTrend)+' adds':(p.rosterTrend>=0?'+':'')+p.rosterTrend.toFixed(1)+' own. trend'):''}${p.trendSource?' · '+faabEsc(p.trendSource):''}${p.trendWindowHours?' / '+p.trendWindowHours+'h':''}</div><div class="small ${p.claimAction==='bid'?'faab-good':'faab-pass'}">${p.claimAction==='zero_claim'?'Worthwhile $0 claim':p.claimAction==='pass'?'Pass — leave as a free agent':showFaab?(p.marketReachable?'Bid — market is within your ceiling':'Bid only at your disciplined price'):'Candidate for manual claim review'}</div></td>
     <td><b>${p.adjustedWeekProjection} pts</b><div class="small muted">lineup upgrade +${p.lineupUpgrade}${p.lineupDisplaced?' · lineup displaced '+faabEsc(p.lineupDisplaced):''}</div><div class="small muted">${p.suggestedDrop?'drop '+faabEsc(p.suggestedDrop)+' ('+faabEsc(p.suggestedDropClass||'')+')'+keeperTag(p.dropKeeper):'drop unresolved'}${p.backupDrop?' · backup $'+p.backupBid+' dropping '+faabEsc(p.backupDrop):''} · ROS rank ${p.rosRank<999?p.rosRank:'—'} · endgame ${Math.round(p.endgame*100)}%</div>${p.weekProjectionSource==='ownership proxy'||p.rosRankSource==='ownership proxy'?'<div class="small faab-pass">Fallback estimate from Yahoo ownership — verify projection/ECR</div>':''}</td>
     <td>${showFaab?`<div class="faab-metrics"><div class="faab-metric"><span class="small muted">Suggested</span><b>$${p.recommendedBid}</b></div><div class="faab-metric"><span class="small muted">Competitive</span><b>$${p.competitiveMarketBid}</b></div><div class="faab-metric"><span class="small muted">Projected win</span><b>$${p.projectedWinningBid}</b></div><div class="faab-metric"><span class="small muted">Outlier win</span><b>$${p.outlierWinningBid}</b></div><div class="faab-metric"><span class="small muted">Stretch max</span><b>$${p.stretchBid}</b></div></div><div class="small muted" style="margin-top:4px">Independent fair value: $${p.fairBid}${p.historicalMarket&&p.historicalMarket.sampleSize?' · history: '+faabEsc(p.historicalMarket.match):''}</div>`:`<div class="small muted">No FAAB bid applied. Confirm the host’s claim route before submission.</div>`}</td>
     <td class="small">${(p.reasons||[]).map(faabEsc).join(' · ')}${p.managerNotes?'<div class="muted" style="margin-top:4px">Manager: '+faabEsc(p.managerNotes)+'</div>':''}${p.notes?'<div class="muted" style="margin-top:4px">'+faabEsc(p.notes)+'</div>':''}</td>
@@ -8536,6 +8684,7 @@ async function loadInSeasonState(){
   WAIVER_TICKETS=[];renderWaiverTickets();
   try{const r=await fetch('/api/inseason/state?league='+encodeURIComponent(CURRENT_LEAGUE_ID),{headers:tokenHdr()});const d=await r.json();applyFaabState(r.ok?d:{});}catch(e){applyFaabState({});}
   loadFaabSources();
+  if(ME.admin)rosRanks();
   loadFaabCalibration();
   loadFaabHistory(true);
   loadWaiverTickets();
@@ -8745,6 +8894,7 @@ const APP_PAGES={
   inseason:{area:'inseason',label:'Waiver Lab'},
   coverage:{area:'inseason',label:'Safety & Coverage'},
   'season-trades':{area:'inseason',label:'Trade Lab'},
+  dynasty:{area:'inseason',label:'Dynasty values'},
   roto:{area:'inseason',label:'Roto standings'},
   report:{area:'inseason',label:'League report'},
   h2h:{area:'inseason',label:'H2H matchups'},
@@ -8770,7 +8920,7 @@ function appPageAvailable(view){
   if(view==='report')return leagueReportAvailable();
   if(view==='h2h')return LEAGUE.scoringMode!=='roto'&&LEAGUE.leagueType!=='guillotine';
   if(view==='radar')return radarVisible();
-  if(view==='ranker')return SPORT.id==='nfl';
+  if(view==='ranker'||view==='dynasty')return SPORT.id==='nfl';
   return true;
 }
 function appAreaAvailable(area){return Object.keys(APP_PAGES).some(v=>APP_PAGES[v].area===area&&appPageAvailable(v));}
@@ -8826,6 +8976,7 @@ function showAppPage(view,{historyMode='push',load=true}={}){
     if(view==='inseason')loadInSeasonState();
     if(view==='coverage'&&typeof loadCoveragePanel==='function')loadCoveragePanel();
     if(view==='season-trades')loadYahooPendingTrades();
+    if(view==='dynasty'&&typeof loadDynasty==='function')loadDynasty(CURRENT_LEAGUE_ID);
     if(view==='ranker')loadRanker();
     if(view==='lookup'&&typeof renderPlayerLookup==='function')renderPlayerLookup();
     if(view==='roto'&&typeof renderRotoForecast==='function')renderRotoForecast();
@@ -8868,6 +9019,7 @@ el('faabManualRun').onclick=()=>runFaab(false);
 el('faabSave').onclick=()=>saveFaabState().catch(e=>el('faabStatus').textContent='⚠ '+e.message);
 el('faabSourceSave').onclick=saveFaabSources;
 el('faabSourceSync').onclick=syncFaabSources;
+el('rosRanksSave').onclick=()=>rosRanks({text:el('rosRanksText').value,leagueOnly:el('rosRanksLeagueOnly').checked});
  el('hockeyYahooRefresh').onclick=refreshHockeyYahooExport;
  el('hockeyYahooCopy').onclick=copyHockeyYahooExport;
  el('hockeyYahooDownload').onclick=downloadHockeyYahooExport;
@@ -9514,6 +9666,7 @@ function applyLeagueProfile(id){
   restoreAppNavigation();
   if(ACTIVE_PAGE==='coverage'&&typeof loadCoveragePanel==='function')loadCoveragePanel();
   if(ACTIVE_PAGE==='season-trades')loadYahooPendingTrades();
+  if(ACTIVE_PAGE==='dynasty'&&typeof loadDynasty==='function')loadDynasty(CURRENT_LEAGUE_ID);
   if(ACTIVE_PAGE==='lookup'&&typeof renderPlayerLookup==='function')renderPlayerLookup();
   loadSetup();
   loadExposure();

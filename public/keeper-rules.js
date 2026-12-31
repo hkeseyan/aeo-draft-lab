@@ -43,5 +43,83 @@
     const price=cost(pick,pos,auction,rules);
     return {cost:price,why:price!=='NONE'?'':pick&&pick.round===1&&!auction?'1st-round pick':'no price in the draft results'};
   }
-  root.KeeperRules={LEAGUE_DEFAULTS,rulesFor,cost,yearsKept,outcome};
+  // ---------- WHAT KEEPING HIM IS WORTH NEXT SEASON ----------
+  // Judged from rest-of-season (ROS) ranks: preseason ADP is stale by now.
+  const nameKey=name=>String(name||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
+    .replace(/[.'’]/g,'').replace(/[^a-z0-9]+/g,' ').replace(/\b(jr|sr|ii|iii|iv)\b/g,'').replace(/ +/g,' ').trim();
+  function csvCells(line){
+    const cells=[];let cell='',quoted=false;
+    for(let i=0;i<line.length;i++){
+      const c=line[i];
+      if(c==='"'){if(quoted&&line[i+1]==='"'){cell+='"';i++;}else quoted=!quoted;}
+      else if((c===','||c==='\t')&&!quoted){cells.push(cell.trim());cell='';}
+      else cell+=c;
+    }
+    cells.push(cell.trim());return cells;
+  }
+  // A pasted ranking: a CSV with a player column (and maybe a rank column), or
+  // one name per line. Returns names, best first, each once.
+  function parseRanks(text){
+    const lines=String(text||'').split(/\r?\n/).filter(l=>l.trim());
+    if(!lines.length)return [];
+    const head=csvCells(lines[0]).map(c=>c.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim());
+    const nameCol=head.findIndex(c=>c==='player'||c==='player name'||c==='name');
+    const rankCol=head.findIndex(c=>c==='rk'||c==='rank'||c==='ros rank'||c==='overall');
+    const rows=(nameCol<0?lines:lines.slice(1)).map((line,i)=>{
+      let name,rank=i+1;
+      if(nameCol>=0){const cells=csvCells(line);name=cells[nameCol];if(rankCol>=0&&Number(cells[rankCol])>0)rank=Number(cells[rankCol]);}
+      else{const m=/^\s*(\d+)\s*[.,)\t]\s*(.*)$/.exec(line);if(m){rank=Number(m[1]);name=csvCells(m[2])[0];}else name=csvCells(line)[0];}
+      return {name:String(name||'').replace(/\s*\(.*$/,'').trim(),rank};
+    }).filter(r=>nameKey(r.name)&&!/^\d+$/.test(r.name));
+    const seen=new Set();
+    return rows.sort((a,b)=>a.rank-b.rank).filter(r=>{const k=nameKey(r.name);if(seen.has(k))return false;seen.add(k);return true;}).map(r=>r.name);
+  }
+  // Returns player({name,cost}) -> value of keeping him, or null if unranked.
+  // Snake: rounds saved (cost round minus the round he'd go). Auction: dollars
+  // saved (curve[n] = price of the n-th ranked player). `kept` are the players
+  // off the board. Draft slots aren't known yet, so a keeper is taken to use up
+  // the middle of his round.
+  function nextSeasonValue({names,kept=[],teams,rounds,auction,curve=[],minBid=1}){
+    const order=names.map(nameKey), place=new Map(order.map((k,i)=>[k,i]));
+    return player=>{
+      const key=nameKey(player.name), at=place.get(key);
+      if(at==null)return null;
+      if(auction)return (curve[at]!=null?curve[at]:minBid)-player.cost;
+      const others=kept.filter(k=>nameKey(k.name)!==key), used=new Set();
+      others.forEach(k=>{let pick=(k.cost-1)*teams+Math.ceil(teams/2);while(used.has(pick))pick++;used.add(pick);});
+      const gone=new Set(others.map(k=>nameKey(k.name)));
+      let ahead=0;for(let i=0;i<at;i++)if(!gone.has(order[i]))ahead++;
+      let pick=0,open=-1;while(open<ahead){pick++;if(!used.has(pick))open++;}
+      return player.cost-Math.min(rounds+1,Math.ceil(pick/teams));
+    };
+  }
+  // Keeper value of the best players a team could keep, up to the limit.
+  function best(values,max){
+    return values.filter(v=>v>0).sort((a,b)=>b-a).slice(0,max||values.length).reduce((a,b)=>a+b,0);
+  }
+  // Who each team would likely keep, so they're off the board. Two passes: the
+  // second values players against the first's board.
+  function projectKept(teamLists,max,options){
+    let kept=[];
+    for(let pass=0;pass<2;pass++){
+      const value=nextSeasonValue({...options,kept});
+      kept=teamLists.flatMap(list=>list.map(p=>({...p,value:value(p)})).filter(p=>p.value>0)
+        .sort((a,b)=>b.value-a.value).slice(0,max||list.length).map(p=>({name:p.name,cost:p.cost})));
+    }
+    return kept;
+  }
+  // First-pass FAAB rule, not yet fitted to any data: 1% of the season budget
+  // per round of keeper value gained (auction: per $2), capped at 10%.
+  const BID_RULE={perPoint:0.01,dollarsPerPoint:2,cap:0.10};
+  function bidChange(gain,auction,budget){
+    const cap=Math.round(budget*BID_RULE.cap);
+    const change=Math.round(budget*BID_RULE.perPoint*(auction?gain/BID_RULE.dollarsPerPoint:gain));
+    return Math.max(-cap,Math.min(cap,change));
+  }
+  // ---------- EARLY NEXT-SEASON PRICES ----------
+  // The price ranges built for some auction leagues
+  // (public/next-season-prices.js): that league's table, or null once expired.
+  const priceTable=(data,leagueId,today)=>data&&today<=data.expires?data.leagues[leagueId]||null:null;
+  const priceRange=(table,name,pos)=>table&&table[String(name||'').toLowerCase().replace(/\b(jr|sr|ii|iii|iv|v)\b\.?/g,'').replace(/[^a-z]/g,'')+'|'+pos]||null;
+  root.KeeperRules={priceTable,priceRange,LEAGUE_DEFAULTS,rulesFor,cost,yearsKept,outcome,nameKey,parseRanks,nextSeasonValue,best,projectKept,BID_RULE,bidChange};
 })(typeof globalThis==='object'?globalThis:this);

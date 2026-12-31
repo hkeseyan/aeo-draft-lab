@@ -1,7 +1,8 @@
 # Dynasty valuation: decisions and open points
 
-Written 2026-12-31, updated the same day with the first answers. **Nothing here
-is built.** Source terms were read on that date.
+Written 2026-12-31 and updated the same day. The football Market and Mine values
+are built (`SPECS.md` → "Dynasty values"); the rest is not. Source terms were
+read on that date.
 
 Dynasty means keeping a player costs nothing beyond the roster spot (see
 `SPECS.md` → "League profiles"). So a player's value is what they give over
@@ -89,7 +90,7 @@ search.
   position and age, football only, used for keeper auction targets.
 - `valuation-engine.js`: separates fair value from market value and has
   contending / rebuilding adjustments.
-- PR #93 (open): a package rule for 2-for-1 and 3-for-1 trades. Each extra
+- PR #93 (closed; the rule is in `docs/TRADE_ANALYSIS_IDEAS.md`): a package rule for 2-for-1 and 3-for-1 trades. Each extra
   player counts for less, after subtracting what a replacement would give. It has
   not been checked against real completed trades.
 
@@ -101,8 +102,12 @@ search.
 - **C. Both, side by side (chosen):** Market and Mine stay separate, as Market $
   and Target $ do in auction leagues. The gap is the trade signal.
 
-Build order: correct the saved Sleeper profiles; add Market with its credit line
-and a 3-hour cache; add Mine; then the trade view.
+Built: Market with its credit line, Mine, and a first trade check (it totals Mine
+only). The screen reads each league's type and scoring live from Sleeper, so the
+saved `redraft` setting does not affect it.
+
+Not built: picks in Mine, a package adjustment for 2-for-1 trades, the
+KeepTradeCut hand copy, cuts and rookie-draft views, basketball and contracts.
 
 ## Replicating KeepTradeCut
 
@@ -113,7 +118,7 @@ three parts:
 |---|---|---|
 | Crowd | "Keep, trade, cut" votes scored with an adapted Elo | Build the same vote screen. It reflects only who votes, so it tunes Mine rather than measuring the market |
 | Trades | A private formula over millions of real trades | Not on our own. The six leagues hold 230 completed trades (193 players), and collecting other leagues' trades runs into Sleeper's terms. Use FantasyCalc, which is already built from real trades |
-| Package adjustment | Adds value to the side giving up the better player; no formula published | Write our own (PR #93 has a start) and check it against those 230 trades |
+| Package adjustment | Adds value to the side giving up the better player; no formula published | Write our own (`docs/TRADE_ANALYSIS_IDEAS.md` has a start) and check it against those 230 trades |
 
 **Sleeper's terms.** The [API docs](https://docs.sleeper.com/) say the API is
 free for non-commercial use, under 1,000 calls a minute. The
@@ -131,6 +136,23 @@ calculator's outputs falls under the same terms.
 **FantasyCalc limit.** Showing its value next to our own, with credit, fits its
 terms. A trade calculator of our own that runs on its numbers would not: ask
 first (fantasycalcff@gmail.com).
+
+## Later: model how others value players
+
+Requested 2026-12-31, not started. **For a strong model, run when the user says.**
+Goal: predict how KeepTradeCut, FantasyCalc and others move a player's value as
+settings change (superflex, PPR, TE premium, team count, pass TD points), so
+fewer settings need pulling and unoffered ones (6-pt pass TD) can be covered.
+
+- Inputs: the daily FantasyCalc snapshots this app keeps (KV keys
+  `market:dynasty:nfl:<date>`, all 18 QB/PPR/TE combinations), each site's own
+  description of its method, and any KeepTradeCut values the user copies by hand.
+- Report: the fitted adjustment per setting and position, how far off it is on
+  settings held out of the fit, and which settings still need pulling.
+- **Terms first.** FantasyCalc bars using its data or derivatives to reproduce or
+  substantially substitute its content; KeepTradeCut bars derivative works. Ask
+  FantasyCalc (fantasycalcff@gmail.com) before relying on a fitted model, and
+  keep fitted numbers and copied values out of this repository.
 
 ## Still open
 
