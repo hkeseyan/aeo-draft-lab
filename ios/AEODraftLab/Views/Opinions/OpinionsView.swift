@@ -6,6 +6,8 @@ struct OpinionsView: View {
     @Environment(AppState.self) private var appState
     @State private var editorDraft: OpinionDraft?
     @State private var isEditingExisting = false
+    @State private var showingTriggersSheet = false
+    @State private var pendingReassessDraft: (draft: OpinionDraft, isEditing: Bool)?
     @State private var expandedKeys: Set<String> = []
 
     private let sports = ["nba", "nhl", "nfl"]
@@ -20,6 +22,7 @@ struct OpinionsView: View {
                         Picker("Sport", selection: Binding(
                             get: { appState.opinionsSport },
                             set: { newSport in
+                                DLHaptics.selection()
                                 Task { await appState.loadOpinions(sport: newSport) }
                             }
                         )) {
@@ -29,6 +32,9 @@ struct OpinionsView: View {
                         }
                         .pickerStyle(.segmented)
                         .padding(.horizontal, 16)
+
+                        triggerCheckBanner
+                            .padding(.horizontal, 16)
 
                         if let err = appState.opinionsError {
                             InlineErrorBanner(message: err) {
@@ -89,6 +95,14 @@ struct OpinionsView: View {
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {
+                        DLHaptics.selection()
+                        showingTriggersSheet = true
+                    } label: {
+                        Image(systemName: "bolt.badge.clock")
+                            .foregroundStyle(DLTheme.accent)
+                    }
+                    .accessibilityLabel("Check catalyst triggers")
+                    Button {
                         isEditingExisting = false
                         editorDraft = OpinionDraft(sport: appState.opinionsSport)
                     } label: {
@@ -100,6 +114,33 @@ struct OpinionsView: View {
                     } label: {
                         Image(systemName: "person.crop.circle")
                             .foregroundStyle(DLTheme.ink)
+                    }
+                }
+            }
+            .sheet(isPresented: $showingTriggersSheet, onDismiss: {
+                if let pending = pendingReassessDraft {
+                    pendingReassessDraft = nil
+                    isEditingExisting = pending.isEditing
+                    editorDraft = pending.draft
+                }
+            }) {
+                OpinionTriggersSheet(sport: appState.opinionsSport) { trigger in
+                    if let existing = appState.opinions.first(where: { $0.key == trigger.opinionKey }) {
+                        pendingReassessDraft = (OpinionDraft(from: existing), true)
+                    } else {
+                        pendingReassessDraft = (
+                            OpinionDraft(
+                                player: trigger.player,
+                                sport: appState.opinionsSport,
+                                scope: trigger.scope,
+                                teamContext: trigger.teamContext,
+                                stance: trigger.currentStance,
+                                confidence: trigger.currentConfidence,
+                                reasoning: "",
+                                excluded: trigger.wasExcluded
+                            ),
+                            false
+                        )
                     }
                 }
             }
@@ -117,6 +158,46 @@ struct OpinionsView: View {
                 }
             }
         }
+    }
+
+    private var triggerCheckBanner: some View {
+        let injuryCount = OpinionCatalystInput.fromInjuryChanges(
+            appState.injuryLog?.recentChanges(withinHours: 24) ?? [],
+            sport: appState.opinionsSport
+        ).count
+
+        return Button {
+            DLHaptics.selection()
+            showingTriggersSheet = true
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "bolt.badge.clock.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(DLTheme.accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Check Catalyst Triggers")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(DLTheme.ink)
+                    Text(
+                        injuryCount > 0
+                            ? "\(injuryCount) 24h \(appState.opinionsSport.uppercased()) injury update\(injuryCount == 1 ? "" : "s") ready to scan, or test any catalyst"
+                            : "Test role, depth-chart, trade, or rank shifts against your takes"
+                    )
+                    .font(.caption2)
+                    .foregroundStyle(DLTheme.muted)
+                    .lineLimit(1)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(DLTheme.muted)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DLTheme.surface))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DLTheme.border, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
     }
 
     private func opinionCard(_ op: PlayerOpinion) -> some View {

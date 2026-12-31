@@ -497,3 +497,640 @@ struct AuctionReviewToolResponse: Codable, Sendable {
         let unvalued: Int
     }
 }
+
+// MARK: - /api/inseason/guillotine-history (Guillotine FAAB Market Reconstruction)
+struct GuillotineHistoryResponse: Codable, Sendable {
+    let leagueId: String
+    let leagueName: String
+    let leagueKey: String
+    let season: String
+    let startingBudget: Double
+    let initialTeams: Int
+    let startingMarketCash: Double
+    let eliminationsDetected: Int
+    let teamsRemaining: Int
+    let totalFaabBids: Int
+    let totalFaabSpent: Double
+    let cumulativeDeadBudget: Double
+    let survivingMarketCashFinal: Double
+    let byPhase: [String: GuillotineGroupSummary]
+    let byPosition: [String: GuillotineGroupSummary]
+    let waves: [GuillotineWaveEntry]
+    let teamBudgets: [GuillotineTeamBudget]
+    let bids: [GuillotineContextualBid]
+
+    init(
+        leagueId: String = "",
+        leagueName: String = "",
+        leagueKey: String = "",
+        season: String = "",
+        startingBudget: Double = 1000,
+        initialTeams: Int = 0,
+        startingMarketCash: Double = 0,
+        eliminationsDetected: Int = 0,
+        teamsRemaining: Int = 0,
+        totalFaabBids: Int = 0,
+        totalFaabSpent: Double = 0,
+        cumulativeDeadBudget: Double = 0,
+        survivingMarketCashFinal: Double = 0,
+        byPhase: [String: GuillotineGroupSummary] = [:],
+        byPosition: [String: GuillotineGroupSummary] = [:],
+        waves: [GuillotineWaveEntry] = [],
+        teamBudgets: [GuillotineTeamBudget] = [],
+        bids: [GuillotineContextualBid] = []
+    ) {
+        self.leagueId = leagueId
+        self.leagueName = leagueName
+        self.leagueKey = leagueKey
+        self.season = season
+        self.startingBudget = startingBudget
+        self.initialTeams = initialTeams
+        self.startingMarketCash = startingMarketCash
+        self.eliminationsDetected = eliminationsDetected
+        self.teamsRemaining = teamsRemaining
+        self.totalFaabBids = totalFaabBids
+        self.totalFaabSpent = totalFaabSpent
+        self.cumulativeDeadBudget = cumulativeDeadBudget
+        self.survivingMarketCashFinal = survivingMarketCashFinal
+        self.byPhase = byPhase
+        self.byPosition = byPosition
+        self.waves = waves
+        self.teamBudgets = teamBudgets
+        self.bids = bids
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        leagueId = try c.decodeIfPresent(String.self, forKey: .leagueId) ?? ""
+        leagueName = try c.decodeIfPresent(String.self, forKey: .leagueName) ?? ""
+        leagueKey = try c.decodeIfPresent(String.self, forKey: .leagueKey) ?? ""
+        season = try c.decodeIfPresent(String.self, forKey: .season) ?? ""
+        startingBudget = try c.decodeIfPresent(Double.self, forKey: .startingBudget) ?? 1000
+        initialTeams = try c.decodeIfPresent(Int.self, forKey: .initialTeams) ?? 0
+        startingMarketCash = try c.decodeIfPresent(Double.self, forKey: .startingMarketCash) ?? 0
+        eliminationsDetected = try c.decodeIfPresent(Int.self, forKey: .eliminationsDetected) ?? 0
+        teamsRemaining = try c.decodeIfPresent(Int.self, forKey: .teamsRemaining) ?? 0
+        totalFaabBids = try c.decodeIfPresent(Int.self, forKey: .totalFaabBids) ?? 0
+        totalFaabSpent = try c.decodeIfPresent(Double.self, forKey: .totalFaabSpent) ?? 0
+        cumulativeDeadBudget = try c.decodeIfPresent(Double.self, forKey: .cumulativeDeadBudget) ?? 0
+        survivingMarketCashFinal = try c.decodeIfPresent(Double.self, forKey: .survivingMarketCashFinal) ?? 0
+        byPhase = try c.decodeIfPresent([String: GuillotineGroupSummary].self, forKey: .byPhase) ?? [:]
+        byPosition = try c.decodeIfPresent([String: GuillotineGroupSummary].self, forKey: .byPosition) ?? [:]
+        waves = try c.decodeIfPresent([GuillotineWaveEntry].self, forKey: .waves) ?? []
+        teamBudgets = try c.decodeIfPresent([GuillotineTeamBudget].self, forKey: .teamBudgets) ?? []
+        bids = try c.decodeIfPresent([GuillotineContextualBid].self, forKey: .bids) ?? []
+    }
+
+    var orderedPhases: [(key: String, label: String, summary: GuillotineGroupSummary)] {
+        [("early", "Early"), ("middle", "Middle"), ("late", "Late")].compactMap { pair in
+            guard let summary = byPhase[pair.0], summary.count > 0 else { return nil }
+            return (pair.0, pair.1, summary)
+        }
+    }
+
+    var orderedPositions: [(pos: String, summary: GuillotineGroupSummary)] {
+        byPosition
+            .filter { $0.value.count > 0 }
+            .sorted { lhs, rhs in
+                if lhs.value.count != rhs.value.count { return lhs.value.count > rhs.value.count }
+                return lhs.value.medianBid > rhs.value.medianBid
+            }
+            .map { ($0.key, $0.value) }
+    }
+}
+
+struct GuillotineGroupSummary: Codable, Sendable, Hashable {
+    let count: Int
+    let medianBid: Double
+    let meanBid: Double
+    let maxBid: Double
+    let medianPctWinnerBudget: Double
+    let medianPctMarketCash: Double
+    let avgTeamsAlive: Double
+    let avgMarketCash: Double
+
+    init(
+        count: Int = 0,
+        medianBid: Double = 0,
+        meanBid: Double = 0,
+        maxBid: Double = 0,
+        medianPctWinnerBudget: Double = 0,
+        medianPctMarketCash: Double = 0,
+        avgTeamsAlive: Double = 0,
+        avgMarketCash: Double = 0
+    ) {
+        self.count = count
+        self.medianBid = medianBid
+        self.meanBid = meanBid
+        self.maxBid = maxBid
+        self.medianPctWinnerBudget = medianPctWinnerBudget
+        self.medianPctMarketCash = medianPctMarketCash
+        self.avgTeamsAlive = avgTeamsAlive
+        self.avgMarketCash = avgMarketCash
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        count = try c.decodeIfPresent(Int.self, forKey: .count) ?? 0
+        medianBid = try c.decodeIfPresent(Double.self, forKey: .medianBid) ?? 0
+        meanBid = try c.decodeIfPresent(Double.self, forKey: .meanBid) ?? 0
+        maxBid = try c.decodeIfPresent(Double.self, forKey: .maxBid) ?? 0
+        medianPctWinnerBudget = try c.decodeIfPresent(Double.self, forKey: .medianPctWinnerBudget) ?? 0
+        medianPctMarketCash = try c.decodeIfPresent(Double.self, forKey: .medianPctMarketCash) ?? 0
+        avgTeamsAlive = try c.decodeIfPresent(Double.self, forKey: .avgTeamsAlive) ?? 0
+        avgMarketCash = try c.decodeIfPresent(Double.self, forKey: .avgMarketCash) ?? 0
+    }
+}
+
+struct GuillotineWaveEntry: Codable, Sendable, Identifiable, Hashable {
+    var id: String { "\(wave)|\(eliminatedTeam)" }
+    let wave: Int
+    let date: String
+    let eliminatedTeam: String
+    let droppedCount: Int
+    let deadBudgetRemoved: Double
+    let teamsAliveAfter: Int
+    let survivingMarketCashAfter: Double
+
+    init(
+        wave: Int,
+        date: String,
+        eliminatedTeam: String,
+        droppedCount: Int,
+        deadBudgetRemoved: Double,
+        teamsAliveAfter: Int,
+        survivingMarketCashAfter: Double
+    ) {
+        self.wave = wave
+        self.date = date
+        self.eliminatedTeam = eliminatedTeam
+        self.droppedCount = droppedCount
+        self.deadBudgetRemoved = deadBudgetRemoved
+        self.teamsAliveAfter = teamsAliveAfter
+        self.survivingMarketCashAfter = survivingMarketCashAfter
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        wave = try c.decodeIfPresent(Int.self, forKey: .wave) ?? 0
+        date = try c.decodeIfPresent(String.self, forKey: .date) ?? ""
+        eliminatedTeam = try c.decodeIfPresent(String.self, forKey: .eliminatedTeam) ?? ""
+        droppedCount = try c.decodeIfPresent(Int.self, forKey: .droppedCount) ?? 0
+        deadBudgetRemoved = try c.decodeIfPresent(Double.self, forKey: .deadBudgetRemoved) ?? 0
+        teamsAliveAfter = try c.decodeIfPresent(Int.self, forKey: .teamsAliveAfter) ?? 0
+        survivingMarketCashAfter = try c.decodeIfPresent(Double.self, forKey: .survivingMarketCashAfter) ?? 0
+    }
+}
+
+struct GuillotineTeamBudget: Codable, Sendable, Identifiable, Hashable {
+    var id: String { teamKey }
+    let teamKey: String
+    let startingBudget: Double
+    let totalSpent: Double
+    let remainingBudget: Double
+    let status: String
+    let eliminatedDate: String?
+    let deadBudgetLost: Double
+
+    init(
+        teamKey: String,
+        startingBudget: Double = 1000,
+        totalSpent: Double = 0,
+        remainingBudget: Double = 0,
+        status: String = "alive",
+        eliminatedDate: String? = nil,
+        deadBudgetLost: Double = 0
+    ) {
+        self.teamKey = teamKey
+        self.startingBudget = startingBudget
+        self.totalSpent = totalSpent
+        self.remainingBudget = remainingBudget
+        self.status = status
+        self.eliminatedDate = eliminatedDate
+        self.deadBudgetLost = deadBudgetLost
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        teamKey = try c.decodeIfPresent(String.self, forKey: .teamKey) ?? ""
+        startingBudget = try c.decodeIfPresent(Double.self, forKey: .startingBudget) ?? 1000
+        totalSpent = try c.decodeIfPresent(Double.self, forKey: .totalSpent) ?? 0
+        remainingBudget = try c.decodeIfPresent(Double.self, forKey: .remainingBudget) ?? 0
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? "alive"
+        eliminatedDate = try c.decodeIfPresent(String.self, forKey: .eliminatedDate)
+        deadBudgetLost = try c.decodeIfPresent(Double.self, forKey: .deadBudgetLost) ?? 0
+    }
+}
+
+struct GuillotineContextualBid: Codable, Sendable, Identifiable, Hashable {
+    var id: String {
+        if !transactionKey.isEmpty { return transactionKey }
+        return "\(date)|\(player)|\(faabBid)|\(timestamp)"
+    }
+    let transactionKey: String
+    let date: String
+    let timestamp: Double
+    let waveIndex: Int
+    let seasonPhase: String
+    let teamsAlive: Int
+    let player: String
+    let pos: String
+    let nflTeam: String
+    let winnerTeamKey: String
+    let faabBid: Double
+    let winnerBudgetBefore: Double?
+    let winnerBudgetAfter: Double?
+    let pctOfWinnerBudget: Double?
+    let totalMarketCashBefore: Double
+    let avgSurvivingBudget: Double
+    let medianSurvivingBudget: Double
+    let maxSurvivingBudget: Double
+    let pctOfMarketCash: Double?
+    let cumulativeDeadBudget: Double
+    let dropped: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case transactionKey = "transaction_key"
+        case date, timestamp, waveIndex, seasonPhase, teamsAlive, player, pos, nflTeam
+        case winnerTeamKey, faabBid, winnerBudgetBefore, winnerBudgetAfter
+        case pctOfWinnerBudget, totalMarketCashBefore, avgSurvivingBudget
+        case medianSurvivingBudget, maxSurvivingBudget, pctOfMarketCash
+        case cumulativeDeadBudget, dropped
+    }
+
+    init(
+        transactionKey: String = "",
+        date: String = "",
+        timestamp: Double = 0,
+        waveIndex: Int = 0,
+        seasonPhase: String = "early",
+        teamsAlive: Int = 0,
+        player: String,
+        pos: String = "",
+        nflTeam: String = "",
+        winnerTeamKey: String = "",
+        faabBid: Double,
+        winnerBudgetBefore: Double? = nil,
+        winnerBudgetAfter: Double? = nil,
+        pctOfWinnerBudget: Double? = nil,
+        totalMarketCashBefore: Double = 0,
+        avgSurvivingBudget: Double = 0,
+        medianSurvivingBudget: Double = 0,
+        maxSurvivingBudget: Double = 0,
+        pctOfMarketCash: Double? = nil,
+        cumulativeDeadBudget: Double = 0,
+        dropped: [String] = []
+    ) {
+        self.transactionKey = transactionKey
+        self.date = date
+        self.timestamp = timestamp
+        self.waveIndex = waveIndex
+        self.seasonPhase = seasonPhase
+        self.teamsAlive = teamsAlive
+        self.player = player
+        self.pos = pos
+        self.nflTeam = nflTeam
+        self.winnerTeamKey = winnerTeamKey
+        self.faabBid = faabBid
+        self.winnerBudgetBefore = winnerBudgetBefore
+        self.winnerBudgetAfter = winnerBudgetAfter
+        self.pctOfWinnerBudget = pctOfWinnerBudget
+        self.totalMarketCashBefore = totalMarketCashBefore
+        self.avgSurvivingBudget = avgSurvivingBudget
+        self.medianSurvivingBudget = medianSurvivingBudget
+        self.maxSurvivingBudget = maxSurvivingBudget
+        self.pctOfMarketCash = pctOfMarketCash
+        self.cumulativeDeadBudget = cumulativeDeadBudget
+        self.dropped = dropped
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        transactionKey = try c.decodeIfPresent(String.self, forKey: .transactionKey) ?? ""
+        date = try c.decodeIfPresent(String.self, forKey: .date) ?? ""
+        timestamp = try c.decodeIfPresent(Double.self, forKey: .timestamp) ?? 0
+        waveIndex = try c.decodeIfPresent(Int.self, forKey: .waveIndex) ?? 0
+        seasonPhase = try c.decodeIfPresent(String.self, forKey: .seasonPhase) ?? "early"
+        teamsAlive = try c.decodeIfPresent(Int.self, forKey: .teamsAlive) ?? 0
+        player = try c.decodeIfPresent(String.self, forKey: .player) ?? ""
+        pos = try c.decodeIfPresent(String.self, forKey: .pos) ?? ""
+        nflTeam = try c.decodeIfPresent(String.self, forKey: .nflTeam) ?? ""
+        winnerTeamKey = try c.decodeIfPresent(String.self, forKey: .winnerTeamKey) ?? ""
+        faabBid = try c.decodeIfPresent(Double.self, forKey: .faabBid) ?? 0
+        winnerBudgetBefore = try c.decodeIfPresent(Double.self, forKey: .winnerBudgetBefore)
+        winnerBudgetAfter = try c.decodeIfPresent(Double.self, forKey: .winnerBudgetAfter)
+        pctOfWinnerBudget = try c.decodeIfPresent(Double.self, forKey: .pctOfWinnerBudget)
+        totalMarketCashBefore = try c.decodeIfPresent(Double.self, forKey: .totalMarketCashBefore) ?? 0
+        avgSurvivingBudget = try c.decodeIfPresent(Double.self, forKey: .avgSurvivingBudget) ?? 0
+        medianSurvivingBudget = try c.decodeIfPresent(Double.self, forKey: .medianSurvivingBudget) ?? 0
+        maxSurvivingBudget = try c.decodeIfPresent(Double.self, forKey: .maxSurvivingBudget) ?? 0
+        pctOfMarketCash = try c.decodeIfPresent(Double.self, forKey: .pctOfMarketCash)
+        cumulativeDeadBudget = try c.decodeIfPresent(Double.self, forKey: .cumulativeDeadBudget) ?? 0
+        dropped = try c.decodeIfPresent([String].self, forKey: .dropped) ?? []
+    }
+}
+
+// MARK: - /api/roto-current & Deterministic Roto Progression ("Normalized on Me")
+struct RotoCurrentResponse: Codable, Sendable {
+    let key: String?
+    let source: String?
+    let fetchedAt: String?
+    let teams: [RotoCurrentTeam]
+
+    init(key: String? = nil, source: String? = nil, fetchedAt: String? = nil, teams: [RotoCurrentTeam] = []) {
+        self.key = key
+        self.source = source
+        self.fetchedAt = fetchedAt
+        self.teams = teams
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        key = try c.decodeIfPresent(String.self, forKey: .key)
+        source = try c.decodeIfPresent(String.self, forKey: .source)
+        fetchedAt = try c.decodeIfPresent(String.self, forKey: .fetchedAt)
+        teams = try c.decodeIfPresent([RotoCurrentTeam].self, forKey: .teams) ?? []
+    }
+}
+
+struct RotoCurrentTeam: Codable, Sendable, Identifiable, Hashable {
+    let id: String
+    let name: String
+    let mine: Bool
+    let values: [String: Double]
+
+    init(id: String, name: String, mine: Bool = false, values: [String: Double] = [:]) {
+        self.id = id
+        self.name = name
+        self.mine = mine
+        self.values = values
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        mine = try c.decodeIfPresent(Bool.self, forKey: .mine) ?? false
+        let rawMap = try c.decodeIfPresent([String: Double?].self, forKey: .values) ?? [:]
+        var clean: [String: Double] = [:]
+        for (k, v) in rawMap {
+            if let num = v, num.isFinite {
+                clean[k] = num
+            }
+        }
+        values = clean
+    }
+
+    func value(forKey key: String) -> Double? {
+        if let exact = values[key] { return exact }
+        let target = key.uppercased()
+        return values.first(where: { $0.key.uppercased() == target })?.value
+    }
+}
+
+struct RotoStandingRow: Sendable, Identifiable, Hashable {
+    let id: String
+    let name: String
+    let mine: Bool
+    let rank: Int
+    let points: Double
+}
+
+struct RotoNormalizedCategoryRow: Sendable, Identifiable, Hashable {
+    enum Tier: Sendable, Hashable {
+        case contested
+        case strong
+        case lagging
+        case neutral
+    }
+
+    var id: String { key }
+    let key: String
+    let label: String
+    let lowerBetter: Bool
+    let isRatio: Bool
+    let myValue: Double?
+    let myRank: Int?
+    let myPoints: Double?
+    let leagueAvg: Double?
+    let deltaVsAvg: Double?
+    let gapToAhead: Double?
+    let aheadTeamName: String?
+    let pointsIfPassAhead: Double?
+    let cushionToBehind: Double?
+    let behindTeamName: String?
+    let pointsAtRiskFromBehind: Double?
+    let tier: Tier
+
+    var formattedMyValue: String { Self.formatStat(key: key, isRatio: isRatio, value: myValue) }
+    var formattedLeagueAvg: String { Self.formatStat(key: key, isRatio: isRatio, value: leagueAvg) }
+
+    var formattedDeltaVsAvg: String {
+        guard let d = deltaVsAvg else { return "—" }
+        let sign = d > 0 ? "+" : ""
+        if isRatio {
+            if key.uppercased() == "GAA" { return String(format: "%@%.2f", sign, d) }
+            return String(format: "%@%.3f", sign, d)
+        }
+        if abs(d) >= 100 { return String(format: "%@%.0f", sign, d) }
+        return String(format: "%@%.1f", sign, d)
+    }
+
+    static func isRateCategory(_ key: String) -> Bool {
+        let u = key.uppercased()
+        return u.contains("%") || u == "GAA"
+    }
+
+    static func formatStat(key: String, isRatio: Bool, value: Double?) -> String {
+        guard let v = value else { return "—" }
+        let u = key.uppercased()
+        if u == "GAA" { return String(format: "%.2f", v) }
+        if isRatio || u.contains("%") { return String(format: "%.3f", v) }
+        if v.rounded() == v { return String(Int(v)) }
+        return String(format: "%.1f", v)
+    }
+}
+
+struct RotoProgressionSummary: Sendable {
+    let teamId: String
+    let teamName: String
+    let rank: Int
+    let totalTeams: Int
+    let points: Double
+    let leagueAvgPoints: Double
+    let pointsDeltaVsAvg: Double
+    let teamAhead: RotoStandingRow?
+    let pointsBehindAhead: Double?
+    let teamBehind: RotoStandingRow?
+    let pointsAheadOfBehind: Double?
+    let standings: [RotoStandingRow]
+    let categories: [RotoNormalizedCategoryRow]
+    let daysRemaining: Int?
+    let pacingLabel: String?
+    let fetchedAt: String?
+
+    /// Pure, deterministic standings + "Normalized on Me" computation mirroring
+    /// `public/roto-forecast.js` (`standings`) and `public/roto-progression.js` (`normalizeToTeam`).
+    static func compute(
+        rotoCurrent: RotoCurrentResponse,
+        categoryGaps: CategoryGapsToolResponse?,
+        seasonEndDate: String? = nil,
+        ignoreIdleSwaps: Bool = false,
+        referenceDate: Date = Date()
+    ) -> RotoProgressionSummary? {
+        let teams = rotoCurrent.teams
+        guard !teams.isEmpty else { return nil }
+
+        let gapRows = categoryGaps?.data.gaps ?? []
+        let categorySpecs: [(key: String, label: String, lowerBetter: Bool)]
+        if !gapRows.isEmpty {
+            categorySpecs = gapRows.map { ($0.key, $0.label, $0.lowerBetter) }
+        } else {
+            let discoveredKeys = Array(Set(teams.flatMap { $0.values.keys })).sorted()
+            guard !discoveredKeys.isEmpty else { return nil }
+            categorySpecs = discoveredKeys.map { k in
+                let lower = ["TO", "TOV", "GAA"].contains(k.uppercased())
+                return (k, k, lower)
+            }
+        }
+
+        let eps = 1e-8
+        var catPointsByTeam: [String: [String: Double]] = [:]
+        var catRanksByTeam: [String: [String: Int]] = [:]
+
+        for spec in categorySpecs {
+            let valid: [(team: RotoCurrentTeam, val: Double)] = teams.compactMap { t in
+                guard let v = t.value(forKey: spec.key) else { return nil }
+                return (t, v)
+            }
+            for item in valid {
+                let better = valid.filter { other in
+                    spec.lowerBetter ? (other.val < item.val - eps) : (other.val > item.val + eps)
+                }.count
+                let tied = valid.filter { abs($0.val - item.val) < eps }.count
+                catRanksByTeam[item.team.id, default: [:]][spec.key] = better + 1
+                catPointsByTeam[item.team.id, default: [:]][spec.key] =
+                    Double(valid.count - better) - Double(tied - 1) / 2.0
+            }
+        }
+
+        var scored: [(team: RotoCurrentTeam, points: Double)] = teams.map { t in
+            let pts = categorySpecs.compactMap { catPointsByTeam[t.id]?[$0.key] }.reduce(0, +)
+            return (t, pts)
+        }
+        scored.sort { lhs, rhs in
+            if abs(lhs.points - rhs.points) > eps { return lhs.points > rhs.points }
+            return lhs.team.name.localizedCaseInsensitiveCompare(rhs.team.name) == .orderedAscending
+        }
+
+        let standings: [RotoStandingRow] = scored.map { item in
+            let rank = 1 + scored.filter { $0.points > item.points + eps }.count
+            return RotoStandingRow(
+                id: item.team.id,
+                name: item.team.name,
+                mine: item.team.mine,
+                rank: rank,
+                points: item.points
+            )
+        }
+
+        let targetTeamId = categoryGaps?.data.teamId
+        guard let myIndex = standings.firstIndex(where: { row in
+            if let targetTeamId, !targetTeamId.isEmpty {
+                return row.id == targetTeamId || row.mine
+            }
+            return row.mine
+        }) else { return nil }
+
+        let myRow = standings[myIndex]
+        let myTeam = teams.first(where: { $0.id == myRow.id }) ?? teams[0]
+        let avgPts = standings.map(\.points).reduce(0, +) / Double(standings.count)
+
+        let ahead = myIndex > 0 ? standings[myIndex - 1] : nil
+        let behind = myIndex + 1 < standings.count ? standings[myIndex + 1] : nil
+
+        let gapByKey = Dictionary(uniqueKeysWithValues: gapRows.map { ($0.key.uppercased(), $0) })
+        let oppKeys = Set((categoryGaps?.data.closestOpportunities ?? []).map { $0.key.uppercased() })
+        let riskKeys = Set((categoryGaps?.data.mostAtRisk ?? []).map { $0.key.uppercased() })
+
+        let normalizedRows: [RotoNormalizedCategoryRow] = categorySpecs.map { spec in
+            let vals = teams.compactMap { $0.value(forKey: spec.key) }
+            let avg = vals.isEmpty ? nil : vals.reduce(0, +) / Double(vals.count)
+            let gap = gapByKey[spec.key.uppercased()]
+            let myVal = gap?.myValue ?? myTeam.value(forKey: spec.key)
+            let dir: Double = spec.lowerBetter ? -1.0 : 1.0
+            let delta = (myVal != nil && avg != nil) ? dir * (myVal! - avg!) : nil
+            let isRatio = RotoNormalizedCategoryRow.isRateCategory(spec.key)
+            let isContested = oppKeys.contains(spec.key.uppercased()) || riskKeys.contains(spec.key.uppercased())
+
+            let tier: RotoNormalizedCategoryRow.Tier
+            if isContested {
+                tier = .contested
+            } else if let d = delta, d > eps {
+                tier = .strong
+            } else if let d = delta, d < -eps {
+                tier = .lagging
+            } else {
+                tier = .neutral
+            }
+
+            return RotoNormalizedCategoryRow(
+                key: spec.key,
+                label: spec.label,
+                lowerBetter: spec.lowerBetter,
+                isRatio: isRatio,
+                myValue: myVal,
+                myRank: gap?.myRank ?? catRanksByTeam[myTeam.id]?[spec.key],
+                myPoints: gap?.myPoints ?? catPointsByTeam[myTeam.id]?[spec.key],
+                leagueAvg: avg,
+                deltaVsAvg: delta,
+                gapToAhead: gap?.gapToAhead,
+                aheadTeamName: gap?.aheadTeam?.name,
+                pointsIfPassAhead: gap?.pointsIfPassAhead,
+                cushionToBehind: gap?.cushionToBehind,
+                behindTeamName: gap?.behindTeam?.name,
+                pointsAtRiskFromBehind: gap?.pointsAtRiskFromBehind,
+                tier: tier
+            )
+        }
+
+        let daysLeft: Int? = {
+            guard let endStr = seasonEndDate, !endStr.isEmpty else { return nil }
+            let fmt = DateFormatter()
+            fmt.locale = Locale(identifier: "en_US_POSIX")
+            fmt.timeZone = TimeZone(secondsFromGMT: 0)
+            fmt.dateFormat = "yyyy-MM-dd"
+            guard let endDate = fmt.date(from: endStr) else { return nil }
+            let diff = endDate.timeIntervalSince(referenceDate) / 86400.0
+            return max(0, Int(diff.rounded()))
+        }()
+
+        let pacing: String? = {
+            if let d = daysLeft {
+                if d <= 35 { return "Final Push · \(d)d left" }
+                if ignoreIdleSwaps { return "Games-Cap Guard · \(d)d left" }
+                return "Season Ramp · \(d)d left"
+            }
+            return ignoreIdleSwaps ? "Games-Cap Guard" : nil
+        }()
+
+        return RotoProgressionSummary(
+            teamId: myRow.id,
+            teamName: myRow.name,
+            rank: myRow.rank,
+            totalTeams: standings.count,
+            points: myRow.points,
+            leagueAvgPoints: avgPts,
+            pointsDeltaVsAvg: myRow.points - avgPts,
+            teamAhead: ahead,
+            pointsBehindAhead: ahead.map { max(0, $0.points - myRow.points) },
+            teamBehind: behind,
+            pointsAheadOfBehind: behind.map { max(0, myRow.points - $0.points) },
+            standings: standings,
+            categories: normalizedRows,
+            daysRemaining: daysLeft,
+            pacingLabel: pacing,
+            fetchedAt: rotoCurrent.fetchedAt
+        )
+    }
+}

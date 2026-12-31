@@ -189,6 +189,21 @@ final class DraftLabAPI {
         )
     }
 
+    func fetchGuillotineHistory(leagueId: String, season: String? = nil) async throws -> GuillotineHistoryResponse {
+        var query = [URLQueryItem(name: "league", value: leagueId)]
+        if let season, !season.isEmpty {
+            query.append(URLQueryItem(name: "season", value: season))
+        }
+        return try await get(path: "/api/inseason/guillotine-history", query: query)
+    }
+
+    func fetchRotoCurrent(leagueId: String) async throws -> RotoCurrentResponse {
+        try await get(
+            path: "/api/roto-current",
+            query: [URLQueryItem(name: "league", value: leagueId)]
+        )
+    }
+
     // MARK: - Mobile Push Preferences, Dry-Run Preview & APNs Devices
 
     func fetchPushPrefs() async throws -> MobilePushPrefsResponse {
@@ -290,6 +305,22 @@ final class DraftLabAPI {
                 excluded: draft.excluded,
                 source: "ios"
             )
+        )
+    }
+
+    func reviewOpinionTriggers(
+        sport: String,
+        catalysts: [OpinionCatalystInput],
+        rankDeltaThreshold: Int? = nil
+    ) async throws -> OpinionTriggersResponse {
+        struct Payload: Encodable {
+            let catalysts: [OpinionCatalystInput]
+            let rankDeltaThreshold: Int?
+        }
+        return try await post(
+            path: "/api/opinions/review-triggers",
+            query: [URLQueryItem(name: "sport", value: sport)],
+            body: Payload(catalysts: catalysts, rankDeltaThreshold: rankDeltaThreshold)
         )
     }
 

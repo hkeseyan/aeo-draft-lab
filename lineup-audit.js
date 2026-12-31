@@ -7,6 +7,7 @@
 // errors) and never alerts on Questionable/GTD alone.
 import { playerAvailability } from './player-status.js';
 import { sha256Hex } from './coverage-ledger.js';
+import { normPlayerKey } from './player-opinions.js';
 
 export const lineupAuditKey = (lg) => `lineupAudit:${lg}`;
 export const falseNegativesKey = (lg) => `falseNegatives:${lg}`;
@@ -177,6 +178,61 @@ function compactRosterRows(roster = []) {
   }));
 }
 
+function lookupStartWorthiness(startWorthiness, player) {
+  if (!startWorthiness || !player) return null;
+  const pk = playerKeyOf(player);
+  const pkLower = pk.toLowerCase();
+  const rawName = String(player.name || '').trim();
+  const lowerName = rawName.toLowerCase();
+  const nk = normPlayerKey(rawName);
+
+  if (startWorthiness.evaluationsByKey || startWorthiness.evaluationsByName) {
+    const byKey = startWorthiness.evaluationsByKey || {};
+    const byName = startWorthiness.evaluationsByName || {};
+    if (pk && byKey[pk]) return byKey[pk];
+    if (pkLower && byKey[pkLower]) return byKey[pkLower];
+    if (nk && byName[nk]) return byName[nk];
+    if (lowerName && byName[lowerName]) return byName[lowerName];
+    if (rawName && byName[rawName]) return byName[rawName];
+    return null;
+  }
+
+  if (startWorthiness instanceof Map) {
+    return (
+      (pk && (startWorthiness.get(pk) || startWorthiness.get(pkLower))) ||
+      (nk && startWorthiness.get(nk)) ||
+      (lowerName && startWorthiness.get(lowerName)) ||
+      (rawName && startWorthiness.get(rawName)) ||
+      null
+    );
+  }
+
+  if (typeof startWorthiness === 'object') {
+    return (
+      (pk && (startWorthiness[pk] || startWorthiness[pkLower])) ||
+      (nk && startWorthiness[nk]) ||
+      (lowerName && startWorthiness[lowerName]) ||
+      (rawName && startWorthiness[rawName]) ||
+      null
+    );
+  }
+  return null;
+}
+
+function summarizeWorthiness(ev) {
+  if (!ev || typeof ev !== 'object') return null;
+  return {
+    verdict: ev.verdict || 'UNCERTAIN',
+    score: ev.score ?? null,
+    threshold: ev.threshold ?? null,
+    tier: ev.tier ?? null,
+    capPressure: ev.capPressure ?? null,
+    hurtsCategories: Array.isArray(ev.hurtsCategories) ? ev.hurtsCategories : [],
+    helpsCategories: Array.isArray(ev.helpsCategories) ? ev.helpsCategories : [],
+    reasons: Array.isArray(ev.reasons) ? ev.reasons : [],
+  };
+}
+
 // Audit a single day's (or NFL week's) Yahoo roster against schedule, injuries,
 // recent acquisitions, and prior saved lineup for that same date.
 export function auditSingleDayLineup({
@@ -189,10 +245,16 @@ export function auditSingleDayLineup({
   currentWeek = null,
   settingsRosterPositions = null,
   lineupMode = null,
+  startWorthiness = null,
 }) {
   const sport = profile?.sport || 'nfl';
   const isDaily = sport === 'nba' || sport === 'nhl';
-  const isRotoGamesCap = profile?.scoringMode === 'roto' || profile?.gamesCap != null || profile?.ignoreIdleSwaps === true || lineupMode?.ignoreIdleSwaps === true;
+  const isRotoGamesCap =
+    profile?.scoringMode === 'roto' ||
+    profile?.gamesCap != null ||
+    profile?.maxGamesPlayed != null ||
+    profile?.ignoreIdleSwaps === true ||
+    lineupMode?.ignoreIdleSwaps === true;
   const efficiencyMode = lineupMode?.efficiencyMode === true || profile?.efficiencyMode === true;
   const suppressIdleAction = isRotoGamesCap || efficiencyMode;
   const issues = [];
@@ -274,8 +336,30 @@ export function auditSingleDayLineup({
     const plays = hasGame(p);
     return plays === true;
   });
-  const healthyPlayingBench = allHealthyPlayingBench.filter((p) => !isIntentionallyBenched(p));
   const heldPlayingBench = allHealthyPlayingBench.filter((p) => isIntentionallyBenched(p));
+  const nonHeldPlayingBench = allHealthyPlayingBench.filter((p) => !isIntentionallyBenched(p));
+
+  const autoSkippedBench = [];
+  const healthyPlayingBench = [];
+  for (const p of nonHeldPlayingBench) {
+    const ev = isRotoGamesCap && startWorthiness ? lookupStartWorthiness(startWorthiness, p) : null;
+    if (ev && ev.verdict === 'SKIP_CAP_PRESERVE') {
+      autoSkippedBench.push({ player: p, worthiness: summarizeWorthiness(ev) });
+    } else {
+      healthyPlayingBench.push(p);
+    }
+  }
+  const formatReplacement = (c) => {
+    const ev = isRotoGamesCap && startWorthiness ? lookupStartWorthiness(startWorthiness, c) : null;
+    const w = summarizeWorthiness(ev);
+    return {
+      player_key: playerKeyOf(c),
+      name: c.name,
+      pos: c.pos,
+      team: c.team,
+      ...(w ? { worthiness: w } : {}),
+    };
+  };
   const excludedHoldMatches = [];
 
   // Track recent acquisitions/drops on my team.
@@ -313,10 +397,29 @@ export function auditSingleDayLineup({
           date,
           slot: slotKey,
           missingCount: want - have,
-          replacements: candidates.map((c) => ({ player_key: playerKeyOf(c), name: c.name, pos: c.pos, team: c.team })),
+          replacements: candidates.map(formatReplacement),
           message: `${date}: ${want - have} empty ${slotKey} slot(s) while eligible bench player(s) play (${candidates.map((c) => c.name).join(', ')}).`,
         });
-      } else if (heldPlayingBench.length) {
+      }
+      const autoSkippedFits = autoSkippedBench.filter((entry) => slotAcceptsPlayer(slotKey, entry.player, sport));
+      for (const skipped of autoSkippedFits) {
+        const reasonStr = (skipped.worthiness?.reasons || []).join(', ');
+        advisories.push({
+          code: 'roto_cap_skip_recommended',
+          date,
+          slot: slotKey,
+          starter: null,
+          skippedPlayer: {
+            player_key: playerKeyOf(skipped.player),
+            name: skipped.player.name,
+            pos: skipped.player.pos,
+            team: skipped.player.team,
+          },
+          worthiness: skipped.worthiness,
+          message: `${date}: Skipping ${skipped.player.name} for empty ${slotKey} slot to preserve games cap${reasonStr ? ` — ${reasonStr}.` : '.'}`,
+        });
+      }
+      if (!candidates.length && heldPlayingBench.length) {
         const heldFits = heldPlayingBench.filter((b) => slotAcceptsPlayer(slotKey, b, sport));
         if (heldFits.length) {
           excludedHoldMatches.push({
@@ -352,11 +455,30 @@ export function auditSingleDayLineup({
           date,
           slot: starter._slot,
           starter: { player_key: playerKeyOf(starter), name: starter.name, status, team: starter.team },
-          replacements: candidates.map((c) => ({ player_key: playerKeyOf(c), name: c.name, pos: c.pos, team: c.team })),
+          replacements: candidates.map(formatReplacement),
           nuance: nbaOutSingleGame ? 'nba_out_check_return' : null,
           message: `${date}: ${starter.name} (${status}) is starting at ${starter._slot} while healthy bench option(s) play (${candidates.map((c) => c.name).join(', ')}).`,
         });
-      } else if (heldPlayingBench.length) {
+      }
+      const autoSkippedFits = autoSkippedBench.filter((entry) => slotAcceptsPlayer(starter._slot, entry.player, sport));
+      for (const skipped of autoSkippedFits) {
+        const reasonStr = (skipped.worthiness?.reasons || []).join(', ');
+        advisories.push({
+          code: 'roto_cap_skip_recommended',
+          date,
+          slot: starter._slot,
+          starter: { player_key: playerKeyOf(starter), name: starter.name, status, team: starter.team },
+          skippedPlayer: {
+            player_key: playerKeyOf(skipped.player),
+            name: skipped.player.name,
+            pos: skipped.player.pos,
+            team: skipped.player.team,
+          },
+          worthiness: skipped.worthiness,
+          message: `${date}: Skipping ${skipped.player.name} for ${starter._slot} ${starter.name} (${status}) to preserve games cap${reasonStr ? ` — ${reasonStr}.` : '.'}`,
+        });
+      }
+      if (!candidates.length && heldPlayingBench.length) {
         const heldFits = heldPlayingBench.filter((b) => slotAcceptsPlayer(starter._slot, b, sport));
         if (heldFits.length) {
           excludedHoldMatches.push({
@@ -526,6 +648,7 @@ export function auditMultiDayLineups({
   currentWeek = null,
   settingsRosterPositions = null,
   lineupMode = null,
+  startWorthiness = null,
   now = Date.now(),
 }) {
   const dates = Object.keys(rostersByDate || {}).sort();
@@ -563,6 +686,7 @@ export function auditMultiDayLineups({
       currentWeek,
       settingsRosterPositions,
       lineupMode,
+      startWorthiness,
     });
     byDate[date] = {
       complete: res.complete,
