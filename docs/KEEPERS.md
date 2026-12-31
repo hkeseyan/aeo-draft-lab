@@ -74,8 +74,15 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
      - Those weights and the mix are guesses, to be tested on examples.
        Contending or rebuilding would change them
        (`docs/TRADE_ANALYSIS_IDEAS.md`).
-     - Dynasty rankings would be pasted like ROS ones (source terms:
-       `docs/DYNASTY_VALUATION.md`). `keeperBreakEvenBid` in
+     - Football may not need a pasted dynasty ranking: `dynasty-values.js`
+       (PR #209) already projects three seasons under a league's scoring
+       ("Mine": recent points per game and an age curve). Suggested for years 2
+       and 3. It reads Sleeper leagues today, has no value for players with
+       under 6 games (rookies included), and isn't built for basketball, where a
+       dynasty ranking would be pasted.
+     - FantasyCalc market values are also loaded, but its terms bar use as a
+       substitute trade calculator, so don't total them
+       (`docs/DYNASTY_VALUATION.md`). `keeperBreakEvenBid` in
        `public/index.html` already does a simpler version for auction targets.
    - To consider: have the model avoid suggesting a keeper-worthy player as the
      drop; today the bid only goes down for it.
