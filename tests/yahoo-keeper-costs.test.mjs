@@ -1,7 +1,7 @@
 // Server-side keeper costs, with made-up Yahoo responses.
 import assert from 'node:assert/strict';
 import worker from '../worker.js';
-import { isKeeperLeague, keeperAdvice, labelWaiverReport, playerKeeper } from '../yahoo-keeper-costs.js';
+import { auctionCurve, isKeeperLeague, keeperAdvice, keeperValuer, labelWaiverReport, playerKeeper, weighKeepers } from '../yahoo-keeper-costs.js';
 
 class MemoryKv {
   constructor(entries = {}) { this.data = new Map(Object.entries(entries).map(([k, v]) => [k, JSON.stringify(v)])); }
@@ -99,6 +99,44 @@ try {
   const saved = await posted.json();
   assert.ok(posted.ok, JSON.stringify(saved));
   assert.equal(saved.recommendations[0].keeper.label, 'keep R5');
+  assert.match(saved.keeper.notes.join(' '), /rest-of-season/);
+
+  // With ranks pasted, values and the bid rule apply.
+  const api = (method, body) => worker.fetch(new Request('https://draft.test/api/ros-ranks?league=aeo-keepers', { method, headers: { 'x-auth-token': 'secret', 'content-type': 'application/json' }, body }), { AUTH_TOKEN: 'secret', MOCKS: reportKv }, {});
+  assert.equal((await api('PUT', JSON.stringify({ text: 'too\nshort' }))).status, 400);
+  const list = ['Player 1', ...Array.from({ length: 30 }, (_, i) => 'Other ' + i)].join('\n');
+  const stored = await (await api('PUT', JSON.stringify({ text: list }))).json();
+  assert.deepEqual([stored.count, stored.scope, stored.top[0]], [31, 'all NFL leagues', 'Player 1']);
+  assert.equal((await (await api('GET')).json()).count, 31);
+
+  // Next season's value from rest-of-season ranks: rounds saved in a snake
+  // league, with other teams' likely keepers off the board.
+  const Rules = globalThis.KeeperRules;
+  const names = Array.from({ length: 60 }, (_, i) => 'Ranked ' + (i + 1));
+  const open = Rules.nextSeasonValue({ names, teams: 12, rounds: 16 });
+  assert.equal(open({ name: 'Ranked 30', cost: 10 }), 7, 'goes in round 3, kept in round 10');
+  const keptAhead = names.slice(0, 12).map((name) => ({ name, cost: 9 }));
+  assert.equal(Rules.nextSeasonValue({ names, kept: keptAhead, teams: 12, rounds: 16 })({ name: 'Ranked 30', cost: 10 }), 8, 'twelve keepers ahead move him up a round');
+  assert.equal(open({ name: 'Unranked', cost: 10 }), null);
+  assert.deepEqual([Rules.bidChange(3, false, 100), Rules.bidChange(8, true, 100), Rules.bidChange(-30, false, 100)], [3, 4, -10]);
+  assert.deepEqual(auctionCurve({ playersCsv: 'name,custom_value,fp_value\nA,10,20\nB,40,\nC,,' }, null, 4), [40, 15]);
+
+  const ranks = { names, updatedAt: '2026-12-01T00:00:00Z' };
+  const valuer = await keeperValuer({ kv: new MemoryKv(), ranks, profile: { id: 'x', keeperCostType: 'dollar', teams: 1, rounds: 2, playersCsv: 'name,custom_value\nA,50\nB,30' },
+    advice: { basis: { picks: { 1: {} }, leagueKey: 'k' }, player: () => null }, teamRosters: async () => [] });
+  assert.equal(valuer.value('Ranked 2', { canKeep: true, cost: 12 }), 18);
+  assert.equal(valuer.value('Ranked 2', { canKeep: false }), 0);
+  assert.match((await keeperValuer({ ranks: null })).why, /rest-of-season/);
+
+  // A pickup that betters my kept three raises the bid; dropping a keeper lowers it.
+  const bids = weighKeepers({ startingBudget: 100, remainingBudget: 80, claimOrderRule: 'bid_descending', recommendations: [
+    { name: 'Depth', recommendedBid: 9, keeper: { value: 0, canKeep: true }, suggestedDrop: 'Third', claimAction: 'bid' },
+    { name: 'Gem', recommendedBid: 0, keeper: { value: 7, canKeep: true }, suggestedDrop: 'Bench', claimAction: 'pass' },
+    { name: 'Set by hand', recommendedBid: 4, bidFixed: true, keeper: { value: 7, canKeep: true } },
+    { name: 'Unknown', recommendedBid: 2, keeper: { value: null, canKeep: true } }
+  ] }, { maxKeepers: 3 }, [{ name: 'First', value: 6 }, { name: 'Second', value: 5 }, { name: 'Third', value: 4 }, { name: 'Bench', value: null }]);
+  assert.deepEqual(bids.recommendations.map((p) => [p.name, p.recommendedBid, p.keeperGain ?? null, p.claimOrder]),
+    [['Depth', 5, -4, 1], ['Set by hand', 4, 3, 2], ['Gem', 3, 3, 3], ['Unknown', 2, null, 4]]);
 
   // A failed Yahoo read leaves a note and no costs.
   const failed = await keeperAdvice({ kv: new MemoryKv(), key: league, profile: { id: 'fantastic-auction', keeperCostType: 'dollar' },

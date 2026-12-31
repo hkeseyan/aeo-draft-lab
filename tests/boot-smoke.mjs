@@ -1127,12 +1127,14 @@ ok &= check('no errors in NBA auction',()=>errors.slice(0,3).join(' | '),'');
     () => ev('keeperTag({label:"keep $12",canKeep:true,yearsKept:0})+keeperTotals({costType:"dollar"},{receiving:[{keeper:{canKeep:true,cost:12}}],giving:[{keeper:{canKeep:false}}]})+keeperTotals({costType:"round"},{receiving:[],giving:[]})'),
     v => /\(keep \$12\).*receive \$12 \(1 of 1 keepable\) · send \$0 \(0 of 1 keepable\)<\/p>$/.test(v));
   ok &= check('an offer is judged by the best keepers before and after it', () => ev(`(()=>{
-    const k=(key,cost,canKeep=true)=>({key,name:key,keeper:{canKeep,cost}});
-    const value=(name)=>({a:5,b:4,c:3,d:2,in:6,odd:null})[name];
-    const info={roster:[k('a',1),k('b',1),k('c',1),k('d',1)]};
-    const run=(giving,receiving,complete=true)=>keeperVerdict(info,{complete,giving,receiving},value,3);
-    return JSON.stringify([run([k('d',1)],[k('in',1)]),run([k('a',1)],[k('in',1,false)]),run([k('a',1)],[k('odd',1)]),run([],[],false)]);
+    const k=(key,value,canKeep=true)=>({key,name:key,keeper:{canKeep,value}});
+    const info={roster:[k('a',5),k('b',4),k('c',3),k('d',2)]};
+    const run=(giving,receiving,complete=true)=>keeperVerdict(info,{complete,giving,receiving},3);
+    return JSON.stringify([run([k('d',2)],[k('in',6)]),run([k('a',5)],[k('in',6,false)]),run([k('a',5)],[k('odd',null)]),run([],[],false)]);
   })()`), '[{"before":12,"after":15},{"before":12,"after":9},{"unknown":["odd"]},null]');
+  ok &= check('pasted rankings: CSV or plain lines, best first', () => ev(`JSON.stringify([
+    KeeperRules.parseRanks('"RK",TIERS,"PLAYER NAME",TEAM\\n"2",1,"Kenneth Walker III",KC\\n"1",1,"Bijan Robinson",ATL'),
+    KeeperRules.parseRanks('1. Puka Nacua (LAR)\\nJosh Allen, BUF')])`), '[["Bijan Robinson","Kenneth Walker III"],["Puka Nacua","Josh Allen"]]');
   // A renewed league before its draft is priced from last season's.
   const asked = [];
   w.fetch = async url => {

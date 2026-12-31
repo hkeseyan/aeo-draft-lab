@@ -2,7 +2,7 @@ import { analyzeScheduleWaivers, planningWindow, localDate, shiftDate } from './
 import { advanceNbaSeasonRefresh, currentNbaSeason, fetchGameSchedule, manualGameSchedule, nbaTeamsScheduleResponse } from './waiver-schedules.js';
 import { buildYahooHockeyWaiverExport } from './yahoo-hockey-export.js';
 import { normalizeYahooPendingTrades } from './yahoo-pending-trades.js';
-import { isKeeperLeague, keeperAdvice, keeperSeasons, labelWaiverReport } from './yahoo-keeper-costs.js';
+import { isKeeperLeague, keeperAdvice, keeperSeasons, keeperValuer, labelWaiverReport, rosRanks, rosRanksKey } from './yahoo-keeper-costs.js';
 import { chooseSleeperDraft, needsSleeperPlayerLookup, normalizeSleeperDraft } from './sleeper-draft.js';
 import { extractSleeperSettingsSummary, normalizeSleeperRosterSnapshot, normalizeSleeperTransactions } from './sleeper-inseason.js';
 import { normalizeFantraxDraft } from './fantrax-draft.js';
@@ -34,6 +34,7 @@ import {
   sanitizeDeviceRecord,
   sendApnsNotification
 } from './mobile-push.js';
+import './public/keeper-rules.js';
 import { PlayerPools, SportConfig, AuctionReview, CategoryGaps, RotoForecast, TradePartners, loadSportPool, buildServerRotoInput, projectServerRoto } from './roto-server.js';
 import { BRIEF_EMAIL_CONFIG_KEY, BRIEF_INDEX_KEY, MAX_SAVED_BRIEFINGS, briefContentHash, briefKey, briefingEmailHtml, buildDailyBriefing } from './daily-briefing.js';
 import { reconstructGuillotineMarket } from './guillotine-faab-history.js';
@@ -382,6 +383,7 @@ function parseCsvObjects(text) {
   return rows.slice(1).map((r) => Object.fromEntries(header.map((h, i) => [h, r[i] == null ? "" : r[i]]))).filter((r) => r.name || r.player);
 }
 __name(parseCsvObjects, "parseCsvObjects");
+var KeeperRules = globalThis.KeeperRules;
 var n = /* @__PURE__ */ __name((v, fallback = 0) => Number.isFinite(Number(v)) ? Number(v) : fallback, "n");
 var clamp = /* @__PURE__ */ __name((v, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v)), "clamp");
 function ratio(v, fallback = 0) {
@@ -813,6 +815,8 @@ function analyzeFaab(input, profile = {}) {
       claimAction,
       reasons,
       managerNotes: manager.notes || "",
+      // A bid or verdict the manager set by hand is left as it is.
+      bidFixed: Boolean(manager.targetBid != null || manager.maxBid != null || manager.decision),
       managerOverrideApplied: Boolean(manager.targetBid != null || manager.maxBid != null || manager.primaryDrop || manager.secondaryDrop || manager.decision || manager.notes),
       confidence: p.weekProjection && p.rosRank < 999 && p.weekProjectionSource !== "ownership proxy" ? "medium" : "low"
     };
@@ -1234,6 +1238,13 @@ async function yahooPendingTradesLive(env, kv, originUrl, profile) {
     } catch (e) {
       summary = { ...summary, notes: [...summary.notes, "Your roster could not be read, so offers are not judged for next season."] };
     }
+    const { valuer, ranks, note } = await yahooKeeperValues(kv, token, profile, key, keeper);
+    if (ranks) summary = { ...summary, ros: { source: ranks.source, updatedAt: ranks.updatedAt, count: ranks.names.length } };
+    if (note) summary = { ...summary, valueNote: note };
+    if (valuer?.value) {
+      const players = [...offers.flatMap(o => [...o.giving, ...o.receiving, ...o.unassigned]), ...(summary.roster || [])];
+      for (const p of players) if (p.keeper) p.keeper.value = valuer.value(p.name, p.keeper);
+    }
   }
   return { ...(summary && { keeper: summary }), source: "Yahoo Fantasy Sports API", verifiedLiveYahoo: true, fetchedAt: new Date().toISOString(),
     leagueKey: key, leagueName: profile.name || "", team: { key: mine.team_key, name: mine.name || "" },
@@ -1252,13 +1263,27 @@ async function withKeeperCosts(env, kv, originUrl, profile, input, report) {
     if (!token) return report;
     const key = input.dataSourceStatus?.yahoo?.yahooLeagueKey || await resolveYahooLeagueKey(token, profile);
     const advice = await yahooKeeperAdvice(token, kv, profile, key);
-    return advice ? labelWaiverReport(report, input, advice) : report;
+    if (!advice) return report;
+    const { valuer, note } = await yahooKeeperValues(kv, token, profile, key, advice);
+    labelWaiverReport(report, input, advice, valuer);
+    if (note) report.keeper = { ...report.keeper, notes: [...(report.keeper.notes || []), note] };
+    return report;
   } catch (e) {
     report.keeper = { notes: [`Keeper costs could not be read (${e.message}).`] };
     return report;
   }
 }
 __name(withKeeperCosts, "withKeeperCosts");
+async function yahooKeeperValues(kv, token, profile, key, advice) {
+  try {
+    const ranks = await rosRanks(kv, profile, hashtagRosKey("ros"));
+    const valuer = await keeperValuer({ kv, profile, advice, ranks, teamRosters: () => yahooTeamRosters(token, key, profile.sport || "nfl") });
+    return { valuer, ranks, note: valuer.why };
+  } catch (e) {
+    return { note: `Next-season values could not be worked out (${e.message}).` };
+  }
+}
+__name(yahooKeeperValues, "yahooKeeperValues");
 async function yahooFaabSnapshot(env, kv, originUrl, profile, options = {}) {
   const token = await getYahooAccessToken(env, kv, originUrl);
   if (!token) throw new Error("Yahoo account is not connected.");
@@ -4736,6 +4761,26 @@ var worker_default = {
           return J(state);
         }
         return J({ error: "method" }, 405);
+      }
+      if (path === "/api/ros-ranks") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        const profile = await kv.get(leagueProfileKey(lg), { type: "json" });
+        if (!profile) return J({ error: "league profile not found" }, 404);
+        const sport = profile.sport || "nfl";
+        if (request.method === "PUT") {
+          let body;
+          try { body = await request.json(); } catch { return J({ error: "bad json" }, 400); }
+          const storeKey = rosRanksKey(sport, body.leagueOnly ? profile.id : "");
+          if (!String(body.text || "").trim()) await kv.delete(storeKey);
+          else {
+            const names = KeeperRules.parseRanks(String(body.text).slice(0, 200000)).slice(0, 1000);
+            if (names.length < 20) return J({ error: "Paste at least 20 ranked players: a CSV with a player column, or one name per line." }, 400);
+            await kv.put(storeKey, JSON.stringify({ updatedAt: new Date().toISOString(), names }));
+          }
+        } else if (request.method !== "GET") return J({ error: "method" }, 405);
+        const ranks = await rosRanks(kv, profile, hashtagRosKey("ros"));
+        return J(ranks ? { source: ranks.source, scope: ranks.scope, updatedAt: ranks.updatedAt, count: ranks.names.length, top: ranks.names.slice(0, 3) } : { count: 0 });
       }
       if (path === "/api/inseason/reports") {
         const reportsKey = scoped(inSeasonReportsKey(lg), me);
