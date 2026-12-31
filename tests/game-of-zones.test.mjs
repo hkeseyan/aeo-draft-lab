@@ -302,6 +302,12 @@ assert.ok(!scenario.includes('Murphy')&&!scenario.includes('final keepers'));
 const open=ev('OWNERS.reduce((n,o)=>n+auctionTeamState(OWNER_SLOT[o]).open,0)');
 assert.equal(ev('auctionTargetValues().size'),open);
 assert.equal(ev('[...auctionTargetValues().values()].reduce((a,v)=>a+v,0)'),6*200-40);
+// Fantastic's Market $ is half the sourced market price and half Target $.
+ev('LEAGUES["fantastic-auction"]=LEAGUES_DEFAULT["fantastic-auction"];applyLeagueProfile("fantastic-auction")');
+await new Promise(r=>setTimeout(r,100));
+assert.equal(ev('yahooAuctionCarryover(LEAGUES_DEFAULT["fantastic-auction"],{}).marketTargetBlend'),.5);
+assert.ok(ev(`(()=>{const blend=auctionMarketValues(),target=auctionTargetValues();LEAGUE.marketTargetBlend=0;const raw=auctionMarketValues();LEAGUE.marketTargetBlend=.5;
+  return blend.size>0&&[...blend].every(([id,v])=>v===Math.round(.5*(raw.get(id)||1)+.5*(target.get(id)||1)))&&[...raw].some(([id,v])=>v!==blend.get(id))})()`));
 assert.deepEqual(errors,[]);
 dom.window.close();
 console.log('Game of Zones: final keepers, existing-league migration, category tiers, exact budgets, persistence and complete auction passed.');
