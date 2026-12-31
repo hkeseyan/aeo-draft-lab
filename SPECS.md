@@ -1311,6 +1311,20 @@ movement between seasons modeled (that's a future season's problem, not
 this one's).
 
 
+### Live links and duplicate copies (added 2026-12-31)
+
+The Leagues tab labels every profile with its live source (Sleeper, Yahoo,
+Fantrax) or "not linked", and shows the selected Sleeper league's ID. When one
+linked profile and one or more unlinked profiles have the same name (ignoring
+"[...]" and "$" amounts) and sport, a **Remove unlinked copies** button copies the
+hand-made settings (type, draft type, rounds, roster and IR spots, starters,
+flex, scoring label, draft date) to the linked profile and deletes the copies,
+with their saved draft setup and mocks. A copy holding members or dues is kept.
+Code: `public/league-links.js`.
+
+A Sleeper-linked NFL profile is refreshed by the scheduled in-season sync with no
+further switch (`enabled: false` in its source config turns it off).
+
 ## Cross-league retention, IR, and auction-keeper rules
 
 These are domain rules for the league-aware rankings/keeper engine, separate from the existing draft-room mechanics.

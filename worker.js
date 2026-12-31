@@ -2881,7 +2881,9 @@ async function runScheduledLeagueRefresh(env) {
     const config = await kv.get(leagueSourceConfigKey(profile.id), { type: "json" }) || {};
     const isSleeper = profile.platform === "sleeper" || !!profile.sleeperLeagueId;
     const isPilotOrAudited = PILOT_LEAGUES.includes(profile.id) || config.lineupAuditEnabled === true;
-    if (isSleeper && config.enabled !== false && isPilotOrAudited) {
+    // A linked Sleeper football league is live without any further switch.
+    const linkedSleeper = !!profile.sleeperLeagueId && String(profile.sport || "nfl") === "nfl" && !config.fantasyProsLeagueKey;
+    if (isSleeper && config.enabled !== false && (isPilotOrAudited || linkedSleeper)) {
       let snapshot = null, settingsRecord = null, txnScan = null, lineupAudit = null, failure = "";
       try {
         ({ snapshot, settingsRecord, txnScan, lineupAudit, failure } = await syncSleeperInseason(kv, profile));
