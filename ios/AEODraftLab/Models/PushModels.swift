@@ -138,23 +138,35 @@ struct MobileDeviceRegisterResponse: Codable, Sendable {
 struct BriefingEmailConfig: Codable, Sendable, Equatable {
     var enabled: Bool
     var to: String
+    var cadence: String
     var hourPt: Int
+    var nightHourPt: Int
     var lastSentDate: String?
+    var lastSentMorningDate: String?
+    var lastSentNightDate: String?
     var lastSentAt: Double?
     var emailConfigured: Bool?
 
     init(
         enabled: Bool = false,
         to: String = "",
+        cadence: String = "morning",
         hourPt: Int = 8,
+        nightHourPt: Int = 19,
         lastSentDate: String? = nil,
+        lastSentMorningDate: String? = nil,
+        lastSentNightDate: String? = nil,
         lastSentAt: Double? = nil,
         emailConfigured: Bool? = nil
     ) {
         self.enabled = enabled
         self.to = to
+        self.cadence = cadence
         self.hourPt = hourPt
+        self.nightHourPt = nightHourPt
         self.lastSentDate = lastSentDate
+        self.lastSentMorningDate = lastSentMorningDate
+        self.lastSentNightDate = lastSentNightDate
         self.lastSentAt = lastSentAt
         self.emailConfigured = emailConfigured
     }
@@ -163,8 +175,12 @@ struct BriefingEmailConfig: Codable, Sendable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
         to = try c.decodeIfPresent(String.self, forKey: .to) ?? ""
+        cadence = try c.decodeIfPresent(String.self, forKey: .cadence) ?? "morning"
         hourPt = try c.decodeIfPresent(Int.self, forKey: .hourPt) ?? 8
+        nightHourPt = try c.decodeIfPresent(Int.self, forKey: .nightHourPt) ?? 19
         lastSentDate = try c.decodeIfPresent(String.self, forKey: .lastSentDate)
+        lastSentMorningDate = try c.decodeIfPresent(String.self, forKey: .lastSentMorningDate)
+        lastSentNightDate = try c.decodeIfPresent(String.self, forKey: .lastSentNightDate)
         lastSentAt = try c.decodeIfPresent(Double.self, forKey: .lastSentAt)
         emailConfigured = try c.decodeIfPresent(Bool.self, forKey: .emailConfigured)
     }

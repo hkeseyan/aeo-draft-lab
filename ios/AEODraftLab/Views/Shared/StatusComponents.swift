@@ -208,6 +208,7 @@ struct StructuredIssueRow: View {
     let detail: CoverageIssueDetail?
     var urgencyTier: Int? = nil
     var urgencyLabel: String? = nil
+    var lockLabel: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -263,6 +264,19 @@ struct StructuredIssueRow: View {
                     tint: DLTheme.positive,
                     players: reps.map { formatPlayer($0) }
                 )
+            } else if let detail, let players = detail.players, !players.isEmpty, code == "sleeper_stuck_ir_blocks_lineup" {
+                swapLine(
+                    label: "BLOCKED",
+                    tint: DLTheme.danger,
+                    players: players.map { p in
+                        let st = (p.status?.isEmpty == false) ? " (\(p.status!))" : " (healthy)"
+                        return "\(p.name)\(st)"
+                    }
+                )
+                Text("Sleeper blocks lineup edits and adds until ineligible IR player(s) are moved.")
+                    .font(.caption2)
+                    .foregroundStyle(DLTheme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
             } else if let detail, let area = detail.area, let field = detail.field {
                 HStack(spacing: 6) {
                     Text("\(area).\(field)")
@@ -277,6 +291,17 @@ struct StructuredIssueRow: View {
                     .font(.subheadline)
                     .foregroundStyle(DLTheme.ink)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if let lockLabel, !lockLabel.isEmpty {
+                HStack(spacing: 4) {
+                    Image(systemName: "clock")
+                        .font(.system(size: 9, weight: .semibold))
+                    Text(lockLabel)
+                        .font(.caption2)
+                        .lineLimit(1)
+                }
+                .foregroundStyle(DLTheme.muted)
             }
         }
         .padding(10)

@@ -1693,10 +1693,14 @@ coverage contract from `docs/IN_SEASON_OPERATIONS_ROADMAP.md` (`VERIFIED_SAFE`,
     XCTest target, and an explicitly badged offline Sample Preview mode.
 - **Actionable-only APNs push engine (`mobile-push.js`):**
   - Pure filtering and SHA-256 fingerprint deduplication (`buildPushDigest()`)
-    grouping multiple issues per league into one notification and suppressing
-    `Q`/`GTD` alone, deliberate Yahoo IL stashes, games-cap/efficiency/intentionalBench
-    advisories, and unchanged repeat checks, with configurable Pacific Time
-    quiet hours and pre-lock `Q/GTD → OUT` downgrade detection from `injuryLog`.
+    grouping multiple issues per league into one notification — covering Yahoo,
+    Sleeper (including `sleeper_stuck_ir_blocks_lineup`), and Fantrax weekly-lock
+    issues (`injured_starter_weekly`, `empty_starter_slot_no_bench_fit`,
+    `zero_game_starter_weekly`) — while suppressing `archiveOnly` leagues,
+    `Q`/`GTD` alone, deliberate Yahoo IL stashes, `fantrax_best_ball`,
+    games-cap/efficiency/intentionalBench advisories, and unchanged repeat checks,
+    with configurable Pacific Time quiet hours and pre-lock `Q/GTD → OUT`
+    downgrade detection from `injuryLog`.
   - Zero-dependency Cloudflare Worker Web Crypto ES256 HTTP/2 APNs client
     (`buildApnsJwt()`, `sendApnsNotification()`) with dead-token (`410`) pruning
     and graceful dry-run fallback until `APNS_KEY_P8`, `APNS_KEY_ID`, and

@@ -135,6 +135,7 @@ struct BriefingActionItem: Codable, Sendable, Identifiable, Hashable {
     let date: String?
     let urgencyTier: Int?
     let urgencyLabel: String?
+    let lockLabel: String?
     let message: String
     let sourceSyncedAt: Double?
 
@@ -147,6 +148,7 @@ struct BriefingActionItem: Codable, Sendable, Identifiable, Hashable {
         date: String? = nil,
         urgencyTier: Int? = nil,
         urgencyLabel: String? = nil,
+        lockLabel: String? = nil,
         message: String,
         sourceSyncedAt: Double? = nil
     ) {
@@ -158,6 +160,7 @@ struct BriefingActionItem: Codable, Sendable, Identifiable, Hashable {
         self.date = date
         self.urgencyTier = urgencyTier
         self.urgencyLabel = urgencyLabel
+        self.lockLabel = lockLabel
         self.message = message
         self.sourceSyncedAt = sourceSyncedAt
     }
@@ -301,8 +304,26 @@ struct SavedBriefingsIndexResponse: Codable, Sendable {
 struct SavedBriefingEntry: Codable, Sendable, Identifiable, Hashable {
     var id: String { date }
     let date: String
+    let slot: String?
     let actionCount: Int?
     let savedAt: Double?
+
+    init(date: String, slot: String? = nil, actionCount: Int? = nil, savedAt: Double? = nil) {
+        self.date = date
+        self.slot = slot
+        self.actionCount = actionCount
+        self.savedAt = savedAt
+    }
+
+    var displayLabel: String {
+        if date.hasSuffix(":night") {
+            return "\(date.dropLast(":night".count)) · Night"
+        }
+        if slot == "night" {
+            return "\(date) · Night"
+        }
+        return date
+    }
 }
 
 // MARK: - /api/injury-log (15-min Yahoo NBA/NHL injury transitions)

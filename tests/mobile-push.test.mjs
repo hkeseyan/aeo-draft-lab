@@ -335,4 +335,81 @@ function makeKV(seed = {}) {
   assert.equal((await delRes.json()).removed, true);
 }
 
-console.log('mobile-push tests passed (5/5 suites).');
+// 6. Sleeper stuck-IR blocker (PR #245), Fantrax weekly-lock issues (PR #247), and Archive-only suppression.
+{
+  const now = Date.parse('2026-12-31T18:00:00Z'); // 10:00 AM PST
+  const coverageSummary = {
+    counts: { ACTION_REQUIRED: 3, VERIFIED_SAFE: 0, PARTIAL: 0, UNVERIFIED: 0, ERROR: 0 },
+    leagues: [
+      {
+        leagueId: 'peak-d23-dynasty-25',
+        leagueName: 'Peak D23 Dynasty',
+        platform: 'sleeper',
+        sport: 'nfl',
+        status: 'ACTION_REQUIRED',
+        issues: [
+          {
+            code: 'sleeper_stuck_ir_blocks_lineup',
+            message: '1 ineligible player in Sleeper IR (Rashee Rice (healthy)) — blocks lineup edits.',
+          },
+        ],
+        advisories: [],
+      },
+      {
+        leagueId: 'fantrax-classic-nhl',
+        leagueName: 'Fantrax Classic NHL',
+        platform: 'fantrax',
+        sport: 'nhl',
+        status: 'ACTION_REQUIRED',
+        issues: [
+          {
+            code: 'injured_starter_weekly',
+            message: 'Weekly lock: Auston Matthews (IR) is starting at C.',
+          },
+          {
+            code: 'empty_starter_slot_no_bench_fit',
+            message: 'Weekly lock: 1 empty D slot with no bench fit.',
+          },
+        ],
+        advisories: [
+          { code: 'fantrax_best_ball', message: 'Best Ball advisory stays quiet.' },
+        ],
+      },
+      {
+        leagueId: 'guillotine-eliminated',
+        leagueName: 'Off With Their Heads',
+        platform: 'yahoo',
+        sport: 'nfl',
+        archiveOnly: true,
+        monitoringMode: 'archive_only',
+        status: 'ACTION_REQUIRED',
+        issues: [
+          {
+            code: 'empty_starter_slot',
+            message: 'Old empty slot in eliminated league should stay muted.',
+          },
+        ],
+        advisories: [],
+      },
+    ],
+  };
+
+  const digest = await buildPushDigest({ coverageSummary, now });
+  assert.equal(digest.notifications.length, 2);
+
+  const sleeperNotif = digest.notifications.find((n) => n.leagueId === 'peak-d23-dynasty-25');
+  assert.ok(sleeperNotif);
+  assert.equal(sleeperNotif.category, 'lineup_reset');
+  assert.equal(sleeperNotif.interruptionLevel, 'time-sensitive');
+
+  const fantraxNotif = digest.notifications.find((n) => n.leagueId === 'fantrax-classic-nhl');
+  assert.ok(fantraxNotif);
+  assert.equal(fantraxNotif.itemCount, 2);
+  assert.equal(fantraxNotif.interruptionLevel, 'time-sensitive');
+
+  assert.equal(digest.notifications.some((n) => n.leagueId === 'guillotine-eliminated'), false);
+  assert.ok(digest.suppressedReasons.some((r) => r.reason === 'archive_only:guillotine-eliminated'));
+  assert.ok(digest.suppressedReasons.some((r) => r.reason === 'advisory:fantrax_best_ball'));
+}
+
+console.log('mobile-push tests passed (6/6 suites).');

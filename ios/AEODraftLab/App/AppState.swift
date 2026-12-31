@@ -352,16 +352,35 @@ final class AppState {
         }
     }
 
-    func saveEmailConfig(enabled: Bool, to: String, hourPt: Int) async -> Bool {
+    func saveEmailConfig(
+        enabled: Bool,
+        to: String,
+        hourPt: Int,
+        cadence: String = "morning",
+        nightHourPt: Int = 19
+    ) async -> Bool {
         if auth.isDemoMode {
-            emailConfig = BriefingEmailConfig(enabled: enabled, to: to, hourPt: hourPt, emailConfigured: true)
+            emailConfig = BriefingEmailConfig(
+                enabled: enabled,
+                to: to,
+                cadence: cadence,
+                hourPt: hourPt,
+                nightHourPt: nightHourPt,
+                emailConfigured: true
+            )
             return true
         }
         isLoadingPush = true
         pushError = nil
         defer { isLoadingPush = false }
         do {
-            let res = try await api.saveBriefingEmailConfig(enabled: enabled, to: to, hourPt: hourPt)
+            let res = try await api.saveBriefingEmailConfig(
+                enabled: enabled,
+                to: to,
+                hourPt: hourPt,
+                cadence: cadence,
+                nightHourPt: nightHourPt
+            )
             var updated = res.config
             updated.emailConfigured = res.emailConfigured ?? emailConfig.emailConfigured
             emailConfig = updated

@@ -309,15 +309,23 @@ final class DraftLabAPI {
         try await get(path: "/api/inseason/briefing/email-config")
     }
 
-    func saveBriefingEmailConfig(enabled: Bool, to: String, hourPt: Int) async throws -> BriefingEmailSaveResponse {
+    func saveBriefingEmailConfig(
+        enabled: Bool,
+        to: String,
+        hourPt: Int,
+        cadence: String = "morning",
+        nightHourPt: Int = 19
+    ) async throws -> BriefingEmailSaveResponse {
         struct Payload: Encodable {
             let enabled: Bool
             let to: String
             let hourPt: Int
+            let cadence: String
+            let nightHourPt: Int
         }
         return try await post(
             path: "/api/inseason/briefing/email-config",
-            body: Payload(enabled: enabled, to: to, hourPt: hourPt)
+            body: Payload(enabled: enabled, to: to, hourPt: hourPt, cadence: cadence, nightHourPt: nightHourPt)
         )
     }
 
