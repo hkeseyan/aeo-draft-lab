@@ -145,6 +145,7 @@
       lm.ignoreIdleSwaps ? '<span class="tag" style="margin-left:6px">Games-cap guard</span>' : '',
     ].filter(Boolean).join('');
     const isGuillotine = /guillotine|off-with-their-heads/i.test(`${entry.leagueId || ''} ${entry.leagueName || ''} ${entry.format || ''}`);
+    const isRoto = /roto/i.test(`${entry.format || ''} ${entry.leagueId || ''} ${entry.leagueName || ''}`) && ['nba', 'nhl'].includes(String(entry.sport || '').toLowerCase());
 
     return `<div class="card" style="margin:10px 0;padding:12px 14px" data-cov-card="${esc(entry.leagueId)}">
       <div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
@@ -159,6 +160,7 @@
           <button type="button" class="btn ghost small" data-cov-check="${esc(entry.leagueId)}">Run live check</button>
           ${entry.platform === 'yahoo' ? `<button type="button" class="btn ghost small" data-cov-archive="${esc(entry.leagueId)}">Archive waiver history</button>` : ''}
           ${entry.platform === 'yahoo' && isGuillotine ? `<button type="button" class="btn ghost small" data-cov-guillotine="${esc(entry.leagueId)}">FAAB market</button>` : ''}
+          ${isRoto ? `<button type="button" class="btn ghost small" data-cov-worthiness="${esc(entry.leagueId)}">Start worthiness</button>` : ''}
           ${ackBtn}
         </div>
       </div>
@@ -172,6 +174,7 @@
       ${advHtml}
       ${uncHtml}
       <div data-cov-guillotine-panel="${esc(entry.leagueId)}" style="margin-top:8px"></div>
+      <div data-cov-worthiness-panel="${esc(entry.leagueId)}" style="margin-top:8px"></div>
       <details class="small" style="margin-top:8px">
         <summary class="muted">IL rules, lineup mode &amp; settings baseline${ruleSummary ? ` — ${esc(ruleSummary)}` : ''}</summary>
         <div style="margin-top:6px">
@@ -236,6 +239,9 @@
     });
     listEl.querySelectorAll('[data-cov-guillotine]').forEach((btn) => {
       btn.onclick = () => loadGuillotineMarket(btn.dataset.covGuillotine, '', btn);
+    });
+    listEl.querySelectorAll('[data-cov-worthiness]').forEach((btn) => {
+      btn.onclick = () => loadRotoStartWorthiness(btn.dataset.covWorthiness, btn);
     });
   }
 
@@ -452,6 +458,64 @@
       panel.innerHTML = `<div class="small muted">FAAB market (${esc(season || 'current')}): ${esc(e.message)}</div>`;
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = 'FAAB market'; }
+    }
+  }
+
+  function renderRotoStartWorthiness(data) {
+    const cap = data?.capSummary || {};
+    const pct = cap.capFillRatio != null ? `${Math.round(Number(cap.capFillRatio) * 100)}%` : '—';
+    const pressure = String(cap.capPressure || 'unknown');
+    const pressureColors = {
+      tight: { bg: '#9a3412', fg: '#ffedd5' },
+      balanced: { bg: '#854d0e', fg: '#fef9c3' },
+      surplus: { bg: '#166534', fg: '#dcfce7' },
+    }[pressure] || { bg: '#374151', fg: '#f3f4f6' };
+    const contested = (Array.isArray(data?.contestedCategories) ? data.contestedCategories : [])
+      .map((c) => `${c.key}${c.opportunity && c.atRisk ? ' (tight)' : c.opportunity ? ' (opp)' : ' (risk)'}`)
+      .join(', ') || 'none computed';
+    const verdictBadge = (v) => {
+      const m = {
+        START_WORTHY: { label: 'START', bg: '#166534', fg: '#dcfce7' },
+        SKIP_CAP_PRESERVE: { label: 'SKIP CAP', bg: '#9a3412', fg: '#ffedd5' },
+        UNCERTAIN: { label: 'UNCERTAIN', bg: '#374151', fg: '#f3f4f6' },
+      }[v] || { label: v || '?', bg: '#374151', fg: '#f3f4f6' };
+      return `<span style="display:inline-block;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:700;background:${m.bg};color:${m.fg}">${esc(m.label)}</span>`;
+    };
+    const rows = (Array.isArray(data?.evaluations) ? data.evaluations : [])
+      .slice()
+      .sort((a, b) => (a.verdict === b.verdict ? (b.score ?? 0) - (a.score ?? 0) : a.verdict === 'SKIP_CAP_PRESERVE' ? -1 : 1))
+      .map((ev) => `<tr>
+        <td><b>${esc(ev.name)}</b></td>
+        <td>${verdictBadge(ev.verdict)}</td>
+        <td>${esc(ev.tier || '—')}</td>
+        <td>${esc(ev.score ?? '—')} <span class="muted">/ ${esc(ev.threshold ?? '—')}</span></td>
+        <td class="muted">${esc((ev.reasons || []).join('; '))}</td>
+      </tr>`)
+      .join('');
+    return `<div style="padding:10px 12px;border:1px solid var(--line,#263044);border-radius:8px;background:rgba(15,23,42,.45)">
+      <div class="row" style="justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+        <b class="small">Automatic games-cap start worthiness</b>
+        <span style="display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;background:${pressureColors.bg};color:${pressureColors.fg}">Cap: ${esc(pressure)} (${esc(pct)} covered)</span>
+      </div>
+      <div class="small muted" style="margin-top:4px"><b>Contested categories:</b> ${esc(contested)}</div>
+      ${rows ? `<table class="small" style="width:100%;margin-top:8px;border-collapse:collapse"><thead><tr><th align="left">Player</th><th align="left">Verdict</th><th align="left">Fit</th><th align="left">Score</th><th align="left">Why</th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="small muted" style="margin-top:6px">No roster evaluations available yet.</div>'}
+    </div>`;
+  }
+
+  async function loadRotoStartWorthiness(leagueId, btn = null) {
+    const panel = document.querySelector(`[data-cov-worthiness-panel="${CSS.escape(leagueId)}"]`);
+    if (!panel) return;
+    if (btn) { btn.disabled = true; btn.textContent = 'Analyzing…'; }
+    panel.innerHTML = `<div class="small muted">Evaluating games-cap start worthiness…</div>`;
+    try {
+      const r = await fetch(`/api/inseason/roto-start-worthiness?league=${encodeURIComponent(leagueId)}`, { headers: hdrs() });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data?.error || `HTTP ${r.status}`);
+      panel.innerHTML = renderRotoStartWorthiness(data);
+    } catch (e) {
+      panel.innerHTML = `<div class="small muted">Start worthiness unavailable: ${esc(e.message)}</div>`;
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Start worthiness'; }
     }
   }
 
