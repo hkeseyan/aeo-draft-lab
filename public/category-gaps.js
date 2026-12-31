@@ -8,6 +8,8 @@
   'use strict';
   const EPS=1e-9;
   const round2=n=>n==null?null:Math.round(n*100)/100;
+  const round4=n=>n==null?null:Math.round(n*10000)/10000;
+  const isRatioCat=c=>Boolean(c?.ratio)||/%|GAA|WHIP|ERA|AVG|OBP|SLG/i.test(String(c?.key||''));
 
   // standings: RotoForecast.standings() output. categories: the same list
   // passed to it. teamId: whose gaps to compute (defaults to the team
@@ -21,7 +23,7 @@
       const myValue=mine.values[c.key];
       if(entries.length<2||!Number.isFinite(myValue))
         return {key:c.key,label:c.label,lowerBetter:!!c.lowerBetter,myValue:Number.isFinite(myValue)?myValue:null,myRank:null,myPoints:null,
-          aheadTeam:null,gapToAhead:null,pointsIfPassAhead:null,behindTeam:null,cushionToBehind:null,pointsAtRiskFromBehind:null};
+          aheadTeam:null,gapToAhead:null,normalizedGapToAhead:null,pointsIfPassAhead:null,behindTeam:null,cushionToBehind:null,normalizedCushionToBehind:null,pointsAtRiskFromBehind:null};
       const sorted=entries.slice().sort((a,b)=>dir*(a.value-b.value));
       const myIdx=sorted.findIndex(e=>e.id===mine.id);
       let ahead=null,behind=null;
@@ -29,32 +31,47 @@
       for(let i=myIdx+1;i<sorted.length;i++){if(Math.abs(sorted[i].value-myValue)>EPS){behind=sorted[i];break;}}
       const aheadTeam=ahead&&standings.find(t=>t.id===ahead.id);
       const behindTeam=behind&&standings.find(t=>t.id===behind.id);
+      const vals=entries.map(e=>e.value);
+      const m=vals.reduce((s,v)=>s+v,0)/vals.length;
+      const sd=vals.length>1?Math.sqrt(vals.reduce((s,x)=>s+(x-m)*(x-m),0)/(vals.length-1)):0;
+      const fmt=isRatioCat(c)?round4:round2;
+      const rawGap=ahead?Math.abs(ahead.value-myValue):null;
+      const rawCushion=behind?Math.abs(myValue-behind.value):null;
       return {
         key:c.key,label:c.label,lowerBetter:!!c.lowerBetter,
         myValue,myRank:mine.categoryRanks[c.key]??null,myPoints:mine.categoryPoints[c.key]??null,
         aheadTeam:ahead?{id:ahead.id,name:ahead.name,value:ahead.value}:null,
-        gapToAhead:ahead?round2(Math.abs(ahead.value-myValue)):null,
+        gapToAhead:rawGap!=null?fmt(rawGap):null,
+        normalizedGapToAhead:rawGap!=null&&sd>EPS?round4(rawGap/sd):null,
         pointsIfPassAhead:ahead&&aheadTeam?round2(aheadTeam.categoryPoints[c.key]-mine.categoryPoints[c.key]):null,
         behindTeam:behind?{id:behind.id,name:behind.name,value:behind.value}:null,
-        cushionToBehind:behind?round2(Math.abs(myValue-behind.value)):null,
+        cushionToBehind:rawCushion!=null?fmt(rawCushion):null,
+        normalizedCushionToBehind:rawCushion!=null&&sd>EPS?round4(rawCushion/sd):null,
         pointsAtRiskFromBehind:behind&&behindTeam?round2(mine.categoryPoints[c.key]-behindTeam.categoryPoints[c.key]):null,
       };
     });
     return {teamId:mine.id,teamName:mine.name,gaps};
   }
 
-  // The n categories with the smallest real gap to the team ahead -- the
-  // closest, most actionable opportunities to gain a standings point.
+  // The n categories with the smallest scale-normalized gap to the team ahead
+  // (in league standard deviations) so ratio stats like FG%/FT% (0.01) do not
+  // artificially drown out razor-thin counting races like 7 steals or 18 boards.
   function closestOpportunities(gapsResult,n=3){
     if(!gapsResult)return [];
-    return gapsResult.gaps.filter(g=>g.gapToAhead!=null).sort((a,b)=>a.gapToAhead-b.gapToAhead).slice(0,n);
+    return gapsResult.gaps
+      .filter(g=>g.gapToAhead!=null)
+      .sort((a,b)=>(a.normalizedGapToAhead??a.gapToAhead)-(b.normalizedGapToAhead??b.gapToAhead)||a.gapToAhead-b.gapToAhead)
+      .slice(0,n);
   }
 
-  // The n categories with the smallest cushion before the team behind catches
-  // up -- the most at-risk standings points.
+  // The n categories with the smallest scale-normalized cushion before the team
+  // behind catches up -- the most at-risk standings points across units.
   function mostAtRisk(gapsResult,n=3){
     if(!gapsResult)return [];
-    return gapsResult.gaps.filter(g=>g.cushionToBehind!=null).sort((a,b)=>a.cushionToBehind-b.cushionToBehind).slice(0,n);
+    return gapsResult.gaps
+      .filter(g=>g.cushionToBehind!=null)
+      .sort((a,b)=>(a.normalizedCushionToBehind??a.cushionToBehind)-(b.normalizedCushionToBehind??b.cushionToBehind)||a.cushionToBehind-b.cushionToBehind)
+      .slice(0,n);
   }
 
   root.CategoryGaps={categoryGaps,closestOpportunities,mostAtRisk};
