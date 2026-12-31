@@ -36,9 +36,10 @@ final class AppState {
     var isLoadingPush = false
     var pushError: String?
 
-    // MARK: - Today / Briefing State
+    // MARK: - Today / Briefing & Injury Watch State
     var briefing: DailyBriefingResponse?
     var savedBriefings: [SavedBriefingEntry] = []
+    var injuryLog: InjuryLogResponse?
     var selectedBriefingDate: String = "live"
     var isLoadingBriefing = false
     var briefingError: String?
@@ -55,8 +56,19 @@ final class AppState {
     // MARK: - Opinions State
     var opinionsSport: String = "nba"
     var opinions: [PlayerOpinion] = []
+    var opinionSearchText: String = ""
     var isLoadingOpinions = false
     var opinionsError: String?
+
+    var filteredOpinions: [PlayerOpinion] {
+        let q = opinionSearchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return opinions }
+        return opinions.filter {
+            $0.player.lowercased().contains(q)
+                || $0.reasoning.lowercased().contains(q)
+                || $0.stance.lowercased().contains(q)
+        }
+    }
 
     init(auth: AuthManager = AuthManager(), cache: LocalCache = LocalCache()) {
         self.auth = auth
@@ -118,6 +130,7 @@ final class AppState {
         if auth.isDemoMode {
             briefing = SampleData.dailyBriefing
             savedBriefings = SampleData.savedBriefings
+            injuryLog = SampleData.sampleInjuryLog
             coverageSummary = SampleData.coverageSummary
             opinions = SampleData.sampleOpinions.filter { $0.sport == opinionsSport }
             briefingError = nil
@@ -130,6 +143,7 @@ final class AppState {
             group.addTask { await self.loadBriefing(date: self.selectedBriefingDate) }
             group.addTask { await self.loadCoverage() }
             group.addTask { await self.loadSavedBriefingsIndex() }
+            group.addTask { await self.loadInjuryLog() }
         }
     }
 
@@ -164,6 +178,19 @@ final class AppState {
         }
         if let res = try? await api.fetchSavedBriefingsIndex() {
             savedBriefings = res.entries
+        }
+    }
+
+    func loadInjuryLog() async {
+        if auth.isDemoMode {
+            injuryLog = SampleData.sampleInjuryLog
+            return
+        }
+        if let res = try? await api.fetchInjuryLog() {
+            injuryLog = res
+            cache.save(res, key: "injury_log")
+        } else if injuryLog == nil, let cached = cache.load(InjuryLogResponse.self, key: "injury_log") {
+            injuryLog = cached.payload
         }
     }
 
@@ -365,8 +392,21 @@ final class AppState {
 
     func addOpinion(_ draft: OpinionDraft) async throws {
         if auth.isDemoMode {
+            let key = "\(draft.player.lowercased())::\(draft.scope)::\(draft.teamContext)"
+            let prev = opinions.first(where: { $0.key == key })
+            let historyEntry: [OpinionHistoryEntry] = prev.map {
+                [OpinionHistoryEntry(
+                    version: $0.version,
+                    stance: $0.stance,
+                    confidence: $0.confidence,
+                    reasoning: $0.reasoning,
+                    excluded: $0.excluded,
+                    updatedAt: $0.updatedAt,
+                    source: $0.source
+                )] + $0.history
+            } ?? []
             let created = PlayerOpinion(
-                key: "\(draft.player.lowercased())::\(draft.scope)::\(draft.teamContext)",
+                key: key,
                 player: draft.player,
                 sport: draft.sport,
                 scope: draft.scope,
@@ -375,11 +415,13 @@ final class AppState {
                 confidence: draft.confidence,
                 reasoning: draft.reasoning,
                 excluded: draft.excluded || draft.stance == "exclude",
-                version: 1,
+                version: (prev?.version ?? 0) + 1,
                 updatedAt: Date().timeIntervalSince1970 * 1000.0,
-                createdAt: Date().timeIntervalSince1970 * 1000.0,
-                source: "ios-preview"
+                createdAt: prev?.createdAt ?? Date().timeIntervalSince1970 * 1000.0,
+                source: "ios-preview",
+                history: historyEntry
             )
+            opinions.removeAll { $0.key == key }
             opinions.insert(created, at: 0)
             return
         }
@@ -407,8 +449,10 @@ final class AppState {
         cache.clearAll()
         briefing = nil
         savedBriefings = []
+        injuryLog = nil
         coverageSummary = nil
         opinions = []
+        opinionSearchText = ""
         pushPreview = nil
         cachedBriefingSavedAt = nil
         cachedCoverageSavedAt = nil

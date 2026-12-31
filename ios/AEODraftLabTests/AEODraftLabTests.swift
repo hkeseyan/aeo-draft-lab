@@ -324,4 +324,108 @@ final class AEODraftLabTests: XCTestCase {
         XCTAssertEqual(cfg.hourPt, 8)
         XCTAssertEqual(cfg.emailConfigured, true)
     }
+
+    func testKeeperCostsOnPendingTradesDecoding() throws {
+        let json = """
+        {
+          "source": "Yahoo Fantasy Sports API",
+          "verifiedLiveYahoo": true,
+          "keeper": {
+            "costType": "dollar",
+            "maxKeepers": 4,
+            "season": "2026",
+            "notes": ["Check 3-season keeper limit by hand."]
+          },
+          "count": 1,
+          "offers": [
+            {
+              "transactionKey": "478.l.69840.pt.99",
+              "status": "proposed",
+              "direction": "incoming",
+              "partnerTeamName": "Sunny",
+              "proposedAt": "2026-12-30T10:00:00.000Z",
+              "note": "",
+              "giving": [
+                {
+                  "key": "478.p.100",
+                  "name": "Player A",
+                  "position": "SG",
+                  "keeper": { "cost": 12, "canKeep": true, "yearsKept": 1, "why": "drafted $11", "label": "keep $12" }
+                }
+              ],
+              "receiving": [
+                {
+                  "key": "478.p.200",
+                  "name": "Player B",
+                  "position": "C",
+                  "keeper": { "cost": null, "canKeep": false, "yearsKept": 3, "why": "max keeper years", "label": "can't keep: max keeper years" }
+                }
+              ],
+              "containsDraftPicks": false,
+              "complete": true
+            }
+          ]
+        }
+        """
+        let decoded = try JSONDecoder().decode(PendingYahooTradesResponse.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded.keeper?.costType, "dollar")
+        XCTAssertEqual(decoded.keeper?.notes.first, "Check 3-season keeper limit by hand.")
+        let givingKeeper = try XCTUnwrap(decoded.offers.first?.giving.first?.keeper)
+        XCTAssertTrue(givingKeeper.canKeep)
+        XCTAssertEqual(givingKeeper.label, "keep $12")
+        let recKeeper = try XCTUnwrap(decoded.offers.first?.receiving.first?.keeper)
+        XCTAssertFalse(recKeeper.canKeep)
+        XCTAssertEqual(recKeeper.label, "can't keep: max keeper years")
+    }
+
+    func testInjuryLogFilteringAndSeverityClassification() throws {
+        let nowMs = 1_798_600_000_000.0
+        let json = """
+        {
+          "lastCheckAt": \(nowMs),
+          "checks": 20,
+          "changes": [
+            { "sport": "nba", "player": "Stephen Curry", "team": "GSW", "from": "Q", "to": "O", "toNote": "Knee", "seenAt": \(nowMs - 1_000_000) },
+            { "sport": "nba", "player": "Tari Eason", "team": "HOU", "from": "O", "to": "", "seenAt": \(nowMs - 2_000_000) },
+            { "sport": "nba", "player": "Note Only", "team": "BOS", "from": "Q", "to": "Q", "toNote": "Updated note", "seenAt": \(nowMs - 500_000) },
+            { "sport": "nhl", "player": "Old Change", "team": "TOR", "from": "", "to": "IR", "seenAt": \(nowMs - 30 * 3_600_000) }
+          ]
+        }
+        """
+        let log = try JSONDecoder().decode(InjuryLogResponse.self, from: Data(json.utf8))
+        let recent = log.recentChanges(withinHours: 24, nowMs: nowMs)
+        // Filters out note-only (Q -> Q) and stale (>24h) entries.
+        XCTAssertEqual(recent.map(\.player), ["Stephen Curry", "Tari Eason"])
+        XCTAssertEqual(recent[0].severity, .ruledOut)
+        XCTAssertEqual(recent[0].fromDisplay, "Q")
+        XCTAssertEqual(recent[0].toDisplay, "O")
+        XCTAssertEqual(recent[1].severity, .cleared)
+        XCTAssertEqual(recent[1].toDisplay, "Healthy")
+    }
+
+    func testOpinionVersionHistoryDecoding() throws {
+        let json = """
+        {
+          "key": "stephen curry::redraft::general",
+          "player": "Stephen Curry",
+          "sport": "nba",
+          "scope": "redraft",
+          "teamContext": "general",
+          "stance": "like",
+          "confidence": "high",
+          "reasoning": "Updated reasoning",
+          "excluded": false,
+          "version": 2,
+          "updatedAt": 1798600000000,
+          "history": [
+            { "version": 1, "stance": "neutral", "confidence": "medium", "reasoning": "Initial take", "updatedAt": 1798500000000 }
+          ]
+        }
+        """
+        let op = try JSONDecoder().decode(PlayerOpinion.self, from: Data(json.utf8))
+        XCTAssertEqual(op.version, 2)
+        XCTAssertEqual(op.history.count, 1)
+        XCTAssertEqual(op.history.first?.version, 1)
+        XCTAssertEqual(op.history.first?.reasoning, "Initial take")
+    }
 }
