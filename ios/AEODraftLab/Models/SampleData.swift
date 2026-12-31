@@ -18,6 +18,7 @@ enum SampleData {
             lastSuccessfulReadAt: twelveMinAgoMs,
             lastTransactionScanAt: twelveMinAgoMs,
             lineupHorizonChecked: LineupHorizon(days: 3, dates: ["2026-12-29", "2026-12-30", "2026-12-31"], complete: true),
+            lineupMode: LineupModeConfig(ignoreIdleSwaps: false, efficiencyMode: false, intentionalBench: ["Jayson Tatum"], note: "Resting return-to-play ramp"),
             irStatus: IRStatusSummary(result: "clear", openCount: 0, unverifiedCount: 0, checkedAt: twelveMinAgoMs),
             settings: CoverageSettingsSummary(
                 checkedAt: twelveMinAgoMs,
@@ -167,6 +168,7 @@ enum SampleData {
             lastSuccessfulReadAt: twelveMinAgoMs,
             lastTransactionScanAt: twelveMinAgoMs,
             lineupHorizonChecked: LineupHorizon(days: 3, dates: ["2026-12-29", "2026-12-30", "2026-12-31"], complete: true),
+            lineupMode: LineupModeConfig(ignoreIdleSwaps: false, efficiencyMode: false, intentionalBench: ["Jayson Tatum"], note: "Resting return-to-play ramp"),
             irStatus: IRStatusSummary(result: "clear", openCount: 0, unverifiedCount: 0, checkedAt: twelveMinAgoMs),
             transactions: CoverageTransactionsSummary(
                 scannedAt: twelveMinAgoMs,
@@ -190,6 +192,7 @@ enum SampleData {
             lastSuccessfulReadAt: twelveMinAgoMs,
             lastTransactionScanAt: twelveMinAgoMs,
             lineupHorizonChecked: LineupHorizon(days: 3, dates: ["2026-12-29", "2026-12-30", "2026-12-31"], complete: true),
+            lineupMode: LineupModeConfig(ignoreIdleSwaps: true, efficiencyMode: false, intentionalBench: [], note: "Games-cap roto guard"),
             settings: CoverageSettingsSummary(
                 checkedAt: twelveMinAgoMs,
                 ilSlots: [.init(position: "IL", count: 2)],
@@ -284,20 +287,14 @@ enum SampleData {
             ],
             actionItems: [
                 BriefingActionItem(
-                    leagueId: "yahoo-exhibit-10",
-                    leagueName: "Exhibit 10",
-                    sport: "nba",
-                    status: .actionRequired,
-                    code: "idle_starter_with_playing_bench",
-                    message: "2026-12-29: 2 playing bench player(s) (Jayson Tatum (BOS), Derik Queen (NOP)) can replace idle starter(s): F Cameron Johnson (DEN), C Donovan Clingan (POR).",
-                    sourceSyncedAt: twelveMinAgoMs
-                ),
-                BriefingActionItem(
                     leagueId: "fantastic-auction",
                     leagueName: "Fantastic Keeper Auction",
                     sport: "nfl",
                     status: .actionRequired,
                     code: "injured_starter_with_replacement",
+                    date: "2026-12-29",
+                    urgencyTier: 0,
+                    urgencyLabel: "TODAY",
                     message: "2026-12-29: Chris Olave (O) is starting at FLEX while healthy bench option(s) play (Tee Higgins, Jauan Jennings).",
                     sourceSyncedAt: twelveMinAgoMs
                 ),
@@ -307,7 +304,22 @@ enum SampleData {
                     sport: "nfl",
                     status: .actionRequired,
                     code: "commissioner_settings_changed",
+                    date: nil,
+                    urgencyTier: 0,
+                    urgencyLabel: "NOW",
                     message: "League setting changed (rules.waiver_time): \"2\" -> \"1\"",
+                    sourceSyncedAt: twelveMinAgoMs
+                ),
+                BriefingActionItem(
+                    leagueId: "yahoo-exhibit-10",
+                    leagueName: "Exhibit 10",
+                    sport: "nba",
+                    status: .actionRequired,
+                    code: "idle_starter_with_playing_bench",
+                    date: "2026-12-30",
+                    urgencyTier: 1,
+                    urgencyLabel: "TOMORROW",
+                    message: "2026-12-30: 2 playing bench player(s) (Jayson Tatum (BOS), Derik Queen (NOP)) can replace idle starter(s): F Cameron Johnson (DEN), C Donovan Clingan (POR).",
                     sourceSyncedAt: twelveMinAgoMs
                 ),
             ],
@@ -414,4 +426,110 @@ enum SampleData {
             source: "user"
         ),
     ]
+
+    static func sampleRoster(for leagueId: String) -> [RosterPlayerRow] {
+        switch leagueId {
+        case "fantastic-auction":
+            return [
+                RosterPlayerRow(playerKey: "p1", name: "Josh Allen", pos: "QB", team: "BUF", rosterSlot: "QB"),
+                RosterPlayerRow(playerKey: "p2", name: "Saquon Barkley", pos: "RB", team: "PHI", rosterSlot: "RB"),
+                RosterPlayerRow(playerKey: "p3", name: "Chris Olave", pos: "WR", team: "NO", rosterSlot: "FLEX", injuryStatus: "O"),
+                RosterPlayerRow(playerKey: "p4", name: "Tee Higgins", pos: "WR", team: "CIN", rosterSlot: "BN"),
+                RosterPlayerRow(playerKey: "p5", name: "Jauan Jennings", pos: "WR", team: "SF", rosterSlot: "BN"),
+                RosterPlayerRow(playerKey: "p6", name: "Rashee Rice", pos: "WR", team: "KC", rosterSlot: "IR", injuryStatus: "IR"),
+            ]
+        default:
+            return [
+                RosterPlayerRow(playerKey: "b1", name: "Stephen Curry", pos: "PG", team: "GSW", rosterSlot: "PG", injuryStatus: "Q"),
+                RosterPlayerRow(playerKey: "b2", name: "Cameron Johnson", pos: "SF/PF", team: "DEN", rosterSlot: "F"),
+                RosterPlayerRow(playerKey: "b3", name: "Donovan Clingan", pos: "C", team: "POR", rosterSlot: "C"),
+                RosterPlayerRow(playerKey: "b4", name: "Jayson Tatum", pos: "SF/PF", team: "BOS", rosterSlot: "BN"),
+                RosterPlayerRow(playerKey: "b5", name: "Derik Queen", pos: "PF/C", team: "NOP", rosterSlot: "BN"),
+                RosterPlayerRow(playerKey: "b6", name: "Tari Eason", pos: "SF/PF", team: "HOU", rosterSlot: "IL+", injuryStatus: "O"),
+            ]
+        }
+    }
+
+    static func samplePendingTrades(for leagueId: String) -> PendingYahooTradesResponse {
+        if leagueId == "yahoo-exhibit-10" {
+            return PendingYahooTradesResponse(
+                source: "Sample Preview",
+                verifiedLiveYahoo: false,
+                fetchedAt: ISO8601DateFormatter().string(from: Date()),
+                leagueKey: "478.l.69840",
+                leagueName: "Exhibit 10",
+                count: 1,
+                offers: [
+                    PendingTradeOffer(
+                        transactionKey: "478.l.69840.pt.12",
+                        status: "proposed",
+                        direction: "incoming",
+                        partnerTeamName: "Sunny's Squad",
+                        proposedAt: ISO8601DateFormatter().string(from: Date().addingTimeInterval(-3600)),
+                        note: "Need 3PM, offering big-man stocks.",
+                        giving: [PendingTradePlayer(key: "p1", name: "Cameron Johnson", position: "SF,PF")],
+                        receiving: [PendingTradePlayer(key: "p2", name: "Walker Kessler", position: "C")],
+                        containsDraftPicks: false,
+                        complete: true
+                    ),
+                ]
+            )
+        }
+        return PendingYahooTradesResponse(
+            source: "Sample Preview",
+            verifiedLiveYahoo: false,
+            fetchedAt: ISO8601DateFormatter().string(from: Date()),
+            leagueKey: nil,
+            leagueName: leagueId,
+            count: 0,
+            offers: []
+        )
+    }
+
+    static var samplePushPreview: MobilePushPreviewResponse {
+        MobilePushPreviewResponse(
+            ok: true,
+            dryRun: true,
+            apnsConfigured: false,
+            inQuietHours: false,
+            deferredForQuietHours: false,
+            registeredDevices: 0,
+            readyToSend: 2,
+            sentCount: 0,
+            alreadySentCount: 0,
+            suppressedCount: 2,
+            suppressedReasons: [
+                SuppressedReasonCount(reason: "advisory:idle_starter_with_playing_bench", count: 1),
+                SuppressedReasonCount(reason: "advisory:stuck_ir_context", count: 1),
+            ],
+            notifications: [
+                MobilePushNotificationPreview(
+                    fingerprint: "demo-fp-1",
+                    leagueId: "fantastic-auction",
+                    leagueName: "Fantastic Keeper Auction",
+                    sport: "nfl",
+                    category: "out_starter",
+                    urgencyLabel: "TODAY",
+                    interruptionLevel: "time-sensitive",
+                    title: "Fantastic Keeper Auction (NFL · TODAY)",
+                    body: "[TODAY] Chris Olave (O) is starting at FLEX while Tee Higgins plays (+1 more)",
+                    deepLink: "aeodraftlab://league/fantastic-auction",
+                    itemCount: 2
+                ),
+                MobilePushNotificationPreview(
+                    fingerprint: "demo-fp-2",
+                    leagueId: "yahoo-exhibit-10",
+                    leagueName: "Exhibit 10",
+                    sport: "nba",
+                    category: "idle_swap",
+                    urgencyLabel: "TOMORROW",
+                    interruptionLevel: "active",
+                    title: "Exhibit 10 (NBA · TOMORROW)",
+                    body: "[TOMORROW] 2 playing bench player(s) (Jayson Tatum, Derik Queen) can replace idle starters.",
+                    deepLink: "aeodraftlab://league/yahoo-exhibit-10",
+                    itemCount: 1
+                ),
+            ]
+        )
+    }
 }

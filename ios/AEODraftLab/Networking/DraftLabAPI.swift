@@ -70,16 +70,28 @@ final class DraftLabAPI {
         )
     }
 
-    func saveLineupMode(leagueId: String, efficiencyMode: Bool, ignoreIdleSwaps: Bool, note: String) async throws -> LineupModeResponse {
+    func saveLineupMode(
+        leagueId: String,
+        efficiencyMode: Bool,
+        ignoreIdleSwaps: Bool,
+        intentionalBench: [String],
+        note: String
+    ) async throws -> LineupModeResponse {
         struct Payload: Encodable {
             let efficiencyMode: Bool
             let ignoreIdleSwaps: Bool
+            let intentionalBench: [String]
             let note: String
         }
         return try await post(
             path: "/api/inseason/coverage/lineup-mode",
             query: [URLQueryItem(name: "league", value: leagueId)],
-            body: Payload(efficiencyMode: efficiencyMode, ignoreIdleSwaps: ignoreIdleSwaps, note: note)
+            body: Payload(
+                efficiencyMode: efficiencyMode,
+                ignoreIdleSwaps: ignoreIdleSwaps,
+                intentionalBench: intentionalBench,
+                note: note
+            )
         )
     }
 
@@ -141,6 +153,63 @@ final class DraftLabAPI {
                 URLQueryItem(name: "league", value: leagueId),
                 URLQueryItem(name: "topN", value: String(topN)),
             ]
+        )
+    }
+
+    func fetchPendingYahooTrades(leagueId: String) async throws -> PendingYahooTradesResponse {
+        try await get(
+            path: "/api/yahoo/pending-trades",
+            query: [URLQueryItem(name: "league", value: leagueId)]
+        )
+    }
+
+    // MARK: - Mobile Push Preferences, Dry-Run Preview & APNs Devices
+
+    func fetchPushPrefs() async throws -> MobilePushPrefsResponse {
+        try await get(path: "/api/mobile/push/prefs")
+    }
+
+    func savePushPrefs(_ prefs: MobilePushPrefs) async throws -> MobilePushPrefsResponse {
+        try await send(
+            method: "PUT",
+            path: "/api/mobile/push/prefs",
+            query: [],
+            bodyData: try encoder.encode(prefs),
+            allowRefreshRetry: true
+        )
+    }
+
+    func fetchPushPreview(includeSent: Bool = false) async throws -> MobilePushPreviewResponse {
+        try await get(
+            path: "/api/mobile/push/preview",
+            query: includeSent ? [URLQueryItem(name: "includeSent", value: "1")] : []
+        )
+    }
+
+    func registerDeviceToken(
+        _ deviceToken: String,
+        environment: String,
+        deviceName: String
+    ) async throws -> MobileDeviceRegisterResponse {
+        struct Payload: Encodable {
+            let deviceToken: String
+            let environment: String
+            let deviceName: String
+        }
+        return try await post(
+            path: "/api/mobile/devices",
+            body: Payload(deviceToken: deviceToken, environment: environment, deviceName: deviceName)
+        )
+    }
+
+    func deleteDevice(tokenHash: String) async throws {
+        struct DeleteAck: Decodable { let ok: Bool }
+        let _: DeleteAck = try await send(
+            method: "DELETE",
+            path: "/api/mobile/devices/\(tokenHash)",
+            query: [],
+            bodyData: nil,
+            allowRefreshRetry: true
         )
     }
 

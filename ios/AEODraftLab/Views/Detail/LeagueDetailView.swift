@@ -1,24 +1,34 @@
 import SwiftUI
 
-/// Screen 3: League Detail & Tools — Action items, live check, admin controls, and contextual read-only tools.
+/// Screen 3: League Detail & Tools — Action items, live check, current roster preview,
+/// pending Yahoo trades, admin controls (Lineup Mode + Intentional Bench Holds + IL Rules),
+/// and contextual read-only tools.
 struct LeagueDetailView: View {
     @Environment(AppState.self) private var appState
     let leagueId: String
 
     @State private var detailEntry: CoverageLeagueEntry?
+    @State private var rosterRows: [RosterPlayerRow] = []
+    @State private var pendingTrades: PendingYahooTradesResponse?
+    @State private var pendingTradesLoading = false
+    @State private var pendingTradesNote: String?
+
     @State private var categoryGaps: CategoryGapsToolResponse?
     @State private var tradePartners: TradePartnersToolResponse?
     @State private var auctionReview: AuctionReviewToolResponse?
     @State private var toolsLoading = false
     @State private var toolsNote: String?
 
+    @State private var showRoster = false
     @State private var showControls = false
     @State private var showFalseNegativeSheet = false
     @State private var actionFeedback: String?
 
-    // Editable controls state
+    // Editable controls state (hydrated from entry.lineupMode & entry.settings)
     @State private var efficiencyMode = false
     @State private var ignoreIdleSwaps = false
+    @State private var intentionalBench: [String] = []
+    @State private var newBenchHoldInput = ""
     @State private var manualILStatuses: Set<String> = []
     @State private var manualILNote = ""
     @State private var isSavingControls = false
@@ -51,9 +61,19 @@ struct LeagueDetailView: View {
                             .background(RoundedRectangle(cornerRadius: 10).fill(DLTheme.safeBg.opacity(0.4)))
                         }
 
-                        // Action Items
+                        // Action Items (sorted by urgency TODAY / NOW / TOMORROW)
                         if !entry.issues.isEmpty {
                             issuesSection(entry)
+                        }
+
+                        // Pending Yahoo Trade Offers (Yahoo leagues only, strictly read-only)
+                        if entry.platform.lowercased() == "yahoo" {
+                            pendingTradesSection(entry)
+                        }
+
+                        // Current Roster Preview (with 1-tap Intentional Bench Hold toggle)
+                        if !rosterRows.isEmpty {
+                            rosterPreviewSection(entry)
                         }
 
                         // Advisories & Uncertainty
@@ -88,7 +108,7 @@ struct LeagueDetailView: View {
         }
         .task(id: leagueId) {
             syncEditableFieldsFromEntry()
-            await loadContextualToolsIfApplicable()
+            await loadSupplementaryData()
         }
     }
 
@@ -109,6 +129,26 @@ struct LeagueDetailView: View {
                 Text(entry.format)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(DLTheme.muted)
+            }
+
+            if let lm = entry.lineupMode,
+               lm.efficiencyMode || lm.ignoreIdleSwaps || !lm.intentionalBench.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        if lm.efficiencyMode {
+                            MetaTagPill(text: "Efficiency Mode", tint: DLTheme.accent)
+                        }
+                        if lm.ignoreIdleSwaps {
+                            MetaTagPill(text: "Games-Cap Guard", tint: DLTheme.warning)
+                        }
+                        if !lm.intentionalBench.isEmpty {
+                            MetaTagPill(
+                                text: "Bench Holds (\(lm.intentionalBench.count))",
+                                tint: DLTheme.positive
+                            )
+                        }
+                    }
+                }
             }
 
             // Key Telemetry Grid
@@ -132,6 +172,7 @@ struct LeagueDetailView: View {
                         if let updated = await appState.runLiveCheck(leagueId: entry.leagueId) {
                             detailEntry = updated
                             syncEditableFieldsFromEntry()
+                            await loadSupplementaryData()
                             showFeedback("Live check completed.")
                         }
                     }
@@ -203,21 +244,208 @@ struct LeagueDetailView: View {
     // MARK: - Action Items
 
     private func issuesSection(_ entry: CoverageLeagueEntry) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let sorted = entry.issues
+            .map { issue -> (CoverageIssue, Int, String) in
+                let u = ActionUrgencyHelper.urgency(dateString: issue.detail?.date, message: issue.message)
+                return (issue, u.tier, u.label)
+            }
+            .sorted { $0.1 < $1.1 }
+
+        return VStack(alignment: .leading, spacing: 10) {
             Label("Action Items (\(entry.issues.count))", systemImage: "exclamationmark.triangle.fill")
                 .font(.subheadline.weight(.bold))
                 .foregroundStyle(DLTheme.actionOrange)
 
-            ForEach(entry.issues) { issue in
+            ForEach(sorted, id: \.0.id) { item in
                 StructuredIssueRow(
-                    code: issue.code,
-                    badgeTitle: issue.badgeTitle,
-                    message: issue.message,
-                    detail: issue.detail
+                    code: item.0.code,
+                    badgeTitle: item.0.badgeTitle,
+                    message: item.0.message,
+                    detail: item.0.detail,
+                    urgencyTier: item.1,
+                    urgencyLabel: item.2
                 )
             }
         }
         .dlCard(borderColor: DLTheme.actionOrange.opacity(0.55))
+    }
+
+    // MARK: - Pending Yahoo Trades (Read-Only)
+
+    private func pendingTradesSection(_ entry: CoverageLeagueEntry) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Pending Yahoo Trades", systemImage: "arrow.triangle.2.circlepath")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(DLTheme.ink)
+                Spacer()
+                if pendingTradesLoading {
+                    ProgressView().controlSize(.small).tint(DLTheme.accent)
+                } else if let trades = pendingTrades {
+                    MetaTagPill(
+                        text: trades.count > 0 ? "\(trades.count) open" : "None",
+                        tint: trades.count > 0 ? DLTheme.accent : DLTheme.muted
+                    )
+                } else {
+                    Button("Check Live") {
+                        Task { await loadPendingYahooTrades() }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(DLTheme.accent)
+                }
+            }
+
+            if let trades = pendingTrades {
+                if trades.offers.isEmpty {
+                    Text("No open Yahoo trade offers right now.")
+                        .font(.caption)
+                        .foregroundStyle(DLTheme.muted)
+                } else {
+                    ForEach(trades.offers) { offer in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 6) {
+                                MetaTagPill(
+                                    text: offer.direction.uppercased(),
+                                    tint: offer.direction == "incoming" ? DLTheme.positive : DLTheme.accent
+                                )
+                                Text(offer.partnerTeamName)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(DLTheme.ink)
+                                Spacer()
+                                Text(offer.status.capitalized)
+                                    .font(.caption2)
+                                    .foregroundStyle(DLTheme.muted)
+                            }
+                            if !offer.receiving.isEmpty {
+                                Text("GET: " + offer.receiving.map(\.name).joined(separator: ", "))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(DLTheme.positive)
+                            }
+                            if !offer.giving.isEmpty {
+                                Text("GIVE: " + offer.giving.map(\.name).joined(separator: ", "))
+                                    .font(.caption)
+                                    .foregroundStyle(DLTheme.muted)
+                            }
+                            if offer.containsDraftPicks {
+                                Text("Includes draft picks — inspect full terms on Yahoo.")
+                                    .font(.caption2)
+                                    .foregroundStyle(DLTheme.warning)
+                            }
+                            if !offer.note.isEmpty {
+                                Text("“\(offer.note)”")
+                                    .font(.caption2.italic())
+                                    .foregroundStyle(DLTheme.muted)
+                            }
+                        }
+                        .padding(10)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(DLTheme.surfaceElevated))
+                    }
+                }
+            } else if let pendingTradesNote {
+                Text(pendingTradesNote)
+                    .font(.caption)
+                    .foregroundStyle(DLTheme.muted)
+            }
+        }
+        .dlCard()
+    }
+
+    // MARK: - Current Roster Preview
+
+    private func rosterPreviewSection(_ entry: CoverageLeagueEntry) -> some View {
+        let starters = rosterRows.filter { !$0.isBench && !$0.isReserve }
+        let bench = rosterRows.filter(\.isBench)
+        let reserve = rosterRows.filter(\.isReserve)
+
+        return DisclosureGroup(isExpanded: $showRoster) {
+            VStack(alignment: .leading, spacing: 12) {
+                if !starters.isEmpty {
+                    rosterGroup(title: "STARTERS (\(starters.count))", players: starters, allowBenchHold: false, entry: entry)
+                }
+                if !bench.isEmpty {
+                    rosterGroup(title: "BENCH (\(bench.count))", players: bench, allowBenchHold: true, entry: entry)
+                }
+                if !reserve.isEmpty {
+                    rosterGroup(title: "IR / IL (\(reserve.count))", players: reserve, allowBenchHold: false, entry: entry)
+                }
+            }
+            .padding(.top, 8)
+        } label: {
+            Label("Current Roster (\(rosterRows.count))", systemImage: "person.3.fill")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(DLTheme.ink)
+        }
+        .tint(DLTheme.muted)
+        .dlCard()
+    }
+
+    private func rosterGroup(title: String, players: [RosterPlayerRow], allowBenchHold: Bool, entry: CoverageLeagueEntry) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(DLTheme.muted)
+
+            ForEach(players) { player in
+                let isHeld = intentionalBench.contains { $0.caseInsensitiveCompare(player.name) == .orderedSame }
+                HStack(spacing: 8) {
+                    Text(player.rosterSlot.isEmpty ? "—" : player.rosterSlot)
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .frame(width: 40, alignment: .center)
+                        .padding(.vertical, 3)
+                        .background(RoundedRectangle(cornerRadius: 5).fill(DLTheme.surface))
+                        .foregroundStyle(DLTheme.muted)
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: 5) {
+                            Text(player.name)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(DLTheme.ink)
+                                .lineLimit(1)
+                            if !player.displayInjuryStatus.isEmpty {
+                                Text(player.displayInjuryStatus)
+                                    .font(.system(size: 9, weight: .heavy))
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Capsule().fill(injuryColor(player.displayInjuryStatus).opacity(0.22)))
+                                    .foregroundStyle(injuryColor(player.displayInjuryStatus))
+                            }
+                        }
+                        Text([player.pos, player.team].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.caption2)
+                            .foregroundStyle(DLTheme.muted)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    if allowBenchHold {
+                        Button {
+                            toggleBenchHold(playerName: player.name, leagueId: entry.leagueId)
+                        } label: {
+                            Text(isHeld ? "Held" : "Hold")
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(isHeld ? DLTheme.safeBg : DLTheme.surface))
+                                .overlay(Capsule().strokeBorder(isHeld ? DLTheme.positive : DLTheme.border, lineWidth: 1))
+                                .foregroundStyle(isHeld ? DLTheme.safeFg : DLTheme.muted)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isSavingControls)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 8).fill(DLTheme.surfaceElevated))
+            }
+        }
+    }
+
+    private func injuryColor(_ code: String) -> Color {
+        switch code {
+        case "O", "OUT", "INJ", "IR", "IL", "OFS", "SUSP": return DLTheme.danger
+        case "Q", "GTD", "DTD", "D": return DLTheme.warning
+        default: return DLTheme.muted
+        }
     }
 
     // MARK: - Advisories & Coverage Gaps
@@ -404,7 +632,7 @@ struct LeagueDetailView: View {
     private func controlsSection(_ entry: CoverageLeagueEntry) -> some View {
         DisclosureGroup(isExpanded: $showControls) {
             VStack(alignment: .leading, spacing: 14) {
-                // Lineup Mode
+                // Lineup Mode + Intentional Bench Holds
                 VStack(alignment: .leading, spacing: 8) {
                     Text("LINEUP AUDIT MODE")
                         .font(.caption2.weight(.bold))
@@ -417,20 +645,64 @@ struct LeagueDetailView: View {
                         .font(.caption)
                         .foregroundStyle(DLTheme.ink)
                         .tint(DLTheme.accent)
-                    Button {
-                        Task {
-                            isSavingControls = true
-                            let ok = await appState.saveLineupMode(
-                                leagueId: entry.leagueId,
-                                efficiencyMode: efficiencyMode,
-                                ignoreIdleSwaps: ignoreIdleSwaps,
-                                note: "Updated from iOS companion"
-                            )
-                            isSavingControls = false
-                            if ok { showFeedback("Lineup mode saved.") }
+
+                    Text("INTENTIONAL BENCH HOLDS")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(DLTheme.muted)
+                        .padding(.top, 4)
+
+                    if !intentionalBench.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(intentionalBench, id: \.self) { name in
+                                    HStack(spacing: 4) {
+                                        Text(name)
+                                            .font(.caption2.weight(.semibold))
+                                        Button {
+                                            intentionalBench.removeAll { $0 == name }
+                                        } label: {
+                                            Image(systemName: "xmark.circle.fill")
+                                                .font(.caption2)
+                                        }
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Capsule().fill(DLTheme.safeBg.opacity(0.65)))
+                                    .foregroundStyle(DLTheme.safeFg)
+                                }
+                            }
                         }
+                    } else {
+                        Text("None set. Players listed here won't trigger idle bench swap alerts.")
+                            .font(.caption2)
+                            .foregroundStyle(DLTheme.muted)
+                    }
+
+                    HStack(spacing: 6) {
+                        TextField("Add player name to hold on BN", text: $newBenchHoldInput)
+                            .font(.caption)
+                            .padding(8)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(DLTheme.surfaceElevated))
+                            .foregroundStyle(DLTheme.ink)
+                        Button("Add") {
+                            let clean = newBenchHoldInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !clean.isEmpty,
+                               !intentionalBench.contains(where: { $0.caseInsensitiveCompare(clean) == .orderedSame }) {
+                                intentionalBench.append(clean)
+                            }
+                            newBenchHoldInput = ""
+                        }
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(DLTheme.surfaceElevated))
+                        .foregroundStyle(DLTheme.accent)
+                    }
+
+                    Button {
+                        Task { await persistLineupMode(leagueId: entry.leagueId) }
                     } label: {
-                        Text("Save Lineup Mode")
+                        Text("Save Lineup Mode & Holds")
                             .font(.caption.weight(.semibold))
                             .padding(.horizontal, 12)
                             .padding(.vertical, 7)
@@ -533,7 +805,15 @@ struct LeagueDetailView: View {
 
     private func syncEditableFieldsFromEntry() {
         guard let entry else { return }
-        ignoreIdleSwaps = entry.isRoto
+        if let lm = entry.lineupMode {
+            efficiencyMode = lm.efficiencyMode
+            ignoreIdleSwaps = lm.ignoreIdleSwaps
+            intentionalBench = lm.intentionalBench
+        } else {
+            efficiencyMode = false
+            ignoreIdleSwaps = entry.isRoto
+            intentionalBench = []
+        }
         if let raw = entry.settings?.manualIlEligibleStatuses {
             let tokens = raw
                 .uppercased()
@@ -544,18 +824,47 @@ struct LeagueDetailView: View {
         manualILNote = entry.settings?.manualIlNote ?? ""
     }
 
+    private func toggleBenchHold(playerName: String, leagueId: String) {
+        if let idx = intentionalBench.firstIndex(where: { $0.caseInsensitiveCompare(playerName) == .orderedSame }) {
+            intentionalBench.remove(at: idx)
+        } else {
+            intentionalBench.append(playerName)
+        }
+        Task { await persistLineupMode(leagueId: leagueId) }
+    }
+
+    private func persistLineupMode(leagueId: String) async {
+        isSavingControls = true
+        let updated = await appState.saveLineupMode(
+            leagueId: leagueId,
+            efficiencyMode: efficiencyMode,
+            ignoreIdleSwaps: ignoreIdleSwaps,
+            intentionalBench: intentionalBench,
+            note: "Updated from iOS companion"
+        )
+        isSavingControls = false
+        if let updated {
+            detailEntry = updated
+            syncEditableFieldsFromEntry()
+            showFeedback("Saved lineup mode & bench holds.")
+        }
+    }
+
     private func refreshDetail() async {
         await appState.loadCoverage()
         detailEntry = appState.league(for: leagueId)
         syncEditableFieldsFromEntry()
-        await loadContextualToolsIfApplicable()
+        await loadSupplementaryData()
     }
 
-    private func loadContextualToolsIfApplicable() async {
+    private func loadSupplementaryData() async {
         guard let entry else { return }
-        guard entry.isRoto || entry.isAuction else { return }
 
         if appState.auth.isDemoMode {
+            rosterRows = SampleData.sampleRoster(for: leagueId)
+            if entry.platform.lowercased() == "yahoo" {
+                pendingTrades = SampleData.samplePendingTrades(for: leagueId)
+            }
             if entry.isRoto {
                 categoryGaps = SampleData.sampleCategoryGaps
                 tradePartners = SampleData.sampleTradePartners
@@ -563,22 +872,49 @@ struct LeagueDetailView: View {
             return
         }
 
-        toolsLoading = true
-        toolsNote = nil
-        defer { toolsLoading = false }
-
-        if entry.isRoto && (entry.sport.lowercased() == "nba" || entry.sport.lowercased() == "nhl") {
-            categoryGaps = try? await appState.api.fetchCategoryGaps(leagueId: leagueId)
-            tradePartners = try? await appState.api.fetchTradePartners(leagueId: leagueId)
-            if categoryGaps == nil && tradePartners == nil {
-                toolsNote = "No cached Yahoo roto standings yet for this league."
+        // Load cached snapshot roster (zero Yahoo API calls, read-only KV).
+        if let snap = try? await appState.api.fetchLeagueSnapshot(leagueId: leagueId) {
+            rosterRows = snap.data.snapshot?.roster ?? []
+            if let cov = snap.data.coverage {
+                detailEntry = cov
+                syncEditableFieldsFromEntry()
             }
         }
-        if entry.isAuction {
-            auctionReview = try? await appState.api.fetchAuctionReview(leagueId: leagueId)
-            if auctionReview == nil && categoryGaps == nil {
-                toolsNote = "No cached auction review available yet."
+
+        // Load contextual roto/auction analysis tools.
+        if entry.isRoto || entry.isAuction {
+            toolsLoading = true
+            toolsNote = nil
+            defer { toolsLoading = false }
+
+            if entry.isRoto && (entry.sport.lowercased() == "nba" || entry.sport.lowercased() == "nhl") {
+                categoryGaps = try? await appState.api.fetchCategoryGaps(leagueId: leagueId)
+                tradePartners = try? await appState.api.fetchTradePartners(leagueId: leagueId)
+                if categoryGaps == nil && tradePartners == nil {
+                    toolsNote = "No cached Yahoo roto standings yet for this league."
+                }
             }
+            if entry.isAuction {
+                auctionReview = try? await appState.api.fetchAuctionReview(leagueId: leagueId)
+                if auctionReview == nil && categoryGaps == nil {
+                    toolsNote = "No cached auction review available yet."
+                }
+            }
+        }
+    }
+
+    private func loadPendingYahooTrades() async {
+        if appState.auth.isDemoMode {
+            pendingTrades = SampleData.samplePendingTrades(for: leagueId)
+            return
+        }
+        pendingTradesLoading = true
+        pendingTradesNote = nil
+        defer { pendingTradesLoading = false }
+        do {
+            pendingTrades = try await appState.api.fetchPendingYahooTrades(leagueId: leagueId)
+        } catch {
+            pendingTradesNote = error.localizedDescription
         }
     }
 

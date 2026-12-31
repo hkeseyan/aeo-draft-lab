@@ -17,9 +17,26 @@ struct LeagueSnapshotToolResponse: Codable, Sendable {
     struct LeagueSnapshotData: Codable, Sendable {
         let profile: LeagueSafeProfile
         let coverage: CoverageLeagueEntry?
+        let snapshot: LeagueSnapshotPayload?
         let hasRotoCurrent: Bool?
         let rotoCurrentFetchedAt: Double?
         let auctionResultsCount: Int?
+    }
+
+    struct LeagueSnapshotPayload: Codable, Sendable {
+        let syncedAt: Double?
+        let roster: [RosterPlayerRow]
+
+        init(syncedAt: Double? = nil, roster: [RosterPlayerRow] = []) {
+            self.syncedAt = syncedAt
+            self.roster = roster
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            syncedAt = try c.decodeIfPresent(Double.self, forKey: .syncedAt)
+            roster = try c.decodeIfPresent([RosterPlayerRow].self, forKey: .roster) ?? []
+        }
     }
 
     struct LeagueSafeProfile: Codable, Sendable {
@@ -35,6 +52,112 @@ struct LeagueSnapshotToolResponse: Codable, Sendable {
         let lineupPeriod: String?
         let seasonEndDate: String?
     }
+}
+
+struct RosterPlayerRow: Codable, Sendable, Identifiable, Hashable {
+    var id: String { "\(playerKey ?? name)|\(rosterSlot)" }
+    let playerKey: String?
+    let name: String
+    let pos: String
+    let team: String
+    let rosterSlot: String
+    let injuryStatus: String
+    let status: String
+    let byeWeek: String?
+
+    enum CodingKeys: String, CodingKey {
+        case playerKey = "player_key"
+        case name, pos, team, status
+        case rosterSlot = "roster_slot"
+        case injuryStatus = "injury_status"
+        case byeWeek = "bye_week"
+    }
+
+    init(
+        playerKey: String? = nil,
+        name: String,
+        pos: String = "",
+        team: String = "",
+        rosterSlot: String = "",
+        injuryStatus: String = "",
+        status: String = "",
+        byeWeek: String? = nil
+    ) {
+        self.playerKey = playerKey
+        self.name = name
+        self.pos = pos
+        self.team = team
+        self.rosterSlot = rosterSlot
+        self.injuryStatus = injuryStatus
+        self.status = status
+        self.byeWeek = byeWeek
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        playerKey = try c.decodeIfPresent(String.self, forKey: .playerKey)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        pos = try c.decodeIfPresent(String.self, forKey: .pos) ?? ""
+        team = try c.decodeIfPresent(String.self, forKey: .team) ?? ""
+        rosterSlot = try c.decodeIfPresent(String.self, forKey: .rosterSlot) ?? ""
+        injuryStatus = try c.decodeIfPresent(String.self, forKey: .injuryStatus) ?? ""
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? ""
+        if let s = try? c.decodeIfPresent(String.self, forKey: .byeWeek) {
+            byeWeek = s
+        } else if let n = try? c.decodeIfPresent(Int.self, forKey: .byeWeek) {
+            byeWeek = String(n)
+        } else {
+            byeWeek = nil
+        }
+    }
+
+    var displayInjuryStatus: String {
+        let raw = !injuryStatus.isEmpty ? injuryStatus : status
+        let upper = raw.trimmingCharacters(in: .whitespaces).uppercased()
+        if ["", "0", "1", "ACTIVE", "HEALTHY"].contains(upper) { return "" }
+        return upper
+    }
+
+    var isBench: Bool {
+        rosterSlot.uppercased() == "BN"
+    }
+
+    var isReserve: Bool {
+        let upper = rosterSlot.uppercased()
+        return ["IR", "IR+", "IL", "IL+", "LTIR", "NA", "TAXI"].contains(upper)
+    }
+}
+
+// MARK: - /api/yahoo/pending-trades
+struct PendingYahooTradesResponse: Codable, Sendable {
+    let source: String?
+    let verifiedLiveYahoo: Bool?
+    let fetchedAt: String?
+    let leagueKey: String?
+    let leagueName: String?
+    let count: Int
+    let offers: [PendingTradeOffer]
+}
+
+struct PendingTradeOffer: Codable, Sendable, Identifiable, Hashable {
+    var id: String { transactionKey }
+    let transactionKey: String
+    let status: String
+    let direction: String
+    let partnerTeamName: String
+    let proposedAt: String?
+    let note: String
+    let giving: [PendingTradePlayer]
+    let receiving: [PendingTradePlayer]
+    let containsDraftPicks: Bool
+    let complete: Bool
+}
+
+struct PendingTradePlayer: Codable, Sendable, Identifiable, Hashable {
+    var id: String { "\(key)|\(name)" }
+    let key: String
+    let name: String
+    let position: String
 }
 
 // MARK: - /api/tools/category_gaps
