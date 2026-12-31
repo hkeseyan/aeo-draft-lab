@@ -13,10 +13,19 @@ enum MainTab: String, Hashable, CaseIterable {
 final class AppState {
     let auth: AuthManager
     let api: DraftLabAPI
+    let pushManager = PushRegistrationManager()
 
     var selectedTab: MainTab = .today
     var showingAccountSheet = false
     var pendingDeepLinkLeagueId: String?
+
+    // MARK: - Push Preferences & Dry-Run State
+    var pushPrefs: MobilePushPrefs = .defaults
+    var apnsConfigured = false
+    var registeredDevicesCount = 0
+    var pushPreview: MobilePushPreviewResponse?
+    var isLoadingPush = false
+    var pushError: String?
 
     // MARK: - Today / Briefing State
     var briefing: DailyBriefingResponse?
@@ -181,19 +190,91 @@ final class AppState {
         }
     }
 
-    func saveLineupMode(leagueId: String, efficiencyMode: Bool, ignoreIdleSwaps: Bool, note: String) async -> Bool {
-        if auth.isDemoMode { return true }
+    func saveLineupMode(
+        leagueId: String,
+        efficiencyMode: Bool,
+        ignoreIdleSwaps: Bool,
+        intentionalBench: [String],
+        note: String
+    ) async -> CoverageLeagueEntry? {
+        if auth.isDemoMode {
+            return league(for: leagueId)
+        }
         do {
-            _ = try await api.saveLineupMode(
+            let res = try await api.saveLineupMode(
                 leagueId: leagueId,
                 efficiencyMode: efficiencyMode,
                 ignoreIdleSwaps: ignoreIdleSwaps,
+                intentionalBench: intentionalBench,
                 note: note
             )
-            return true
+            await loadCoverage()
+            await loadBriefing(date: selectedBriefingDate)
+            return res.coverage ?? league(for: leagueId)
         } catch {
             coverageError = error.localizedDescription
+            return nil
+        }
+    }
+
+    func loadPushPrefs() async {
+        if auth.isDemoMode {
+            pushPrefs = .defaults
+            apnsConfigured = false
+            registeredDevicesCount = 0
+            pushError = nil
+            return
+        }
+        isLoadingPush = true
+        pushError = nil
+        defer { isLoadingPush = false }
+        do {
+            let res = try await api.fetchPushPrefs()
+            pushPrefs = res.prefs
+            apnsConfigured = res.apnsConfigured
+            registeredDevicesCount = res.registeredDevices
+        } catch {
+            pushError = error.localizedDescription
+        }
+    }
+
+    func savePushPrefs(_ updated: MobilePushPrefs) async -> Bool {
+        if auth.isDemoMode {
+            pushPrefs = updated
+            return true
+        }
+        isLoadingPush = true
+        pushError = nil
+        defer { isLoadingPush = false }
+        do {
+            let res = try await api.savePushPrefs(updated)
+            pushPrefs = res.prefs
+            apnsConfigured = res.apnsConfigured
+            registeredDevicesCount = res.registeredDevices
+            return true
+        } catch {
+            pushError = error.localizedDescription
             return false
+        }
+    }
+
+    func loadPushPreview(includeSent: Bool = false) async {
+        if auth.isDemoMode {
+            pushPreview = SampleData.samplePushPreview
+            pushError = nil
+            return
+        }
+        isLoadingPush = true
+        pushError = nil
+        defer { isLoadingPush = false }
+        do {
+            pushPreview = try await api.fetchPushPreview(includeSent: includeSent)
+            if let preview = pushPreview {
+                apnsConfigured = preview.apnsConfigured
+                registeredDevicesCount = preview.registeredDevices
+            }
+        } catch {
+            pushError = error.localizedDescription
         }
     }
 
@@ -241,8 +322,12 @@ final class AppState {
     }
 
     func handleIncomingURL(_ url: URL) {
-        // Supports future APNs / Universal deep links such as aeodraftlab://league/<leagueId>
+        // Supports future APNs / Universal deep links such as aeodraftlab://league/<leagueId> or aeodraftlab://today
         guard url.scheme == AuthManager.callbackScheme else { return }
+        if url.host == "today" {
+            selectedTab = .today
+            return
+        }
         if url.host == "league" {
             let id = url.pathComponents.dropFirst().first
             if let id, !id.isEmpty {
@@ -257,9 +342,11 @@ final class AppState {
         savedBriefings = []
         coverageSummary = nil
         opinions = []
+        pushPreview = nil
         briefingError = nil
         coverageError = nil
         opinionsError = nil
+        pushError = nil
         selectedBriefingDate = "live"
         statusFilter = nil
         sportFilter = "all"

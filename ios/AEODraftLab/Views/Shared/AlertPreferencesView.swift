@@ -1,0 +1,285 @@
+import SwiftUI
+
+/// Alert preferences & dry-run push preview screen backed by `/api/mobile/push/prefs`
+/// and `/api/mobile/push/preview`. Works right away for configuring rules and verifying
+/// zero-noise push candidates before APNs keys are added in Phase 2.
+struct AlertPreferencesView: View {
+    @Environment(AppState.self) private var appState
+    @State private var draft: MobilePushPrefs = .defaults
+    @State private var includeAlreadySent = false
+    @State private var savedBanner: String?
+
+    var body: some View {
+        ZStack {
+            DLTheme.canvas.ignoresSafeArea()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    // Server & Device Readiness Card
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Label("APNs Delivery Status", systemImage: "bell.badge.fill")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(DLTheme.ink)
+                            Spacer()
+                            MetaTagPill(
+                                text: appState.apnsConfigured ? "APNs Live" : "Dry-Run Ready",
+                                tint: appState.apnsConfigured ? DLTheme.positive : DLTheme.warning
+                            )
+                        }
+                        HStack {
+                            Text("Registered iOS Devices")
+                                .font(.caption)
+                                .foregroundStyle(DLTheme.muted)
+                            Spacer()
+                            Text("\(appState.registeredDevicesCount)")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(DLTheme.ink)
+                        }
+                        if !appState.apnsConfigured {
+                            Text("All filter, dedup, and quiet-hour rules are live on the Worker now. Adding APNs secrets after Apple Developer enrollment activates live delivery with zero app redesign.")
+                                .font(.caption2)
+                                .foregroundStyle(DLTheme.muted)
+                        }
+                    }
+                    .dlCard()
+
+                    if let err = appState.pushError {
+                        InlineErrorBanner(message: err)
+                    }
+
+                    if let savedBanner {
+                        HStack(spacing: 8) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(DLTheme.positive)
+                            Text(savedBanner)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(DLTheme.safeFg)
+                            Spacer()
+                        }
+                        .padding(10)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(DLTheme.safeBg.opacity(0.4)))
+                    }
+
+                    // Master & Quiet Hours
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("DELIVERY & QUIET HOURS (PACIFIC)")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(DLTheme.muted)
+
+                        Toggle("Enable Push Alerts", isOn: $draft.enabled)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(DLTheme.ink)
+                            .tint(DLTheme.accent)
+
+                        Toggle("Quiet Hours (defer overnight pings)", isOn: $draft.quietHoursEnabled)
+                            .font(.subheadline)
+                            .foregroundStyle(DLTheme.ink)
+                            .tint(DLTheme.accent)
+
+                        if draft.quietHoursEnabled {
+                            HStack {
+                                Picker("Start", selection: $draft.quietStartHourPt) {
+                                    ForEach(0..<24, id: \.self) { h in
+                                        Text(formatHour(h)).tag(h)
+                                    }
+                                }
+                                .pickerStyle(.menu)
+                                .tint(DLTheme.accent)
+
+                                Text("to")
+                                    .font(.caption)
+                                    .foregroundStyle(DLTheme.muted)
+
+                                Picker("End", selection: $draft.quietEndHourPt) {
+                                    ForEach(0..<24, id: \.self) { h in
+                                        Text(formatHour(h)).tag(h)
+                                    }
+                                }
+                                .pickerStyle(.menu)
+                                .tint(DLTheme.accent)
+                                Spacer()
+                            }
+                        }
+                    }
+                    .dlCard()
+
+                    // Actionable Alert Categories
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("ACTIONABLE ALERT TRIGGERS")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(DLTheme.muted)
+
+                        toggleRow("Confirmed OUT / INJ starter w/ bench option", isOn: $draft.notifyOutStarter)
+                        toggleRow("Empty legal starter slot", isOn: $draft.notifyEmptySlot)
+                        toggleRow("Post-transaction lineup reset / stranded add", isOn: $draft.notifyLineupReset)
+                        toggleRow("Idle daily starter w/ playing bench (today/tomorrow)", isOn: $draft.notifyIdleSwap)
+                        toggleRow("Commissioner setting change / IL-rule drift", isOn: $draft.notifyCommissionerChange)
+                        toggleRow("Pre-lock Q/GTD → OUT star downgrade", isOn: $draft.notifyInjuryDowngrade)
+
+                        Divider().overlay(DLTheme.border)
+                        Text("Always silenced: Q/GTD alone, deliberate Yahoo healthy-in-IL stashes, intentional bench holds, and games-cap roto idle swaps.")
+                            .font(.caption2)
+                            .foregroundStyle(DLTheme.muted)
+                    }
+                    .dlCard()
+
+                    // Per-League Mutes (when leagues are loaded)
+                    if let leagues = appState.coverageSummary?.leagues, !leagues.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("PER-LEAGUE ALERTS")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(DLTheme.muted)
+
+                            ForEach(leagues) { league in
+                                let isMuted = draft.mutedLeagues.contains(league.leagueId)
+                                Toggle(isOn: Binding(
+                                    get: { !isMuted },
+                                    set: { allow in
+                                        if allow {
+                                            draft.mutedLeagues.removeAll { $0 == league.leagueId }
+                                        } else if !draft.mutedLeagues.contains(league.leagueId) {
+                                            draft.mutedLeagues.append(league.leagueId)
+                                        }
+                                    }
+                                )) {
+                                    HStack(spacing: 6) {
+                                        Text(league.leagueName)
+                                            .font(.caption.weight(.medium))
+                                            .foregroundStyle(DLTheme.ink)
+                                        SportBadge(sport: league.sport)
+                                    }
+                                }
+                                .tint(DLTheme.accent)
+                            }
+                        }
+                        .dlCard()
+                    }
+
+                    // Save Button
+                    Button {
+                        Task {
+                            if await appState.savePushPrefs(draft) {
+                                savedBanner = "Alert preferences saved."
+                                await appState.loadPushPreview(includeSent: includeAlreadySent)
+                                Task {
+                                    try? await Task.sleep(for: .seconds(2.5))
+                                    savedBanner = nil
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack {
+                            if appState.isLoadingPush {
+                                ProgressView().controlSize(.small).tint(.white)
+                            }
+                            Text("Save Preferences")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DLTheme.accent))
+                        .foregroundStyle(.white)
+                    }
+                    .disabled(appState.isLoadingPush)
+
+                    // Dry-Run Preview Card
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Label("Dry-Run Push Preview", systemImage: "paperplane.circle.fill")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(DLTheme.ink)
+                            Spacer()
+                            Button("Run Preview") {
+                                Task { await appState.loadPushPreview(includeSent: includeAlreadySent) }
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(DLTheme.accent)
+                        }
+
+                        Toggle("Include already-sent alerts", isOn: $includeAlreadySent)
+                            .font(.caption)
+                            .foregroundStyle(DLTheme.muted)
+                            .tint(DLTheme.accent)
+
+                        if let preview = appState.pushPreview {
+                            HStack(spacing: 8) {
+                                MetaTagPill(
+                                    text: "\(preview.readyToSend) ready",
+                                    tint: preview.readyToSend > 0 ? DLTheme.actionOrange : DLTheme.positive
+                                )
+                                MetaTagPill(text: "\(preview.suppressedCount) suppressed")
+                                if preview.inQuietHours {
+                                    MetaTagPill(text: "Quiet Hours Active", tint: DLTheme.warning)
+                                }
+                            }
+
+                            if preview.notifications.isEmpty {
+                                Text("No new push notifications would fire right now.")
+                                    .font(.caption)
+                                    .foregroundStyle(DLTheme.positive)
+                            } else {
+                                ForEach(preview.notifications) { notif in
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        HStack {
+                                            Text(notif.title)
+                                                .font(.caption.weight(.bold))
+                                                .foregroundStyle(DLTheme.ink)
+                                            Spacer()
+                                            if notif.interruptionLevel == "time-sensitive" {
+                                                MetaTagPill(text: "Time-Sensitive", tint: DLTheme.danger)
+                                            }
+                                        }
+                                        Text(notif.body)
+                                            .font(.caption)
+                                            .foregroundStyle(DLTheme.muted)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    .padding(10)
+                                    .background(RoundedRectangle(cornerRadius: 10).fill(DLTheme.surfaceElevated))
+                                }
+                            }
+
+                            if !preview.suppressedReasons.isEmpty {
+                                Text(
+                                    "Suppressed noise: " +
+                                    preview.suppressedReasons
+                                        .map { "\($0.reason) (\($0.count))" }
+                                        .joined(separator: ", ")
+                                )
+                                .font(.caption2)
+                                .foregroundStyle(DLTheme.muted)
+                            }
+                        } else {
+                            Text("Tap Run Preview to see exactly which notifications would fire across your leagues.")
+                                .font(.caption)
+                                .foregroundStyle(DLTheme.muted)
+                        }
+                    }
+                    .dlCard()
+                }
+                .padding(16)
+            }
+        }
+        .navigationTitle("Alerts & Push")
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            await appState.loadPushPrefs()
+            draft = appState.pushPrefs
+            await appState.loadPushPreview(includeSent: includeAlreadySent)
+        }
+    }
+
+    private func toggleRow(_ title: String, isOn: Binding<Bool>) -> some View {
+        Toggle(title, isOn: isOn)
+            .font(.caption)
+            .foregroundStyle(DLTheme.ink)
+            .tint(DLTheme.accent)
+    }
+
+    private func formatHour(_ h: Int) -> String {
+        let hour12 = h % 12 == 0 ? 12 : h % 12
+        let suffix = h < 12 ? "AM" : "PM"
+        return "\(hour12):00 \(suffix) PT"
+    }
+}
