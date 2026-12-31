@@ -314,6 +314,7 @@ async function upsertUser(kv, profile) {
 __name(upsertUser, "upsertUser");
 var scoped = /* @__PURE__ */ __name((base, me) => me && me.admin ? base : `${base}:u:${me.id}`, "scoped");
 var YAHOO_AUTH_KEY = "yahooAuth:default";
+var YAHOO_STATE_COOKIE = "aeo_yahoo_oauth_state";
 var yahooRedirectUri = /* @__PURE__ */ __name((url) => `${url.origin}/auth/yahoo/callback`, "yahooRedirectUri");
 async function yahooTokenRequest(env, params) {
   const basic = btoa(`${env.YAHOO_CLIENT_ID}:${env.YAHOO_CLIENT_SECRET}`);
@@ -2941,19 +2942,28 @@ var worker_default = {
       const yme = env.MOCKS ? await currentUser(request, env, env.MOCKS) : null;
       if (!yme || !yme.admin) return new Response("Only the admin can connect a Yahoo account.", { status: 403 });
       if (url.searchParams.get("force") === "1" && env.MOCKS) await env.MOCKS.delete(YAHOO_AUTH_KEY);
+      // Ties the reply from Yahoo to the admin and browser that asked for it.
+      const state = crypto.randomUUID();
       const authUrl = "https://api.login.yahoo.com/oauth2/request_auth?" + new URLSearchParams({
         client_id: env.YAHOO_CLIENT_ID,
         redirect_uri: yahooRedirectUri(url),
         response_type: "code",
         language: "en-us",
-        prompt: "consent"
+        prompt: "consent",
+        state
       }).toString();
-      return Response.redirect(authUrl, 302);
+      return new Response(null, { status: 302, headers: { Location: authUrl, "Set-Cookie": setCookie(YAHOO_STATE_COOKIE, state + ":" + yme.id, 600) } });
     }
     if (path === "/auth/yahoo/callback") {
       const code = url.searchParams.get("code");
       if (!code) return new Response("Missing ?code from Yahoo.", { status: 400 });
       if (!env.MOCKS) return new Response("KV namespace 'MOCKS' is not bound.", { status: 500 });
+      const owner = await currentUser(request, env, env.MOCKS);
+      const state = url.searchParams.get("state");
+      const expectedState = readCookie(request, YAHOO_STATE_COOKIE);
+      if (!owner?.admin || !state || !expectedState || !safeEqual(state + ":" + owner.id, expectedState)) {
+        return new Response("Yahoo sign-in could not be verified. Start again from the Leagues tab.", { status: 403 });
+      }
       try {
         const tok = await yahooTokenRequest(env, {
           grant_type: "authorization_code",
@@ -2972,7 +2982,7 @@ var worker_default = {
           connected_at: Date.now(),
           client_id: env.YAHOO_CLIENT_ID || null
         }));
-        return new Response("Yahoo account connected. You can close this tab and go back to the app's Leagues tab.", { headers: { "Content-Type": "text/plain" } });
+        return new Response("Yahoo account connected. You can close this tab and go back to the app's Leagues tab.", { headers: { "Content-Type": "text/plain", "Set-Cookie": setCookie(YAHOO_STATE_COOKIE, "", 0) } });
       } catch (e) {
         return new Response("Yahoo auth failed: " + e.message, { status: 500 });
       }

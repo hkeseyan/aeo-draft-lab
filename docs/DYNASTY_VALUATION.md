@@ -89,7 +89,7 @@ search.
   position and age, football only, used for keeper auction targets.
 - `valuation-engine.js`: separates fair value from market value and has
   contending / rebuilding adjustments.
-- PR #93 (open): a package rule for 2-for-1 and 3-for-1 trades. Each extra
+- PR #93 (closed; the rule is in `docs/TRADE_ANALYSIS_IDEAS.md`): a package rule for 2-for-1 and 3-for-1 trades. Each extra
   player counts for less, after subtracting what a replacement would give. It has
   not been checked against real completed trades.
 
@@ -113,7 +113,7 @@ three parts:
 |---|---|---|
 | Crowd | "Keep, trade, cut" votes scored with an adapted Elo | Build the same vote screen. It reflects only who votes, so it tunes Mine rather than measuring the market |
 | Trades | A private formula over millions of real trades | Not on our own. The six leagues hold 230 completed trades (193 players), and collecting other leagues' trades runs into Sleeper's terms. Use FantasyCalc, which is already built from real trades |
-| Package adjustment | Adds value to the side giving up the better player; no formula published | Write our own (PR #93 has a start) and check it against those 230 trades |
+| Package adjustment | Adds value to the side giving up the better player; no formula published | Write our own (`docs/TRADE_ANALYSIS_IDEAS.md` has a start) and check it against those 230 trades |
 
 **Sleeper's terms.** The [API docs](https://docs.sleeper.com/) say the API is
 free for non-commercial use, under 1,000 calls a minute. The
