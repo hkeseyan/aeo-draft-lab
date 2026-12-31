@@ -6,6 +6,10 @@ import SwiftUI
 struct AlertPreferencesView: View {
     @Environment(AppState.self) private var appState
     @State private var draft: MobilePushPrefs = .defaults
+    @State private var emailEnabled = false
+    @State private var emailTo = ""
+    @State private var emailHourPt = 8
+    @State private var showEmailFallback = false
     @State private var includeAlreadySent = false
     @State private var savedBanner: String?
 
@@ -28,6 +32,29 @@ struct AlertPreferencesView: View {
                             )
                         }
                         HStack {
+                            Text("This Device Permission")
+                                .font(.caption)
+                                .foregroundStyle(DLTheme.muted)
+                            Spacer()
+                            if appState.pushManager.authorizationStatus == .notDetermined {
+                                Button("Allow Notifications") {
+                                    Task { _ = await appState.pushManager.requestPermissionIfNeeded() }
+                                }
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(DLTheme.accent)
+                            } else if appState.pushManager.authorizationStatus == .denied {
+                                Button("Denied · Open Settings") {
+                                    appState.pushManager.openSystemNotificationSettings()
+                                }
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(DLTheme.warning)
+                            } else {
+                                Text(appState.pushManager.statusLabel)
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(DLTheme.positive)
+                            }
+                        }
+                        HStack {
                             Text("Registered iOS Devices")
                                 .font(.caption)
                                 .foregroundStyle(DLTheme.muted)
@@ -35,6 +62,11 @@ struct AlertPreferencesView: View {
                             Text("\(appState.registeredDevicesCount)")
                                 .font(.caption.weight(.bold))
                                 .foregroundStyle(DLTheme.ink)
+                        }
+                        if let regErr = appState.pushManager.registrationError {
+                            Text("APNs note: \(regErr)")
+                                .font(.caption2)
+                                .foregroundStyle(DLTheme.muted)
                         }
                         if !appState.apnsConfigured {
                             Text("All filter, dedup, and quiet-hour rules are live on the Worker now. Adding APNs secrets after Apple Developer enrollment activates live delivery with zero app redesign.")
@@ -257,6 +289,78 @@ struct AlertPreferencesView: View {
                         }
                     }
                     .dlCard()
+
+                    // Temporary Morning Email Fallback (turn off once APNs is live)
+                    DisclosureGroup(isExpanded: $showEmailFallback) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Toggle("Send morning briefing email", isOn: $emailEnabled)
+                                .font(.caption)
+                                .foregroundStyle(DLTheme.ink)
+                                .tint(DLTheme.accent)
+
+                            TextField("Recipient email", text: $emailTo)
+                                .font(.caption)
+                                .keyboardType(.emailAddress)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .padding(8)
+                                .background(RoundedRectangle(cornerRadius: 8).fill(DLTheme.surfaceElevated))
+                                .foregroundStyle(DLTheme.ink)
+
+                            HStack {
+                                Text("Send after")
+                                    .font(.caption)
+                                    .foregroundStyle(DLTheme.muted)
+                                Picker("Hour PT", selection: $emailHourPt) {
+                                    ForEach(0..<24, id: \.self) { h in
+                                        Text(formatHour(h)).tag(h)
+                                    }
+                                }
+                                .pickerStyle(.menu)
+                                .tint(DLTheme.accent)
+                                Spacer()
+                            }
+
+                            Button {
+                                Task {
+                                    if await appState.saveEmailConfig(
+                                        enabled: emailEnabled,
+                                        to: emailTo.trimmingCharacters(in: .whitespacesAndNewlines),
+                                        hourPt: emailHourPt
+                                    ) {
+                                        savedBanner = emailEnabled ? "Temporary email briefing enabled." : "Temporary email briefing turned off."
+                                        Task {
+                                            try? await Task.sleep(for: .seconds(2.5))
+                                            savedBanner = nil
+                                        }
+                                    }
+                                }
+                            } label: {
+                                Text("Save Email Setting")
+                                    .font(.caption.weight(.semibold))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 7)
+                                    .background(RoundedRectangle(cornerRadius: 8).fill(DLTheme.surfaceElevated))
+                                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(DLTheme.border, lineWidth: 1))
+                                    .foregroundStyle(DLTheme.accent)
+                            }
+                            .disabled(appState.isLoadingPush)
+                        }
+                        .padding(.top, 8)
+                    } label: {
+                        HStack {
+                            Label("Temporary Morning Email", systemImage: "envelope.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(DLTheme.ink)
+                            Spacer()
+                            MetaTagPill(
+                                text: appState.emailConfig.enabled ? "On" : "Off",
+                                tint: appState.emailConfig.enabled ? DLTheme.warning : DLTheme.muted
+                            )
+                        }
+                    }
+                    .tint(DLTheme.muted)
+                    .dlCard()
                 }
                 .padding(16)
             }
@@ -264,8 +368,12 @@ struct AlertPreferencesView: View {
         .navigationTitle("Alerts & Push")
         .navigationBarTitleDisplayMode(.inline)
         .task {
+            await appState.pushManager.refreshAuthorizationStatus()
             await appState.loadPushPrefs()
             draft = appState.pushPrefs
+            emailEnabled = appState.emailConfig.enabled
+            emailTo = appState.emailConfig.to
+            emailHourPt = appState.emailConfig.hourPt
             await appState.loadPushPreview(includeSent: includeAlreadySent)
         }
     }
@@ -280,6 +388,6 @@ struct AlertPreferencesView: View {
     private func formatHour(_ h: Int) -> String {
         let hour12 = h % 12 == 0 ? 12 : h % 12
         let suffix = h < 12 ? "AM" : "PM"
-        return "\(hour12):00 \(suffix) PT"
+        return "\(hour12) \(suffix)"
     }
 }

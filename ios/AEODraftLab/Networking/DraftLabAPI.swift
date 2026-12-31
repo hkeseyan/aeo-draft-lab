@@ -213,6 +213,24 @@ final class DraftLabAPI {
         )
     }
 
+    // MARK: - Temporary Daily Email Briefing Config
+
+    func fetchBriefingEmailConfig() async throws -> BriefingEmailConfig {
+        try await get(path: "/api/inseason/briefing/email-config")
+    }
+
+    func saveBriefingEmailConfig(enabled: Bool, to: String, hourPt: Int) async throws -> BriefingEmailSaveResponse {
+        struct Payload: Encodable {
+            let enabled: Bool
+            let to: String
+            let hourPt: Int
+        }
+        return try await post(
+            path: "/api/inseason/briefing/email-config",
+            body: Payload(enabled: enabled, to: to, hourPt: hourPt)
+        )
+    }
+
     // MARK: - P3 Player Opinions
 
     func fetchOpinions(sport: String) async throws -> OpinionsListResponse {

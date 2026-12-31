@@ -22,6 +22,12 @@ struct LeaguesView: View {
                                 }
                             }
                             .padding(.horizontal, 16)
+                        } else if appState.isShowingCachedCoverage {
+                            CachedDataBanner(
+                                savedAt: appState.cachedCoverageSavedAt,
+                                isRefreshing: appState.isLoadingCoverage
+                            )
+                            .padding(.horizontal, 16)
                         }
 
                         if let err = appState.coverageError {
@@ -83,8 +89,22 @@ struct LeaguesView: View {
                 }
             }
             .navigationTitle("Leagues")
+            .searchable(
+                text: Binding(
+                    get: { appState.leagueSearchText },
+                    set: { appState.leagueSearchText = $0 }
+                ),
+                placement: .navigationBarDrawer(displayMode: .automatic),
+                prompt: "Search leagues, sport, or platform"
+            )
             .navigationDestination(for: String.self) { leagueId in
                 LeagueDetailView(leagueId: leagueId)
+            }
+            .onAppear {
+                if let leagueId = appState.pendingDeepLinkLeagueId {
+                    appState.pendingDeepLinkLeagueId = nil
+                    path.append(leagueId)
+                }
             }
             .onChange(of: appState.pendingDeepLinkLeagueId) { _, newValue in
                 if let leagueId = newValue {

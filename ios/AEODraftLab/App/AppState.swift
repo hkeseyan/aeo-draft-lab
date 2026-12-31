@@ -14,13 +14,22 @@ final class AppState {
     let auth: AuthManager
     let api: DraftLabAPI
     let pushManager = PushRegistrationManager()
+    let cache: LocalCache
 
     var selectedTab: MainTab = .today
     var showingAccountSheet = false
+    var autoOpenAlertsInAccount = false
     var pendingDeepLinkLeagueId: String?
 
-    // MARK: - Push Preferences & Dry-Run State
+    // MARK: - Offline Cache Freshness
+    var cachedBriefingSavedAt: Date?
+    var cachedCoverageSavedAt: Date?
+    var isShowingCachedBriefing = false
+    var isShowingCachedCoverage = false
+
+    // MARK: - Push & Temporary Email Preferences State
     var pushPrefs: MobilePushPrefs = .defaults
+    var emailConfig: BriefingEmailConfig = BriefingEmailConfig()
     var apnsConfigured = false
     var registeredDevicesCount = 0
     var pushPreview: MobilePushPreviewResponse?
@@ -41,6 +50,7 @@ final class AppState {
     var checkingLeagueIds: Set<String> = []
     var statusFilter: CoverageStatus?
     var sportFilter: String = "all"
+    var leagueSearchText: String = ""
 
     // MARK: - Opinions State
     var opinionsSport: String = "nba"
@@ -48,17 +58,23 @@ final class AppState {
     var isLoadingOpinions = false
     var opinionsError: String?
 
-    init(auth: AuthManager = AuthManager()) {
+    init(auth: AuthManager = AuthManager(), cache: LocalCache = LocalCache()) {
         self.auth = auth
         self.api = DraftLabAPI(auth: auth)
+        self.cache = cache
     }
 
     var sortedLeagues: [CoverageLeagueEntry] {
         let all = coverageSummary?.leagues ?? []
+        let query = leagueSearchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return all
             .filter { entry in
                 if let statusFilter, entry.status != statusFilter { return false }
                 if sportFilter != "all" && entry.sport.lowercased() != sportFilter { return false }
+                if !query.isEmpty {
+                    let haystack = "\(entry.leagueName) \(entry.leagueId) \(entry.sport) \(entry.platform) \(entry.format)".lowercased()
+                    if !haystack.contains(query) { return false }
+                }
                 return true
             }
             .sorted { lhs, rhs in
@@ -77,8 +93,24 @@ final class AppState {
     }
 
     func loadInitialIfNeeded() async {
-        if briefing == nil && coverageSummary == nil {
+        if !auth.isDemoMode {
+            hydrateFromCacheIfEmpty()
+        }
+        if briefing == nil || coverageSummary == nil || isShowingCachedBriefing || isShowingCachedCoverage {
             await refreshAll()
+        }
+    }
+
+    private func hydrateFromCacheIfEmpty() {
+        if briefing == nil, let env = cache.load(DailyBriefingResponse.self, key: "briefing_live") {
+            briefing = env.payload
+            cachedBriefingSavedAt = env.savedAt
+            isShowingCachedBriefing = true
+        }
+        if coverageSummary == nil, let env = cache.load(CoverageSummaryResponse.self, key: "coverage_summary") {
+            coverageSummary = env.payload
+            cachedCoverageSavedAt = env.savedAt
+            isShowingCachedCoverage = true
         }
     }
 
@@ -113,7 +145,13 @@ final class AppState {
         defer { isLoadingBriefing = false }
 
         do {
-            briefing = try await api.fetchBriefing(date: date)
+            let loaded = try await api.fetchBriefing(date: date)
+            briefing = loaded
+            isShowingCachedBriefing = false
+            cachedBriefingSavedAt = nil
+            if date == "live" {
+                cache.save(loaded, key: "briefing_live")
+            }
         } catch {
             briefingError = error.localizedDescription
         }
@@ -140,7 +178,11 @@ final class AppState {
         defer { isLoadingCoverage = false }
 
         do {
-            coverageSummary = try await api.fetchCoverageSummary()
+            let loaded = try await api.fetchCoverageSummary()
+            coverageSummary = loaded
+            isShowingCachedCoverage = false
+            cachedCoverageSavedAt = nil
+            cache.save(loaded, key: "coverage_summary")
         } catch {
             coverageError = error.localizedDescription
         }
@@ -220,6 +262,7 @@ final class AppState {
     func loadPushPrefs() async {
         if auth.isDemoMode {
             pushPrefs = .defaults
+            emailConfig = BriefingEmailConfig(enabled: false, to: "", hourPt: 8, emailConfigured: true)
             apnsConfigured = false
             registeredDevicesCount = 0
             pushError = nil
@@ -235,6 +278,29 @@ final class AppState {
             registeredDevicesCount = res.registeredDevices
         } catch {
             pushError = error.localizedDescription
+        }
+        if let email = try? await api.fetchBriefingEmailConfig() {
+            emailConfig = email
+        }
+    }
+
+    func saveEmailConfig(enabled: Bool, to: String, hourPt: Int) async -> Bool {
+        if auth.isDemoMode {
+            emailConfig = BriefingEmailConfig(enabled: enabled, to: to, hourPt: hourPt, emailConfigured: true)
+            return true
+        }
+        isLoadingPush = true
+        pushError = nil
+        defer { isLoadingPush = false }
+        do {
+            let res = try await api.saveBriefingEmailConfig(enabled: enabled, to: to, hourPt: hourPt)
+            var updated = res.config
+            updated.emailConfigured = res.emailConfigured ?? emailConfig.emailConfigured
+            emailConfig = updated
+            return true
+        } catch {
+            pushError = error.localizedDescription
+            return false
         }
     }
 
@@ -338,11 +404,16 @@ final class AppState {
     }
 
     func clearSessionState() {
+        cache.clearAll()
         briefing = nil
         savedBriefings = []
         coverageSummary = nil
         opinions = []
         pushPreview = nil
+        cachedBriefingSavedAt = nil
+        cachedCoverageSavedAt = nil
+        isShowingCachedBriefing = false
+        isShowingCachedCoverage = false
         briefingError = nil
         coverageError = nil
         opinionsError = nil
@@ -350,5 +421,6 @@ final class AppState {
         selectedBriefingDate = "live"
         statusFilter = nil
         sportFilter = "all"
+        leagueSearchText = ""
     }
 }

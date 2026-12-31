@@ -1,7 +1,59 @@
 import SwiftUI
+import UIKit
+import UserNotifications
+
+@MainActor
+final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    weak var appState: AppState?
+
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        return true
+    }
+
+    func application(
+        _ application: UIApplication,
+        didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
+    ) {
+        guard let appState, appState.auth.isAuthenticated, !appState.auth.isDemoMode else { return }
+        Task { @MainActor in
+            await appState.pushManager.handleDeviceToken(deviceToken, api: appState.api)
+            await appState.loadPushPrefs()
+        }
+    }
+
+    func application(
+        _ application: UIApplication,
+        didFailToRegisterForRemoteNotificationsWithError error: Error
+    ) {
+        appState?.pushManager.handleRegistrationFailure(error)
+    }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        [.banner, .list, .sound, .badge]
+    }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse
+    ) async {
+        let url = PushRegistrationManager.deepLinkURL(from: response.notification.request.content.userInfo)
+        guard let url else { return }
+        await MainActor.run {
+            self.appState?.handleIncomingURL(url)
+        }
+    }
+}
 
 @main
 struct AEODraftLabApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var appState: AppState
 
     init() {
@@ -16,6 +68,17 @@ struct AEODraftLabApp: App {
         } else if args.contains("--tab=opinions") {
             state.selectedTab = .opinions
         }
+        if let leagueArg = args.first(where: { $0.hasPrefix("--league=") }) {
+            let leagueId = String(leagueArg.dropFirst("--league=".count))
+            if !leagueId.isEmpty {
+                state.selectedTab = .leagues
+                state.pendingDeepLinkLeagueId = leagueId
+            }
+        }
+        if args.contains("--alerts") {
+            state.showingAccountSheet = true
+            state.autoOpenAlertsInAccount = true
+        }
         #endif
         _appState = State(initialValue: state)
     }
@@ -26,6 +89,9 @@ struct AEODraftLabApp: App {
                 .environment(appState)
                 .preferredColorScheme(.dark)
                 .tint(DLTheme.accent)
+                .onAppear {
+                    appDelegate.appState = appState
+                }
                 .onOpenURL { url in
                     appState.handleIncomingURL(url)
                 }
@@ -42,6 +108,7 @@ private struct RootView: View {
                 MainTabView()
                     .task {
                         await appState.loadInitialIfNeeded()
+                        await appState.pushManager.refreshAuthorizationStatus()
                     }
             } else {
                 SignInView()

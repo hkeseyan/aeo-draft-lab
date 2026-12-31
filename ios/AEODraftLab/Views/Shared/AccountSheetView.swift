@@ -3,6 +3,7 @@ import SwiftUI
 struct AccountSheetView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
+    @State private var showAlerts = false
 
     var body: some View {
         NavigationStack {
@@ -98,6 +99,9 @@ struct AccountSheetView: View {
 
                         Button(role: .destructive) {
                             Task {
+                                if !appState.auth.isDemoMode {
+                                    await appState.pushManager.unregisterCurrentDevice(api: appState.api)
+                                }
                                 await appState.auth.signOut()
                                 appState.clearSessionState()
                                 dismiss()
@@ -120,6 +124,15 @@ struct AccountSheetView: View {
             }
             .navigationTitle("Account & Safety")
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(isPresented: $showAlerts) {
+                AlertPreferencesView()
+            }
+            .onAppear {
+                if appState.autoOpenAlertsInAccount {
+                    appState.autoOpenAlertsInAccount = false
+                    showAlerts = true
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
