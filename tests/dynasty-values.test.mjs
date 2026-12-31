@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
 import worker from '../worker.js';
 import {
   MARKET_GRID, MARKET_KEY, availability, blendMine, blendedRate, blendedReplacement, buildDynastyBoard, dueMarketKeys, marketHistoryKey, marketKey,
@@ -11,6 +13,16 @@ const league = {
   settings: { type: 2, draft_rounds: 3 },
   scoring_settings: { pass_yd: 0.04, pass_td: 6, rush_yd: 0.1, rush_td: 6, rec: 1, rec_yd: 0.1, rec_td: 6, bonus_rec_te: 0.5, bonus_pass_yd_300: 2 },
 };
+
+// Trade packages: even sides are plain sums; extra pieces count only above the
+// roster spot they take, and never below zero.
+const ui = { window: {} };
+vm.runInNewContext(fs.readFileSync('public/dynasty-ui.js', 'utf8'), ui);
+const pack = ui.window.dynastyPackageValue;
+assert.equal(pack([3000, 2000], 2), 5000);
+assert.equal(pack([2000, 3000], 1), 4200);
+assert.equal(pack([3000, 500], 1), 3000);
+assert.equal(pack([3000], 2), 3000);
 
 // Settings: each league picks its own market combination.
 assert.deepEqual(settingsFromSleeper(league), { qbs: 2, teams: 12, ppr: 1, tep: 'te+' });

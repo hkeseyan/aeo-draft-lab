@@ -11,6 +11,15 @@
 
   let board = null, leagueId = '', prefs = {}, trade = [], request = 0;
 
+  // A side giving more pieces counts its extra, smallest ones only above the
+  // worth of the roster spot each takes. 800 was fitted to 39 uneven trades.
+  const SPOT_VALUE = 800;
+  function packageValue(values, otherCount) {
+    return [...values].sort((a, b) => b - a)
+      .reduce((sum, v, i) => sum + (i < otherCount ? v : Math.max(0, v - SPOT_VALUE)), 0);
+  }
+  root.dynastyPackageValue = packageValue;
+
   const read = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
   const save = () => { try { localStorage.setItem('aeo-dynasty:' + leagueId, JSON.stringify(prefs)); localStorage.setItem('aeo-dynasty-league', JSON.stringify(leagueId)); } catch {} };
   const headers = () => (typeof root.tokenHdr === 'function' ? root.tokenHdr() : {});
@@ -91,16 +100,19 @@
     // A pick has no stats, so its Mine is its market value.
     const ours = (i, viewer) => (i.id ? mine(i.id, viewer) : i.market);
     const list = (title, items, viewer) => `<div style="flex:1;min-width:220px"><b>${title}</b>${items.map((i) => `<div>${esc(i.label)} <span class="muted">· market ${num(i.market)} · Mine ${num(ours(i, viewer))}</span></div>`).join('') || '<div class="muted">nothing yet</div>'}</div>`;
+    const signed = (n) => `${n > 0 ? '+' : ''}${num(n)}`;
     const net = (incoming, outgoing, value) => {
-      const total = (items) => items.reduce((sum, i) => sum + (value(i) || 0), 0);
-      const n = total(incoming) - total(outgoing);
-      return `<b>${n > 0 ? '+' : ''}${num(n)}</b>`;
+      const values = (items) => items.map((i) => value(i) || 0);
+      const sum = (items) => values(items).reduce((a, b) => a + b, 0);
+      const adjusted = packageValue(values(incoming), outgoing.length) - packageValue(values(outgoing), incoming.length);
+      const plain = sum(incoming) - sum(outgoing);
+      return `<b>${signed(adjusted)}</b>${Math.round(adjusted) === Math.round(plain) ? '' : ` <span class="muted">(plain ${signed(plain)})</span>`}`;
     };
     const verdict = (who, incoming, outgoing) => `Mine ${net(incoming, outgoing, (i) => ours(i, who))} (${direction(who)})`;
     const unvalued = [...give, ...receive].filter((i) => i.market == null).map((i) => i.label);
     box.innerHTML = `<div class="row" style="align-items:flex-start;gap:16px">${list('You give', give, me)}${list('You get', receive, me)}</div>
       ${partner ? `<p>Net for you: market ${net(receive, give, (i) => i.market)} · ${verdict(me, receive, give)}<br>Net for ${esc(team(partner).name)}: market ${net(give, receive, (i) => i.market)} · ${verdict(partner, give, receive)}</p>
-      <p class="muted">Plain sums: several smaller pieces look better here than they are against one star.</p>` : ''}
+      <p class="muted">When one side has more pieces, each extra one counts only above ${num(SPOT_VALUE)}, for the roster spot it takes.</p>` : ''}
       ${unvalued.length ? `<p class="muted">No value for: ${esc(unvalued.join(', '))}.</p>` : ''}
       <button type="button" class="btn ghost" id="dynastyClear">Clear trade</button>`;
     $('dynastyClear').onclick = () => { trade = []; render(); };
