@@ -1705,5 +1705,19 @@ coverage contract from `docs/IN_SEASON_OPERATIONS_ROADMAP.md` (`VERIFIED_SAFE`,
     `DELETE /api/mobile/devices/:tokenHash`, `GET`/`PUT /api/mobile/push/prefs`,
     `GET /api/mobile/push/preview` (zero KV writes), and
     `POST /api/mobile/push/dispatch`.
+- **In-season Fantrax weekly-lock coverage, Sleeper stuck-IR escalation, & briefing cadence:**
+  - `fantrax-inseason.js` provides read-only weekly pre-lock coverage (`getLeagueInfo`,
+    `getTeamRosters`, 24h KV-cached `getPlayerIds`, NBA/NHL 7-day schedules, and
+    `injuryLog` status cross-reference), catching `OUT`/`INJ` starters, empty starter
+    slots, and 0-game weekly starters while staying silent on `Q`/`DTD`/`GTD` alone
+    and Best Ball leagues. Honestly remains `PARTIAL` when clean while Fantrax
+    transactions/FA pool remain unscanned.
+  - `sleeper-inseason.js` evaluates Sleeper IR slots against each league's exact
+    `reserve_allow_*` flags and escalates ineligible players to `ACTION_REQUIRED`
+    (`sleeper_stuck_ir_blocks_lineup`) because Sleeper blocks lineup changes/adds.
+  - `daily-briefing.js` supports `cadence: "morning" | "morning_and_night"` with
+    deduplicated Pacific `(date, slot)` sends and `brief:YYYY-MM-DD:night` persistence,
+    configurable directly from **Safety & Coverage** alongside sport/status/archive
+    filters, 1-click **Re-check flagged**, and collapsible **Weekly starter games**.
 
 
