@@ -182,8 +182,8 @@ struct TodayView: View {
                         let count = entry.actionCount ?? 0
                         let suffix = count > 0 ? " (\(count) action)" : " (clear)"
                         Label(
-                            "\(entry.date)\(suffix)",
-                            systemImage: appState.selectedBriefingDate == entry.date ? "checkmark" : "calendar"
+                            "\(entry.displayLabel)\(suffix)",
+                            systemImage: appState.selectedBriefingDate == entry.date ? "checkmark" : (entry.slot == "night" || entry.date.hasSuffix(":night") ? "moon.stars" : "calendar")
                         )
                     }
                 }
@@ -191,8 +191,12 @@ struct TodayView: View {
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "calendar.badge.clock")
-                Text(appState.selectedBriefingDate == "live" ? "Live" : appState.selectedBriefingDate)
-                    .font(.caption.weight(.semibold))
+                Text(
+                    appState.selectedBriefingDate == "live"
+                        ? "Live"
+                        : SavedBriefingEntry(date: appState.selectedBriefingDate).displayLabel
+                )
+                .font(.caption.weight(.semibold))
             }
             .foregroundStyle(DLTheme.accent)
         }
@@ -261,7 +265,8 @@ struct TodayView: View {
                                         message: item.message,
                                         detail: matchedDetail,
                                         urgencyTier: urg.tier,
-                                        urgencyLabel: urg.label
+                                        urgencyLabel: urg.label,
+                                        lockLabel: item.lockLabel
                                     )
                                 }
                             }
@@ -290,14 +295,17 @@ struct TodayView: View {
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(DLTheme.ink)
                                     .lineLimit(1)
+                                Spacer(minLength: 4)
                                 SportBadge(sport: item.sport)
+                            }
+                            HStack(spacing: 6) {
                                 if item.excluded {
                                     MetaTagPill(text: "EXCLUDED", tint: DLTheme.danger)
                                 } else if !item.stance.isEmpty {
                                     MetaTagPill(text: item.stance.uppercased(), tint: DLTheme.accent)
                                 }
-                                Spacer()
                                 MetaTagPill(text: OpinionCatalystType.displayName(for: item.catalystType))
+                                Spacer()
                             }
                             Text(item.summary)
                                 .font(.caption)

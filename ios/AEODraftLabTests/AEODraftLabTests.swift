@@ -985,4 +985,59 @@ final class AEODraftLabTests: XCTestCase {
         XCTAssertEqual(even.adjusted, even.plain, accuracy: 0.01)
         XCTAssertEqual(even.adjusted, 400, accuracy: 0.01)
     }
+
+    func testFantraxSleeperIRLockLabelsAndNightlyBriefingCadenceDecoding() throws {
+        let covJSON = """
+        {
+          "leagueId": "fantrax-nhl-classic",
+          "leagueName": "Fantrax Classic NHL",
+          "platform": "fantrax",
+          "sport": "nhl",
+          "format": "Points / Weekly",
+          "pilot": false,
+          "status": "ACTION_REQUIRED",
+          "locks": {
+            "lineupPeriod": "weekly",
+            "nextLockLabel": "Weekly — locks before first game of scoring period (PT)"
+          },
+          "issues": [
+            { "code": "injured_starter_weekly", "message": "Weekly OUT starter." },
+            { "code": "zero_game_starter_weekly", "message": "0-game starter." },
+            {
+              "code": "sleeper_stuck_ir_blocks_lineup",
+              "message": "1 ineligible player in Sleeper IR.",
+              "detail": { "players": [{ "name": "Rashee Rice", "slot": "IR", "status": "" }] }
+            }
+          ],
+          "advisories": [],
+          "uncertainty": []
+        }
+        """
+        let entry = try JSONDecoder().decode(CoverageLeagueEntry.self, from: Data(covJSON.utf8))
+        XCTAssertEqual(entry.platform, "fantrax")
+        XCTAssertEqual(entry.locks?.lineupPeriod, "weekly")
+        XCTAssertEqual(entry.locks?.nextLockLabel, "Weekly — locks before first game of scoring period (PT)")
+        XCTAssertEqual(entry.issues.map(\.badgeTitle), ["Weekly OUT", "0-Game Starter", "Sleeper IR Block"])
+        XCTAssertEqual(entry.issues.last?.detail?.players?.first?.name, "Rashee Rice")
+
+        let nightEntry = SavedBriefingEntry(date: "2026-12-31:night", slot: "night", actionCount: 2)
+        XCTAssertEqual(nightEntry.displayLabel, "2026-12-31 · Night")
+
+        let emailJSON = """
+        {
+          "enabled": true,
+          "to": "hovo@example.com",
+          "cadence": "morning_and_night",
+          "hourPt": 8,
+          "nightHourPt": 19,
+          "lastSentMorningDate": "2026-12-31",
+          "lastSentNightDate": "2026-12-30",
+          "emailConfigured": true
+        }
+        """
+        let cfg = try JSONDecoder().decode(BriefingEmailConfig.self, from: Data(emailJSON.utf8))
+        XCTAssertEqual(cfg.cadence, "morning_and_night")
+        XCTAssertEqual(cfg.nightHourPt, 19)
+        XCTAssertEqual(cfg.lastSentNightDate, "2026-12-30")
+    }
 }

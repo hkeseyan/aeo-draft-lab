@@ -184,6 +184,7 @@ struct CoverageLeagueEntry: Codable, Sendable, Identifiable, Hashable {
     let lastSuccessfulReadAt: Double?
     let lastTransactionScanAt: Double?
     let lineupHorizonChecked: LineupHorizon?
+    let locks: CoverageLocksSummary?
     let lineupMode: LineupModeConfig?
     let irStatus: IRStatusSummary?
     let settings: CoverageSettingsSummary?
@@ -206,6 +207,7 @@ struct CoverageLeagueEntry: Codable, Sendable, Identifiable, Hashable {
         lastSuccessfulReadAt: Double? = nil,
         lastTransactionScanAt: Double? = nil,
         lineupHorizonChecked: LineupHorizon? = nil,
+        locks: CoverageLocksSummary? = nil,
         lineupMode: LineupModeConfig? = nil,
         irStatus: IRStatusSummary? = nil,
         settings: CoverageSettingsSummary? = nil,
@@ -227,6 +229,7 @@ struct CoverageLeagueEntry: Codable, Sendable, Identifiable, Hashable {
         self.lastSuccessfulReadAt = lastSuccessfulReadAt
         self.lastTransactionScanAt = lastTransactionScanAt
         self.lineupHorizonChecked = lineupHorizonChecked
+        self.locks = locks
         self.lineupMode = lineupMode
         self.irStatus = irStatus
         self.settings = settings
@@ -251,6 +254,7 @@ struct CoverageLeagueEntry: Codable, Sendable, Identifiable, Hashable {
         lastSuccessfulReadAt = try c.decodeIfPresent(Double.self, forKey: .lastSuccessfulReadAt)
         lastTransactionScanAt = try c.decodeIfPresent(Double.self, forKey: .lastTransactionScanAt)
         lineupHorizonChecked = try c.decodeIfPresent(LineupHorizon.self, forKey: .lineupHorizonChecked)
+        locks = try c.decodeIfPresent(CoverageLocksSummary.self, forKey: .locks)
         lineupMode = try c.decodeIfPresent(LineupModeConfig.self, forKey: .lineupMode)
         irStatus = try c.decodeIfPresent(IRStatusSummary.self, forKey: .irStatus)
         settings = try c.decodeIfPresent(CoverageSettingsSummary.self, forKey: .settings)
@@ -316,6 +320,25 @@ struct LineupHorizon: Codable, Sendable, Hashable {
         days = try c.decodeIfPresent(Int.self, forKey: .days) ?? 0
         dates = try c.decodeIfPresent([String].self, forKey: .dates) ?? []
         complete = try c.decodeIfPresent(Bool.self, forKey: .complete) ?? false
+    }
+}
+
+struct CoverageLocksSummary: Codable, Sendable, Hashable {
+    let lineupPeriod: String
+    let nextLockAt: Double?
+    let nextLockLabel: String?
+
+    init(lineupPeriod: String = "daily", nextLockAt: Double? = nil, nextLockLabel: String? = nil) {
+        self.lineupPeriod = lineupPeriod
+        self.nextLockAt = nextLockAt
+        self.nextLockLabel = nextLockLabel
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        lineupPeriod = try c.decodeIfPresent(String.self, forKey: .lineupPeriod) ?? "daily"
+        nextLockAt = try c.decodeIfPresent(Double.self, forKey: .nextLockAt)
+        nextLockLabel = try c.decodeIfPresent(String.self, forKey: .nextLockLabel)
     }
 }
 
@@ -467,6 +490,7 @@ struct CoverageIssueDetail: Codable, Sendable, Hashable {
     let missingCount: Int?
     let starter: IssuePlayerRef?
     let player: IssuePlayerRef?
+    let players: [IssuePlayerRef]?
     let replacements: [IssuePlayerRef]?
     let benchPlayers: [IssuePlayerRef]?
     let idleStarters: [IssuePlayerRef]?
@@ -474,6 +498,36 @@ struct CoverageIssueDetail: Codable, Sendable, Hashable {
     let field: String?
     let before: JSONValue?
     let after: JSONValue?
+
+    init(
+        date: String? = nil,
+        slot: String? = nil,
+        missingCount: Int? = nil,
+        starter: IssuePlayerRef? = nil,
+        player: IssuePlayerRef? = nil,
+        players: [IssuePlayerRef]? = nil,
+        replacements: [IssuePlayerRef]? = nil,
+        benchPlayers: [IssuePlayerRef]? = nil,
+        idleStarters: [IssuePlayerRef]? = nil,
+        area: String? = nil,
+        field: String? = nil,
+        before: JSONValue? = nil,
+        after: JSONValue? = nil
+    ) {
+        self.date = date
+        self.slot = slot
+        self.missingCount = missingCount
+        self.starter = starter
+        self.player = player
+        self.players = players
+        self.replacements = replacements
+        self.benchPlayers = benchPlayers
+        self.idleStarters = idleStarters
+        self.area = area
+        self.field = field
+        self.before = before
+        self.after = after
+    }
 }
 
 struct CoverageIssue: Codable, Sendable, Hashable, Identifiable {
@@ -492,12 +546,15 @@ struct CoverageIssue: Codable, Sendable, Hashable, Identifiable {
 
     var badgeTitle: String {
         switch code {
-        case "empty_starter_slot": return "Empty Slot"
+        case "empty_starter_slot", "empty_starter_slot_no_bench_fit": return "Empty Slot"
         case "injured_starter_with_replacement": return "OUT Starter"
+        case "injured_starter_weekly": return "Weekly OUT"
         case "idle_starter_with_playing_bench": return "Bench Swap"
+        case "zero_game_starter_weekly": return "0-Game Starter"
         case "bye_starter_with_replacement": return "Bye Starter"
         case "post_acquisition_benched": return "New Add on BN"
         case "post_transaction_lineup_reset": return "Lineup Reset"
+        case "sleeper_stuck_ir_blocks_lineup": return "Sleeper IR Block"
         case "dropped_player_in_lineup": return "Dropped in Slot"
         case "commissioner_settings_changed": return "Setting Changed"
         case "sync_error": return "Sync Error"

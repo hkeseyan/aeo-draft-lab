@@ -8,7 +8,9 @@ struct AlertPreferencesView: View {
     @State private var draft: MobilePushPrefs = .defaults
     @State private var emailEnabled = false
     @State private var emailTo = ""
+    @State private var emailCadence = "morning"
     @State private var emailHourPt = 8
+    @State private var emailNightHourPt = 19
     @State private var showEmailFallback = false
     @State private var includeAlreadySent = false
     @State private var savedBanner: String?
@@ -144,7 +146,7 @@ struct AlertPreferencesView: View {
 
                         toggleRow("Confirmed OUT / INJ starter w/ bench option", isOn: $draft.notifyOutStarter)
                         toggleRow("Empty legal starter slot", isOn: $draft.notifyEmptySlot)
-                        toggleRow("Post-transaction lineup reset / stranded add", isOn: $draft.notifyLineupReset)
+                        toggleRow("Lineup reset, stranded add, or Sleeper IR block", isOn: $draft.notifyLineupReset)
                         toggleRow("Idle daily starter w/ playing bench (today/tomorrow)", isOn: $draft.notifyIdleSwap)
                         toggleRow("Commissioner setting change / IL-rule drift", isOn: $draft.notifyCommissionerChange)
                         toggleRow("Pre-lock Q/GTD → OUT star downgrade", isOn: $draft.notifyInjuryDowngrade)
@@ -180,6 +182,9 @@ struct AlertPreferencesView: View {
                                             .font(.caption.weight(.medium))
                                             .foregroundStyle(DLTheme.ink)
                                         SportBadge(sport: league.sport)
+                                        if league.isArchiveOnly {
+                                            MetaTagPill(text: "Archive")
+                                        }
                                     }
                                 }
                                 .tint(DLTheme.accent)
@@ -293,10 +298,16 @@ struct AlertPreferencesView: View {
                     // Temporary Morning Email Fallback (turn off once APNs is live)
                     DisclosureGroup(isExpanded: $showEmailFallback) {
                         VStack(alignment: .leading, spacing: 10) {
-                            Toggle("Send morning briefing email", isOn: $emailEnabled)
+                            Toggle("Send briefing email", isOn: $emailEnabled)
                                 .font(.caption)
                                 .foregroundStyle(DLTheme.ink)
                                 .tint(DLTheme.accent)
+
+                            Picker("Cadence", selection: $emailCadence) {
+                                Text("Morning Only").tag("morning")
+                                Text("Morning & Night").tag("morning_and_night")
+                            }
+                            .pickerStyle(.segmented)
 
                             TextField("Recipient email", text: $emailTo)
                                 .font(.caption)
@@ -308,10 +319,10 @@ struct AlertPreferencesView: View {
                                 .foregroundStyle(DLTheme.ink)
 
                             HStack {
-                                Text("Send after")
+                                Text("Morning after")
                                     .font(.caption)
                                     .foregroundStyle(DLTheme.muted)
-                                Picker("Hour PT", selection: $emailHourPt) {
+                                Picker("Morning Hour PT", selection: $emailHourPt) {
                                     ForEach(0..<24, id: \.self) { h in
                                         Text(formatHour(h)).tag(h)
                                     }
@@ -321,14 +332,34 @@ struct AlertPreferencesView: View {
                                 Spacer()
                             }
 
+                            if emailCadence == "morning_and_night" {
+                                HStack {
+                                    Text("Nightly after")
+                                        .font(.caption)
+                                        .foregroundStyle(DLTheme.muted)
+                                    Picker("Night Hour PT", selection: $emailNightHourPt) {
+                                        ForEach(0..<24, id: \.self) { h in
+                                            Text(formatHour(h)).tag(h)
+                                        }
+                                    }
+                                    .pickerStyle(.menu)
+                                    .tint(DLTheme.accent)
+                                    Spacer()
+                                }
+                            }
+
                             Button {
                                 Task {
                                     if await appState.saveEmailConfig(
                                         enabled: emailEnabled,
                                         to: emailTo.trimmingCharacters(in: .whitespacesAndNewlines),
-                                        hourPt: emailHourPt
+                                        hourPt: emailHourPt,
+                                        cadence: emailCadence,
+                                        nightHourPt: emailNightHourPt
                                     ) {
-                                        savedBanner = emailEnabled ? "Temporary email briefing enabled." : "Temporary email briefing turned off."
+                                        savedBanner = emailEnabled
+                                            ? (emailCadence == "morning_and_night" ? "Morning & nightly email briefing saved." : "Morning email briefing saved.")
+                                            : "Temporary email briefing turned off."
                                         Task {
                                             try? await Task.sleep(for: .seconds(2.5))
                                             savedBanner = nil
@@ -373,7 +404,9 @@ struct AlertPreferencesView: View {
             draft = appState.pushPrefs
             emailEnabled = appState.emailConfig.enabled
             emailTo = appState.emailConfig.to
+            emailCadence = appState.emailConfig.cadence
             emailHourPt = appState.emailConfig.hourPt
+            emailNightHourPt = appState.emailConfig.nightHourPt
             await appState.loadPushPreview(includeSent: includeAlreadySent)
         }
     }

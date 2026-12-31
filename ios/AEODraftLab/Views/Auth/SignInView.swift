@@ -57,7 +57,7 @@ struct SignInView: View {
                         icon: "bell.badge.fill",
                         tint: DLTheme.accent,
                         title: "Zero-Noise Design",
-                        detail: "Ignores Q/GTD noise and deliberate Yahoo IL stashes. Native APNs alerts arrive in Phase 2."
+                        detail: "Ignores Q/GTD noise and deliberate Yahoo IL stashes. Actionable alerts ready for APNs & briefings."
                     )
                 }
                 .dlCard()
