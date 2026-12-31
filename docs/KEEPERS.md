@@ -79,15 +79,17 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
      and is closed; its Yahoo sign-in check is now on `main`. Its unbuilt ideas
      are written up in `docs/TRADE_ANALYSIS_IDEAS.md`.
 2. **League-specific lean for "Goes"**: built 2026-12-31 (`SPECS.md` → "League
-   draft habit" and "AEO keeper habits"). The user read AEO's real drafts the same
-   day: position counts look right while the usual players are kept. Their notes
-   on why are in `FEEDBACK.md`, and led to measuring against each season's ADP
-   and to the keeper habits. **Waiting on the user:** press **Re-read** once, then
-   check the result. Not checked on real Yahoo data: that Yahoo returns ADP for
-   past seasons (without it the older pick-position method is used, and the
-   status line says so). Not built: the one-RB-one-WR habit in rounds 1-2, which
-   needs a team-by-team simulation, and any habit for kickers and defences (the
-   app still assumes some are kept).
+   draft habit" and "AEO keeper habits"). The user read AEO's real drafts: the
+   past-draft counts look right while the usual players are kept. A version that
+   measured against each season's ADP looked worse to them and was reverted the
+   same day. Not built: the one-RB-one-WR habit in rounds 1-2 (needs a
+   team-by-team simulation), and any habit for kickers and defences.
+   - **Waiting on the user:** which input orders next season's "Goes". It still
+     uses August's ADP, so it misses this season (the user named Braelon Allen,
+     Sean Tucker and Blake Corum). Recommended: the early 2027 estimate
+     (`public/next-season-prices.js`) for the order within each position, with
+     the league's past drafts setting the mix. It moves Allen and Corum up, not
+     Tucker. The alternative is pasted rest-of-season ranks.
 3. **Dynasty valuation:** talk it through with the user before building. Options
    are in `docs/DYNASTY_VALUATION.md`.
    An early 2027 price range with a keep or drop call is shown beside the cost

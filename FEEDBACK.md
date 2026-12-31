@@ -158,6 +158,12 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
 
 ## Entries
 
+- 🔧 2026-12-31 — **"Gone by end of" looks worse after the Re-read, and next season's "Goes" has head-scratchers** (the user).
+  - **QBs:** the first QB (Josh Allen) in round 2, maybe slipping to 3, was right. Expected 2-3 QBs gone by the end of R4 and 5-6 by the end of R6, not counting a couple kept.
+  - **TEs:** none through R2 may be fine when they're kept, but none through R4 is unlikely.
+  - **Next season's "Goes":** Braelon Allen should go well before R12, Sean Tucker about R8-12 at worst (not R15), and Blake Corum much higher than R8, given the seasons they have had. "It may be possible it's correct from the sources you mentioned, but I would check it."
+  - *Table, fixed the same day:* the ADP-based measure was reverted and the past-draft counts are shown again beside this board's.
+  - *Next season, checked:* it is the input, August's ADP. Which source to use instead is the user's call (see docs/KEEPERS.md).
 - 🔧 2026-12-31 — **Some early next-season prices need my own judgment** (the user, reviewing the Fantastic keeper values). Added a private **My price calls** box beside the keeper costs; the calls themselves are not kept in this repo. 🔧 until the user has entered and checked them.
 - 🔧 2026-12-31 — **Keeper value weighting:** this season is by far the most important, then next season; the seasons after matter little. Keeping costs money or a pick, so don't assume a player is a three-year stud (a premium player coming off a bad injury may not be kept), and don't take a proven veteran with this season and one more over an unproven player who only pays off if kept three years. Out of contention, this season can count for less; that is part of how My Value differs from Perceived value. All four keeper leagues are on Yahoo (three football, two of them auction and one snake; one basketball auction). Basketball later. Next season's rookies matter only at draft prep, later. Auction or snake first is open (auction is easier to model, snake easier to judge). **Built the same day for Fantastic and AEOK** (SPECS.md); AEO and basketball still to do; not checked on real data.
 - 🆕 2026-12-31 — **Keeper value should mix dynasty and rest-of-season rankings:** keep the multi-year view of dynasty rankings without assuming a player can be kept for free or forever. Superseded by the weighting entry above.
