@@ -190,6 +190,33 @@ try {
   assert.deepEqual(Parse('Jane Doe 12-20\n John Roe Jr. $35 \nA.J. Poe: $8 to $5\n\nno price here'),
     { prices: { janedoe: [12, 20], johnroe: [35, 35], ajpoe: [5, 8] }, bad: ['no price here'] });
 
+  // A snake league: the early estimate reorders each position within the draft
+  // slots it holds, so the mix of positions stays put.
+  const slots = Rules.nextSeasonAdp([{ name: 'Old Back', pos: 'RB', adp: 3 }, { name: 'Some Wideout', pos: 'WR', adp: 5 },
+    { name: 'New Back', pos: 'RB', adp: 40 }, { name: 'Unlisted', pos: 'RB', adp: 20 }], { 'oldback|RB': [1, 3], 'newback|RB': [30, 40] });
+  assert.deepEqual(slots, [40, 5, 3, 20]);
+
+  const real = globalThis.NextSeasonPrices;
+  globalThis.NextSeasonPrices = { season: 2027, asOf: '2026-12-31', expires: '2027-08-01', leagues: { 'fantastic-auction': { 'backbn|RB': [50, 60], 'backaa|RB': [1, 1] } } };
+  try {
+    // Letter names: price matching ignores digits.
+    const named = (i) => 'Back ' + String.fromCharCode(65 + Math.floor(i / 26), 65 + (i % 26));
+    const [first, fortieth] = [named(0), named(39)];
+    const profile = { id: 'snake', sport: 'nfl', keeperCostType: 'round', teams: 12, rounds: 16, maxKeepers: 3,
+      playersCsv: 'name,pos,team,adp\n' + Array.from({ length: 120 }, (_, i) => `${named(i)},RB,AAA,${i + 1}`).join('\n') };
+    const options = { profile, advice: { basis: { picks: { 1: {} }, leagueKey: 'k', season: '2026' }, player: () => null }, teamRosters: async () => [], now: Date.parse('2026-12-31') };
+    const estimated = await keeperValuer({ ...options, kv: new MemoryKv(), ranks: null });
+    assert.deepEqual(estimated.from, { source: 'the early 2027 draft estimate', date: '2026-12-31' });
+    // The 40th back takes the first back's slot (round 1) and the first takes his (round 4).
+    assert.deepEqual([fortieth, first].map((name) => estimated.value(name, { canKeep: true, cost: 10 }, 'RB')), [9, 6]);
+    const calledRound = await keeperValuer({ ...options, ranks: null, kv: new MemoryKv({ 'myPrices:snake': { prices: { backbn: [6, 7] } } }) });
+    assert.equal(calledRound.value(fortieth, { canKeep: true, cost: 10 }, 'RB'), 3);
+    assert.match(calledRound.from.source, /with your round calls$/);
+    // With too small a player list, pasted ranks are used as before.
+    const short = await keeperValuer({ ...options, kv: new MemoryKv(), ranks: null, profile: { ...profile, playersCsv: 'name,pos,adp\nA,RB,1' } });
+    assert.match(short.why, /rest-of-season/);
+  } finally { globalThis.NextSeasonPrices = real; }
+
   // A failed Yahoo read leaves a note and no costs.
   const failed = await keeperAdvice({ kv: new MemoryKv(), key: league, profile: { id: 'fantastic-auction', keeperCostType: 'dollar' },
     read: async () => { throw new Error('Yahoo API 500'); }, collect: () => [], playerRows: () => [] });

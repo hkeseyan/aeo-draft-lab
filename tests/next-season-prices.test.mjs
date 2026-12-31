@@ -61,6 +61,32 @@ ev(`NextSeasonPrices.expires='2999-01-01';applyLeagueProfile("aeo-keepers")`);
 await new Promise(r=>setTimeout(r,100));
 assert.equal(ev('nextSeasonPrice("Test Runner","RB")'),null);
 
+// The snake league shows next season's round from the estimate, or my own call.
+ev(`window.ME={admin:true};
+  const owners=Array.from({length:LEAGUE.teams},(_,i)=>i?'Team '+i:'Me');
+  const backs=PLAYERS.filter(p=>p.pos==='RB').sort((a,b)=>marketAdp(a)-marketAdp(b));
+  window.first=backs[0].name;window.late=backs[25].name;
+  NextSeasonPrices.leagues['fantastic-auction'][KeeperRules.priceName(window.late)+'|RB']=[90,90];
+  NextSeasonPrices.leagues['fantastic-auction'][KeeperRules.priceName(window.first)+'|RB']=[1,1];
+  window.yahooKeyFor=async()=>'461.l.2';
+  window.yahooLeagueBoard=async()=>({priced:true,notes:[],rows:owners.map((o,i)=>({owner:o,mine:!i,name:i===0?window.late:i===1?window.first:'Nobody '+i,pos:'RB',got:8,cost:7,years:0}))});`);
+const snake=async()=>{
+  await ev('showYahooKeeperCosts()');
+  const tables=[...w.document.querySelectorAll('#nextKeeperCosts table')];
+  const row=name=>[...tables.flatMap(t=>[...t.tBodies[0].rows])].map(tr=>[...tr.cells].map(td=>td.textContent)).find(c=>c[0].includes(name));
+  return {head:tables[0].tHead.textContent,late:row(ev('window.late')),first:row(ev('window.first'))};
+};
+let shown=await snake();
+assert.ok(shown.head.includes('2027 goes'),shown.head);
+// The estimate swaps them: the 26th back takes the first slot, the first drops.
+assert.equal(shown.late.at(-2),'R1',String(shown.late));
+assert.notEqual(shown.first.at(-2),'R1',String(shown.first));
+assert.ok(w.document.querySelector('#nextKeeperStatus').textContent.includes('early, rough 2027 order'));
+ev(`MY_PRICES={league:CURRENT_LEAGUE_ID,prices:{[KeeperRules.priceName(window.late)]:[3,4]}}; window.loadMyPrices=async()=>{}`);
+shown=await snake();
+assert.deepEqual(shown.late.slice(-2),['R3–4 (mine)','+3']);
+assert.equal(ev('nextSeasonPrice(window.late,"RB")'),null,'a round call is not read as dollars');
+
 dom.window.close();
 console.log('Next-season price ranges: both auction leagues, keep/close/drop call, labels and expiry passed.');
 process.exit(0);

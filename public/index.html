@@ -616,8 +616,8 @@
       <div style="margin-top:8px">
         <button class="btn ghost" id="nextKeeperBtn" style="display:none">Show next season's keeper costs (from Yahoo's draft)</button>
         <div class="small muted" id="nextKeeperStatus" style="margin-top:6px"></div>
-        <details id="myPricesPanel" style="display:none;margin:8px 0"><summary><b>My price calls</b> <span class="small muted">· private</span></summary>
-          <p class="small muted">One player per line with what you think he'll go for, such as <code>Jane Doe 12-20</code>. These replace the early estimate in this league's keeper costs, bids and trade verdicts. Saved to your account only. Save it empty to clear.</p>
+        <details id="myPricesPanel" style="display:none;margin:8px 0"><summary><b id="myPricesTitle">My price calls</b> <span class="small muted">· private</span></summary>
+          <p class="small muted"><span id="myPricesHint"></span> Saved to your account only. Save it empty to clear.</p>
           <textarea id="myPricesText" rows="4" spellcheck="false" style="font-family:monospace;width:100%" aria-label="My price calls"></textarea>
           <div class="row" style="margin-top:6px"><button class="btn ghost" id="myPricesSave">Save my prices</button><span class="small muted" id="myPricesStatus"></span></div>
         </details>
@@ -4912,28 +4912,28 @@ function byKeeperChoice(habits){
   const want=x=>!habits?x.val:x.pos==='RB'?x.val+habits.rbExtra:x.pos==='TE'&&x.val<habits.teFull?x.val-habits.teShort:x.val;
   return (a,b)=>group(a)-group(b)||(group(a)===0?want(b)-want(a):group(a)===1?b.val-a.val:0);
 }
-function keeperDraftBoard(keepers,pickOwner,lean=activeLean()){
+function keeperDraftBoard(keepers,pickOwner,lean=activeLean(),adpOf=marketAdp){
   const {paid}=payKeepers(keepers,pickOwner||ownerOf);
   const used=new Set(paid.map(x=>x.pick)), own=new Map(paid.map(x=>[x.p.id,x.pick]));
   const open=[];for(let o=1;o<=totalPicks;o++)if(!used.has(o))open.push(o);
   const gone=new Set(keepers.map(k=>(findPlayer(k.name)||{}).id));
   if(lean){
-    const free=PLAYERS.filter(p=>!gone.has(p.id)).sort((a,b)=>marketAdp(a)-marketAdp(b));
+    const free=PLAYERS.filter(p=>!gone.has(p.id)).sort((a,b)=>adpOf(a)-adpOf(b));
     const ranks=list=>new Map(DraftLean.order(list,lean).map((p,i)=>[p.id,i]));
     const base=ranks(free);
     return player=>{
       const mine=own.get(player.id);
       if(!gone.has(player.id))return open[base.get(player.id)]||null;
       // A kept player is priced with his own pick handed back.
-      let at=free.findIndex(p=>marketAdp(p)>=marketAdp(player));if(at<0)at=free.length;
+      let at=free.findIndex(p=>adpOf(p)>=adpOf(player));if(at<0)at=free.length;
       const i=ranks(free.slice(0,at).concat(player,free.slice(at))).get(player.id);
       const mineOpen=mine==null?open:open.concat(mine).sort((a,b)=>a-b);
       return mineOpen[i]||null;
     };
   }
-  const adps=PLAYERS.filter(p=>!gone.has(p.id)).map(marketAdp).sort((a,b)=>a-b);
+  const adps=PLAYERS.filter(p=>!gone.has(p.id)).map(p=>adpOf(p)).sort((a,b)=>a-b);
   return player=>{
-    const adp=marketAdp(player);let lo=0,hi=adps.length;
+    const adp=adpOf(player);let lo=0,hi=adps.length;
     while(lo<hi){const mid=(lo+hi)>>1;if(adps[mid]<adp)lo=mid+1;else hi=mid;}
     const mine=own.get(player.id);
     if(mine==null)return open[lo]||null;
@@ -4946,11 +4946,11 @@ const roundOfPick=pick=>pick==null?LEAGUE.rounds+1:Math.ceil(pick/LEAGUE.teams);
 // Rivals keep their best players, so before declarations each team in `teams`
 // ([{slot, roster:[{name, round}]}]) is given up to maxKeepers positive-value
 // keepers. Two passes: the second prices them against the first's board.
-function projectKeepers(base,teams,pickOwner,habits=activeKeeperHabits()){
+function projectKeepers(base,teams,pickOwner,habits=activeKeeperHabits(),adpOf=marketAdp){
   let extra=[];
   const choice=byKeeperChoice(habits);
   for(let pass=0;pass<2;pass++){
-    const goes=keeperDraftBoard(base.concat(extra),pickOwner);
+    const goes=keeperDraftBoard(base.concat(extra),pickOwner,activeLean(),adpOf);
     extra=teams.flatMap(t=>t.roster.map(r=>{
         const p=findPlayer(r.name);if(!p)return null;
         const pick=goes(p);return {name:r.name,team:t.slot,round:r.round,pick,pos:p.pos,val:r.round-roundOfPick(pick)};
@@ -6976,7 +6976,12 @@ function updateKeeperCopy(){
   if(nextBtn){
     nextBtn.style.display=(LEAGUE.leagueType==='keeper'&&yahooLinked(prof))?'':'none';
     nextBtn.onclick=showYahooKeeperCosts;el('nextKeeperStatus').textContent='';el('nextKeeperCosts').innerHTML='';
-    el('myPricesPanel').style.display=ME.admin&&nextSeasonTable()?'':'none';
+    el('myPricesPanel').style.display=ME.admin&&(nextSeasonTable()||snakeEstimate())?'':'none';
+    const rounds=!!snakeEstimate();
+    el('myPricesTitle').textContent=rounds?'My round calls':'My price calls';
+    el('myPricesHint').textContent=rounds?'One player per line with the round you think they’ll go in, such as “Jane Doe 3” or “Jane Doe 3-4”. These replace the early estimate in this league’s keeper values, bids and trade verdicts.'
+      :'One player per line with what you think they’ll go for, such as “Jane Doe 12-20”. These replace the early estimate in this league’s keeper costs, bids and trade verdicts.';
+    el('myPricesSave').textContent=rounds?'Save my rounds':'Save my prices';
     el('myPricesPanel').open=false;el('myPricesText').value='';el('myPricesStatus').textContent='';
     MY_PRICES={league:'',prices:{}};
   }
@@ -7858,6 +7863,19 @@ function nextSeasonTable(){
   // Asked at boot, so a missing script must not stop the page loading.
   return globalThis.KeeperRules?KeeperRules.priceTable(globalThis.NextSeasonPrices,CURRENT_LEAGUE_ID,new Date().toISOString().slice(0,10)):null;
 }
+// A snake keeper league's early estimate of next season's draft: the one-QB
+// auction estimate orders players within a position.
+function snakeEstimate(){
+  if(!globalThis.KeeperRules||SPORT.id!=='nfl'||LEAGUE.leagueType!=='keeper'||LEAGUE.keeperCostType!=='round'||LEAGUE.superflex)return null;
+  return KeeperRules.priceTable(globalThis.NextSeasonPrices,KeeperRules.ONE_QB_ESTIMATE,new Date().toISOString().slice(0,10));
+}
+function nextSeasonAdpOf(table){
+  const slots=KeeperRules.nextSeasonAdp(PLAYERS.map(p=>({name:p.name,pos:p.pos,adp:marketAdp(p)})),table);
+  const byId=new Map(PLAYERS.map((p,i)=>[p.id,slots[i]]));
+  return p=>byId.has(p.id)?byId.get(p.id):marketAdp(p);
+}
+// My call of the round a player goes in, or null.
+const myRound=name=>snakeEstimate()&&myPrices()[KeeperRules.priceName(name)]||null;
 // My own price calls for this league, which replace the estimate.
 let MY_PRICES={league:'',prices:{}};
 const myPrices=()=>MY_PRICES.league===CURRENT_LEAGUE_ID?MY_PRICES.prices:{};
@@ -7865,7 +7883,7 @@ const isMyPrice=name=>!!myPrices()[KeeperRules.priceName(name)];
 // Loads them, or saves when a body is given.
 async function loadMyPrices(body){
   const league=CURRENT_LEAGUE_ID, status=el('myPricesStatus');
-  if(!ME.admin||!nextSeasonTable())return;
+  if(!ME.admin||!(nextSeasonTable()||snakeEstimate()))return;
   try{
     const r=await fetch('/api/my-prices?league='+encodeURIComponent(league),body?{method:'PUT',headers:{...tokenHdr(),'Content-Type':'application/json'},body:JSON.stringify(body)}:{headers:tokenHdr(),cache:'no-store'});
     const d=await r.json();if(!r.ok)throw new Error(d.error||('HTTP '+r.status));
@@ -7879,7 +7897,8 @@ async function loadMyPrices(body){
   }catch(e){status.textContent='⚠ '+e.message;}
 }
 function nextSeasonPrice(name,pos){
-  return KeeperRules.priceRange(nextSeasonTable(),name,pos,myPrices());
+  const table=nextSeasonTable();   // dollars, so only where the league has them
+  return table?KeeperRules.priceRange(table,name,pos,myPrices()):null;
 }
 function priceRangeText(range){return range[0]===range[1]?'$'+range[0]:'$'+range[0]+'–'+range[1];}
 // Keep below the whole range, drop above it, otherwise it could go either way.
@@ -7900,12 +7919,14 @@ async function showYahooKeeperCosts(){
     const owners=[...new Set(board.rows.slice().sort((a,b)=>b.mine-a.mine||a.owner.localeCompare(b.owner)).map(r=>r.owner))];
     // Next season nobody has declared, so every team is assumed to keep its best.
     let goes=null;
+    const estimate=auction?null:snakeEstimate(), season=estimate&&globalThis.NextSeasonPrices.season;
     if(!auction&&owners.length===LEAGUE.teams&&LEAGUE.maxKeepers>0){
       const own=ov=>slotForOverall(ov).slot;   // this season's pick trades don't carry over
       const teams=owners.map((o,i)=>({slot:OWNER_SLOT[o]||i+1,roster:board.rows.filter(r=>r.owner===o&&r.cost!=='NONE')
         .map(r=>({name:r.name,round:r.cost}))}));
       if(new Set(teams.map(t=>t.slot)).size!==teams.length)teams.forEach((t,i)=>t.slot=i+1);
-      goes=keeperDraftBoard(projectKeepers([],teams,own),own);
+      const adpOf=estimate?nextSeasonAdpOf(estimate):marketAdp;
+      goes=keeperDraftBoard(projectKeepers([],teams,own,activeKeeperHabits(),adpOf),own,activeLean(),adpOf);
     }
     const showYears=!!rules.maxKeeperSeasons;
     const showPrice=auction&&!!nextSeasonTable();
@@ -7918,14 +7939,16 @@ async function showYahooKeeperCosts(){
       const card=document.createElement('div');card.className='card';
       const head=document.createElement('h2');head.textContent=owner;card.appendChild(head);
       const table=document.createElement('table');table.className='keeper-table';
-      addRow(table.createTHead(),['Player','Drafted',...(showYears?['Yrs kept']:[]),'Keep',...(goes?['Goes','Val']:[]),...(showPrice?[globalThis.NextSeasonPrices.season+' price','Call']:[])],'th');
+      addRow(table.createTHead(),['Player','Drafted',...(showYears?['Yrs kept']:[]),'Keep',...(goes?[season?season+' goes':'Goes','Val']:[]),...(showPrice?[globalThis.NextSeasonPrices.season+' price','Call']:[])],'th');
       const body=table.createTBody();
       const mine=board.rows.filter(r=>r.owner===owner).map(r=>{
         const p=goes&&r.cost!=='NONE'?findPlayer(r.name):null, pick=p?goes(p):null;
         const range=showPrice?nextSeasonPrice(r.name,r.pos):null;
         // With a price range, "value" is its middle over what keeping costs.
-        const val=p?r.cost-roundOfPick(pick):range&&r.cost!=='NONE'?(range[0]+range[1])/2-r.cost:null;
-        return {...r,p,pick,range,val};
+        // My own call of the round beats the estimate.
+        const call=goes&&r.cost!=='NONE'?myRound(r.name):null;
+        const val=call?r.cost-Math.round((call[0]+call[1])/2):p?r.cost-roundOfPick(pick):range&&r.cost!=='NONE'?(range[0]+range[1])/2-r.cost:null;
+        return {...r,p,pick,range,val,mine:call};
       });
       // Best value first, then what can't be valued, then what can't be kept.
       const rank=r=>r.cost==='NONE'?2:r.val===null?1:0;
@@ -7936,7 +7959,9 @@ async function showYahooKeeperCosts(){
         const cells=[who,drafted];
         if(showYears)cells.push(r.years===null?'?':String(r.years));
         cells.push(r.cost==='NONE'?'✕':auction?'$'+r.cost:roundChip(r.cost));
-        if(goes)cells.push(r.p?goesText(r.pick):'—',keeperCell(r.p?valText(r.val):'—',keeperValClass(r.val)));
+        const round=r.mine?'R'+(r.mine[0]===r.mine[1]?r.mine[0]:r.mine[0]+'–'+r.mine[1])+' (mine)':r.p?goesText(r.pick):'—';
+        const known=r.val!==null&&(r.p||r.mine);
+        if(goes)cells.push(round,keeperCell(known?valText(r.val):'—',keeperValClass(known?r.val:null)));
         if(showPrice){
           const call=r.range&&r.cost!=='NONE'?keepCall(r.cost,r.range):'—';
           cells.push(r.range?priceRangeText(r.range)+(isMyPrice(r.name)?' (mine)':''):'—',keeperCell(call,call==='Keep'?'val-good':call==='Drop'?'val-bad':''));
@@ -7947,7 +7972,7 @@ async function showYahooKeeperCosts(){
       card.appendChild(table);box.appendChild(card);
     });
     status.textContent=(board.priced?'Nothing saved. ✕ = can’t be kept.':'No costs to show.')
-      +(goes?' “Goes” assumes each team keeps its best '+LEAGUE.maxKeepers+', on last preseason’s ADP'+(activeLean()?', mixed by position the way this league drafts':'')+'.':'')
+      +(goes?' “Goes” assumes each team keeps its best '+LEAGUE.maxKeepers+', '+(season?'in an early, rough '+season+' order (dynasty rank and '+(season-1)+' scoring within each position)':'on last preseason’s ADP')+(activeLean()?', mixed by position the way this league drafts':'')+'.':'')
       +(showPrice?' '+nextSeasonNote():'')
       +(board.notes.length?' ⚠ '+board.notes.join('; ')+'.':'');
   }catch(e){status.textContent='⚠ '+e.message;}
@@ -8218,7 +8243,10 @@ function keeperTag(k,p){
   if(!k)return '';
   const range=p&&k.canKeep&&k.cost!=null?nextSeasonPrice(p.name,p.pos):null;
   const price=range?' · '+(isMyPrice(p.name)?'my':globalThis.NextSeasonPrices.season)+' price '+priceRangeText(range)+': '+keepCall(k.cost,range).toLowerCase():'';
-  return ' <span class="muted">('+faabEsc(k.label+(k.canKeep&&k.yearsKept?', kept '+k.yearsKept+' yr':'')+price)+')</span>';
+  // A snake keeper's value is rounds saved, so this is the round it was judged on.
+  const round=/^keep R/.test(k.label)&&k.value!=null?k.cost-k.value:0;
+  const goes=round>LEAGUE.rounds?' · likely undrafted':round>0?' · goes about R'+round:'';
+  return ' <span class="muted">('+faabEsc(k.label+(k.canKeep&&k.yearsKept?', kept '+k.yearsKept+' yr':'')+price+goes)+')</span>';
 }
 function keeperNote(info){
   if(!info)return '';

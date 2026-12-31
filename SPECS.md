@@ -401,6 +401,18 @@ A call replaces the estimate for that player in that league's keeper table,
 labels, bids and trade verdicts, and marks the price as yours. Saved in KV
 (`myPrices:<league>`, `GET/PUT /api/my-prices`), never in the repo.
 
+**Early round estimate for snake keeper leagues (2026-12-31).** Until that
+season's rankings exist, next season's draft order for a one-QB NFL snake
+keeper league is estimated: the players of each position swap among the August
+ADP slots they hold, ordered by the middle of their 2027 one-QB price range
+(dynasty rank and 2026 full-PPR scoring), then mixed by position the way the
+league drafts. Players without an estimate, kickers and defences keep their
+slot. It drives **Show next season's keeper costs** (“2027 goes”, Val), and on
+the server the keeper values behind AEO bids and trade verdicts, ahead of pasted
+ROS ranks. **My round calls** (the same private box, in rounds) replaces the
+estimate for a player. No season-after value for snake yet. It expires with the
+price estimate (2027-08-01), and ADP or pasted ranks are used again.
+
 - **Trade offers:** each pending offer says whether the best players you could
   keep, up to the league's limit, are worth more or less after it. It says it
   can't judge when a traded player has no value or the offer includes draft

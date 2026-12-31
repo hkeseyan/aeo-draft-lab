@@ -4,6 +4,7 @@
 // passed in as `read(path)` returning parsed JSON.
 import './public/keeper-rules.js';
 import './public/next-season-prices.js';
+import './public/draft-lean.js';
 import { AGE_CURVE } from './dynasty-values.js';
 import { NFL_PRODUCTION } from './nfl-production.js';
 
@@ -165,6 +166,19 @@ export function thisSeason({ profile, advice, ranks, now = Date.now() }) {
   };
 }
 
+// A snake league's early order for next season: the estimate within each
+// position, mixed the way the league drafts.
+function estimatedOrder(profile, table) {
+  const [head, ...rows] = String(profile.playersCsv || '').split('\n').map((l) => l.split(',').map((c) => c.trim()));
+  const at = (c) => head.indexOf(c);
+  const players = rows.map((r) => ({ name: r[at('name')], pos: r[at('pos')], adp: Number(r[at('adp')]) })).filter((p) => p.name && p.adp > 0);
+  if (players.length < 100) return null;
+  const slots = Rules.nextSeasonAdp(players, table);
+  const sorted = players.map((p, i) => ({ ...p, adp: slots[i] })).sort((a, b) => a.adp - b.adp);
+  const lean = profile.draftLean;
+  return (lean && lean.teams === (Number(profile.teams) || 12) ? globalThis.DraftLean.order(sorted, lean) : sorted).map((p) => p.name);
+}
+
 const PROJECTION_MS = 24 * 60 * 60 * 1000;
 // value(player{name, key, pos}) for this league, or null when it can't be had.
 export async function keeperValuer({ kv, profile, advice, ranks, teamRosters, now = Date.now() }) {
@@ -187,6 +201,18 @@ export async function keeperValuer({ kv, profile, advice, ranks, teamRosters, no
     const calls = Object.keys(mine || {}).length ? ', with your price calls' : '';
     return { from: { source: `the ${season} price estimate, middle of each range${calls}`, date: asOf },
       parts: price, value: (name, keeper, pos) => price(name, keeper, pos).value };
+  }
+  // A snake league is ordered by the early estimate too, ahead of pasted ranks,
+  // and my own round calls beat it.
+  let calls = null;
+  if (profile?.keeperCostType === 'round' && (profile.sport || 'nfl') === 'nfl' && !profile.superflex) {
+    const data = globalThis.NextSeasonPrices;
+    const table = Rules.priceTable(data, Rules.ONE_QB_ESTIMATE, new Date(now).toISOString().slice(0, 10));
+    const names = table && estimatedOrder(profile, table);
+    if (names) {
+      ranks = { names, updatedAt: data.asOf, source: `the early ${data.season} draft estimate` };
+      calls = (await kv?.get(myPricesKey(profile.id), { type: 'json' }))?.prices || null;
+    }
   }
   if (!ranks) return { why: 'No rest-of-season ranks are loaded. Paste them in Waiver Lab.' };
   if (!advice?.basis || !Object.keys(advice.basis.picks).length) return { why: 'Keeper costs are not available.' };
@@ -211,10 +237,11 @@ export async function keeperValuer({ kv, profile, advice, ranks, teamRosters, no
   const upcoming = (Number(advice.basis.season) || new Date(now).getUTCFullYear()) + 1;
   const price = (name, keeper, pos) => {
     if (!keeper?.canKeep) return parts(0, null);
-    const next = value({ name, cost: keeper.cost });
+    const call = calls?.[Rules.priceName(name)];
+    const next = call ? keeper.cost - Math.round((call[0] + call[1]) / 2) : value({ name, cost: keeper.cost });
     return parts(next, auction && next != null ? laterSurplus(profile, name, position(pos), upcoming + 1, next + keeper.cost, keeper.cost) : null);
   };
-  return { from: { source: ranks.source, date: String(ranks.updatedAt || '').slice(0, 10) },
+  return { from: { source: ranks.source + (Object.keys(calls || {}).length ? ', with your round calls' : ''), date: String(ranks.updatedAt || '').slice(0, 10) },
     parts: price, value: (name, keeper, pos) => price(name, keeper, pos).value };
 }
 

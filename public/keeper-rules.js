@@ -148,5 +148,23 @@
     const opener=Date.UTC(year,8,1+(8-first)%7+3), length=17*7*864e5;
     return Math.max(0,Math.min(1,(opener+length-now)/length));
   }
-  root.KeeperRules={LATER_WEIGHT,keeperTotal,TRADE_WEIGHTS,seasonLeft,priceTable,priceName,priceRange,parsePrices,LEAGUE_DEFAULTS,rulesFor,cost,yearsKept,outcome,nameKey,parseRanks,nextSeasonValue,best,projectKept,BID_RULE,bidChange};
+  // Next season's draft order for a snake league, from the early estimate: the
+  // players of a position swap among the draft slots they hold now, so the mix
+  // of positions stays as it is. Those without an estimate keep their slot.
+  // players: [{name,pos,adp}]; returns their slot for next season, same order.
+  // The one-QB auction estimate supplies the order within a position.
+  const ONE_QB_ESTIMATE='fantastic-auction';
+  function nextSeasonAdp(players,table){
+    const out=players.map(p=>p.adp),groups={};
+    players.forEach((p,i)=>{
+      const range=priceRange(table,p.name,p.pos);
+      if(range)(groups[p.pos]=groups[p.pos]||[]).push({i,mid:(range[0]+range[1])/2,adp:p.adp});
+    });
+    Object.values(groups).forEach(list=>{
+      const slots=list.map(x=>x.adp).sort((a,b)=>a-b);
+      list.sort((a,b)=>b.mid-a.mid||a.adp-b.adp).forEach((x,k)=>{out[x.i]=slots[k];});
+    });
+    return out;
+  }
+  root.KeeperRules={ONE_QB_ESTIMATE,nextSeasonAdp,LATER_WEIGHT,keeperTotal,TRADE_WEIGHTS,seasonLeft,priceTable,priceName,priceRange,parsePrices,LEAGUE_DEFAULTS,rulesFor,cost,yearsKept,outcome,nameKey,parseRanks,nextSeasonValue,best,projectKept,BID_RULE,bidChange};
 })(typeof globalThis==='object'?globalThis:this);
