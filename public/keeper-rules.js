@@ -79,9 +79,12 @@
   // saved (curve[n] = price of the n-th ranked player). `kept` are the players
   // off the board. Draft slots aren't known yet, so a keeper is taken to use up
   // the middle of his round.
-  function nextSeasonValue({names,kept=[],teams,rounds,auction,curve=[],minBid=1}){
+  function nextSeasonValue({names,kept=[],teams,rounds,auction,curve=[],minBid=1,calls}){
     const order=names.map(nameKey), place=new Map(order.map((k,i)=>[k,i]));
     return player=>{
+      // In a snake league, my own call of the round he goes in beats the board.
+      const call=!auction&&calls&&calls[priceName(player.name)];
+      if(call)return player.cost-Math.round((call[0]+call[1])/2);
       const key=nameKey(player.name), at=place.get(key);
       if(at==null)return null;
       if(auction)return (curve[at]!=null?curve[at]:minBid)-player.cost;

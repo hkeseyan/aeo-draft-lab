@@ -405,7 +405,7 @@ labels, bids and trade verdicts, and marks the price as yours. Saved in KV
 under “Next season's Goes” also values AEO keepers for trade verdicts and bids
 on the server, ahead of pasted ROS ranks; it expires with the estimate.
 **My round calls** (the same private box, in rounds) replaces the estimate for a
-player in the keeper table and in that advice. There is no season-after value
+player in the keeper table and in that advice, including who is assumed kept. There is no season-after value
 for snake yet.
 
 - **Trade offers:** each pending offer says whether the best players you could
