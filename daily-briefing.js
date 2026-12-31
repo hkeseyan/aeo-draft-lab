@@ -5,6 +5,7 @@
 // Never sends notifications by itself and never hides stale/unknown reads.
 
 import { sha256Hex } from './coverage-ledger.js';
+import { computeWaiverClearInfo } from './waiver-opportunities.js';
 
 export const BRIEF_INDEX_KEY = 'briefIndex';
 export const BRIEF_EMAIL_CONFIG_KEY = 'briefingEmailConfig';
@@ -65,7 +66,7 @@ export function briefingEmailHtml(briefing, dashboardUrl = 'https://aeo-draft-la
     const bid = w.faab_bid != null ? ` ($${w.faab_bid})` : '';
     return `${w.leagueName}${w.mine ? ' [YOU]' : ''}: +${adds}${bid}${drops ? ` / -${drops}` : ''}`;
   });
-  const drops = (briefing?.newlyDropped || []).slice(0, 12).map((d) => `${d.leagueName}: ${d.name}${d.pos ? ` (${d.pos})` : ''}${d.team ? ` ${d.team}` : ''}`);
+  const drops = (briefing?.newlyDropped || []).slice(0, 12).map((d) => `${d.leagueName}: ${d.name}${d.pos ? ` (${d.pos})` : ''}${d.team ? ` ${d.team}` : ''}${d.clearLabel ? ` — ${d.clearLabel}` : ''}`);
   const advs = (briefing?.advisories || []).slice(0, 10).map((a) => `${a.leagueName}: ${a.message}`);
   const gaps = (briefing?.uncertainty || []).slice(0, 8).map((u) => `${u.leagueName} [${u.status}]: ${(u.reasons || [])[0] || 'Check coverage details.'}`);
   return `<div style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;max-width:680px;color:#111;line-height:1.45">
@@ -198,12 +199,17 @@ export function buildDailyBriefing({
           ...w,
         });
       }
+      const waiverDays = entry.settings?.rules?.waiver_time;
       for (const d of scan.recentDrops || []) {
+        const clearInfo = computeWaiverClearInfo(d.timestamp, waiverDays, now, d.destination_type);
         newlyDropped.push({
           leagueId: entry.leagueId,
           leagueName: label,
           sport: entry.sport,
           scannedAt: scan.scannedAt || null,
+          clearDate: clearInfo.clearDate,
+          waiverLocked: clearInfo.isLocked,
+          clearLabel: clearInfo.label,
           ...d,
         });
       }
@@ -252,7 +258,7 @@ export function buildDailyBriefing({
     lines.push('');
     lines.push(`Newly dropped watchlist (${newlyDropped.length}):`);
     for (const d of newlyDropped.slice(0, 10)) {
-      lines.push(`- ${d.leagueName}: ${d.name}${d.pos ? ` (${d.pos})` : ''}${d.team ? ` ${d.team}` : ''}`);
+      lines.push(`- ${d.leagueName}: ${d.name}${d.pos ? ` (${d.pos})` : ''}${d.team ? ` ${d.team}` : ''}${d.clearLabel ? ` — ${d.clearLabel}` : ''}`);
     }
   }
 

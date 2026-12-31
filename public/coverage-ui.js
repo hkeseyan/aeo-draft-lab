@@ -161,6 +161,7 @@
           ${entry.platform === 'yahoo' ? `<button type="button" class="btn ghost small" data-cov-archive="${esc(entry.leagueId)}">Archive waiver history</button>` : ''}
           ${entry.platform === 'yahoo' && isGuillotine ? `<button type="button" class="btn ghost small" data-cov-guillotine="${esc(entry.leagueId)}">FAAB market</button>` : ''}
           ${isRoto ? `<button type="button" class="btn ghost small" data-cov-worthiness="${esc(entry.leagueId)}">Start worthiness</button>` : ''}
+          <button type="button" class="btn ghost small" data-cov-waivers="${esc(entry.leagueId)}">Waiver targets</button>
           ${ackBtn}
         </div>
       </div>
@@ -175,6 +176,7 @@
       ${uncHtml}
       <div data-cov-guillotine-panel="${esc(entry.leagueId)}" style="margin-top:8px"></div>
       <div data-cov-worthiness-panel="${esc(entry.leagueId)}" style="margin-top:8px"></div>
+      <div data-cov-waivers-panel="${esc(entry.leagueId)}" style="margin-top:8px"></div>
       <details class="small" style="margin-top:8px">
         <summary class="muted">IL rules, lineup mode &amp; settings baseline${ruleSummary ? ` — ${esc(ruleSummary)}` : ''}</summary>
         <div style="margin-top:6px">
@@ -242,6 +244,9 @@
     });
     listEl.querySelectorAll('[data-cov-worthiness]').forEach((btn) => {
       btn.onclick = () => loadRotoStartWorthiness(btn.dataset.covWorthiness, btn);
+    });
+    listEl.querySelectorAll('[data-cov-waivers]').forEach((btn) => {
+      btn.onclick = () => loadWaiverOpportunities(btn.dataset.covWaivers, btn);
     });
   }
 
@@ -516,6 +521,56 @@
       panel.innerHTML = `<div class="small muted">Start worthiness unavailable: ${esc(e.message)}</div>`;
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = 'Start worthiness'; }
+    }
+  }
+
+  function renderWaiverOpportunities(data) {
+    const dc = data?.dropCost || {};
+    const rec = data?.recommendation === 'NO_MOVE_RECOMMENDED';
+    const recBadge = rec
+      ? '<span style="display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;background:#854d0e;color:#fef9c3">No move recommended</span>'
+      : '<span style="display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;background:#166534;color:#dcfce7">Targets ranked</span>';
+    const warnHtml = dc.warning
+      ? `<div class="small" style="margin-top:6px;padding:6px 8px;border-radius:6px;background:rgba(154,52,18,.28);color:#ffedd5"><b>Drop cost:</b> ${esc(dc.warning)}</div>`
+      : `<div class="small muted" style="margin-top:4px"><b>Drop cost:</b> ${dc.openRosterSpots > 0 ? `${esc(dc.openRosterSpots)} open roster spot(s) (0 drops needed)` : `${esc(dc.requiredDropsForOneAdd ?? 1)} drop(s) per add`}</div>`;
+    const cands = (Array.isArray(data?.candidates) ? data.candidates : []).slice(0, 10);
+    const rows = cands.map((c) => `<tr>
+      <td><b>${esc(c.name)}</b> <span class="muted">${esc(c.pos || '')}${c.team ? ` · ${esc(c.team)}` : ''}</span></td>
+      <td>${esc(c.clearLabel || c.availabilityStatus || '')}</td>
+      <td>${c.rosterPct != null ? `${Math.round(c.rosterPct)}%` : '—'}</td>
+      <td>${c.usableGames7d != null ? esc(c.usableGames7d) : '—'}</td>
+      <td class="muted">${esc((c.reasons || []).join('; '))}</td>
+    </tr>`).join('');
+    const drops = (Array.isArray(data?.newlyDroppedWatchlist) ? data.newlyDroppedWatchlist : []).filter((d) => !d.byMe).slice(0, 6);
+    const dropsHtml = drops.length
+      ? `<details class="small" style="margin-top:6px"><summary class="muted">Newly dropped watchlist (${drops.length})</summary><ul style="margin:4px 0 0 18px">${drops.map((d) => `<li><b>${esc(d.name)}</b>${d.pos ? ` (${esc(d.pos)})` : ''}${d.team ? ` ${esc(d.team)}` : ''} — ${esc(d.clearLabel || '')}${d.usableGames7d != null ? ` · ${esc(d.usableGames7d)}g in 7d` : ''}</li>`).join('')}</ul></details>`
+      : '';
+    return `<div style="padding:10px 12px;border:1px solid var(--line,#263044);border-radius:8px;background:rgba(15,23,42,.45)">
+      <div class="row" style="justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+        <b class="small">Waiver opportunity intelligence (read-only)</b>
+        ${recBadge}
+      </div>
+      <div class="small muted" style="margin-top:4px">${esc(data?.recommendationReason || '')}</div>
+      ${warnHtml}
+      ${rows ? `<table class="small" style="width:100%;margin-top:8px;border-collapse:collapse"><thead><tr><th align="left">Player</th><th align="left">Unlock / Status</th><th align="left">Own%</th><th align="left">7d GP</th><th align="left">Signals</th></tr></thead><tbody>${rows}</tbody></table>` : ''}
+      ${dropsHtml}
+    </div>`;
+  }
+
+  async function loadWaiverOpportunities(leagueId, btn = null) {
+    const panel = document.querySelector(`[data-cov-waivers-panel="${CSS.escape(leagueId)}"]`);
+    if (!panel) return;
+    if (btn) { btn.disabled = true; btn.textContent = 'Scanning…'; }
+    panel.innerHTML = `<div class="small muted">Evaluating waiver targets &amp; clear dates…</div>`;
+    try {
+      const r = await fetch(`/api/inseason/waiver-opportunities?league=${encodeURIComponent(leagueId)}&limit=10`, { headers: hdrs() });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data?.error || `HTTP ${r.status}`);
+      panel.innerHTML = renderWaiverOpportunities(data);
+    } catch (e) {
+      panel.innerHTML = `<div class="small muted">Waiver targets unavailable: ${esc(e.message)}</div>`;
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Waiver targets'; }
     }
   }
 
