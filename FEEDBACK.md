@@ -166,6 +166,9 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
 
 ## Entries
 
+- 🔧 2026-12-31 — **Basketball keeper value** (the user: "Start basketball keeper
+  value"): Game of Zones now counts this season and the season after in trade
+  verdicts. 🔧 until checked on real offers and players.
 - ✅ 2026-12-31 — **Two keeper follow-ups** (the user: "Build both fixes"): count
   the season after for the AEO snake league, and never suggest a player worth
   keeping as a waiver drop. See SPECS.md → "Next-season keeper value".
