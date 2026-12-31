@@ -68,7 +68,8 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
      real trades. AEO (snake) has the season after too (2026-12-31), and
      basketball has this season and the season after (age curve `NBA_AGE` in
      `yahoo-keeper-costs.js`, a guess; no early price estimate or bids; not
-     checked on real data). Still to do: and a value for next season's rookies at draft prep. The age step stands in for a dynasty
+     checked on real data). Still to do: a value for next season's rookies at
+     draft prep. The age step stands in for a dynasty
      ranking in the later season.
    - The user's own price calls go in the app (**My price calls**, private), not
      in this repo. The early estimates are rough; expect corrections.
