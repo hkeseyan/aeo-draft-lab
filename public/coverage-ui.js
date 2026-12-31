@@ -139,17 +139,28 @@
       rules.trade_ratify_type ? `Trade review: ${rules.trade_ratify_type}` : '',
     ].filter(Boolean).join(' · ');
 
+    const lm = entry.lineupMode || {};
+    const intentionalList = Array.isArray(lm.intentionalBench) ? lm.intentionalBench : [];
+    const modeTags = [
+      lm.efficiencyMode ? '<span class="tag" style="margin-left:6px">Efficiency mode</span>' : '',
+      lm.ignoreIdleSwaps ? '<span class="tag" style="margin-left:6px">Games-cap guard</span>' : '',
+      intentionalList.length ? `<span class="tag" style="margin-left:6px" title="${esc(intentionalList.join(', '))}">Deliberate bench (${intentionalList.length})</span>` : '',
+    ].filter(Boolean).join('');
+    const isGuillotine = /guillotine|off-with-their-heads/i.test(`${entry.leagueId || ''} ${entry.leagueName || ''} ${entry.format || ''}`);
+
     return `<div class="card" style="margin:10px 0;padding:12px 14px" data-cov-card="${esc(entry.leagueId)}">
       <div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
         <div>
           <b>${esc(entry.leagueName || entry.leagueId)}</b>
           ${entry.pilot ? '<span class="tag" style="margin-left:6px">Pilot</span>' : ''}
+          ${modeTags}
           <span class="small muted" style="margin-left:6px">${esc(String(entry.sport || '').toUpperCase())} · ${esc(entry.format || '')} · ${esc(entry.platform || '')}</span>
         </div>
         <div class="row" style="gap:6px;align-items:center;flex-wrap:wrap">
           ${statusBadge(entry.status)}
           <button type="button" class="btn ghost small" data-cov-check="${esc(entry.leagueId)}">Run live check</button>
           ${entry.platform === 'yahoo' ? `<button type="button" class="btn ghost small" data-cov-archive="${esc(entry.leagueId)}">Archive waiver history</button>` : ''}
+          ${entry.platform === 'yahoo' && isGuillotine ? `<button type="button" class="btn ghost small" data-cov-guillotine="${esc(entry.leagueId)}">FAAB market</button>` : ''}
           ${ackBtn}
         </div>
       </div>
@@ -162,8 +173,9 @@
       ${issuesHtml}
       ${advHtml}
       ${uncHtml}
+      <div data-cov-guillotine-panel="${esc(entry.leagueId)}" style="margin-top:8px"></div>
       <details class="small" style="margin-top:8px">
-        <summary class="muted">IL rules &amp; settings baseline${ruleSummary ? ` — ${esc(ruleSummary)}` : ''}</summary>
+        <summary class="muted">IL rules, lineup mode &amp; settings baseline${ruleSummary ? ` — ${esc(ruleSummary)}` : ''}</summary>
         <div style="margin-top:6px">
           <div><b>Yahoo IL/IR slots:</b> ${esc(ilSlots)}</div>
           <div><b>IL eligibility statuses:</b> ${esc(ilDisplay)}</div>
@@ -171,6 +183,17 @@
             <input type="text" data-cov-il-statuses="${esc(entry.leagueId)}" value="${esc(manualIl)}" placeholder="e.g. INJ, OFS, O" style="width:160px">
             <input type="text" data-cov-il-note="${esc(entry.leagueId)}" value="${esc(manualNote)}" placeholder="Optional note (e.g. confirmed Dec 27)" style="min-width:200px;flex:1">
             <button type="button" class="btn ghost small" data-cov-il-save="${esc(entry.leagueId)}">Save IL rule</button>
+          </div>
+          <div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--line,#263044)">
+            <div><b>Lineup mode &amp; deliberate bench holds</b></div>
+            <div class="row" style="margin-top:6px;gap:10px;flex-wrap:wrap;align-items:center">
+              <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" data-cov-mode-eff="${esc(entry.leagueId)}"${lm.efficiencyMode ? ' checked' : ''}> Efficiency mode (suppress idle swaps)</label>
+              <label style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" data-cov-mode-cap="${esc(entry.leagueId)}"${lm.ignoreIdleSwaps ? ' checked' : ''}> Games-cap / ignore idle swaps</label>
+            </div>
+            <div class="row" style="margin-top:6px;gap:6px;flex-wrap:wrap;align-items:center">
+              <input type="text" data-cov-mode-bench="${esc(entry.leagueId)}" value="${esc(intentionalList.join(', '))}" placeholder="Deliberately benched players (e.g. Dejounte Murray)" style="min-width:240px;flex:1">
+              <button type="button" class="btn ghost small" data-cov-mode-save="${esc(entry.leagueId)}">Save lineup mode</button>
+            </div>
           </div>
           ${(entry.settings?.recentChanges || []).length
             ? `<div style="margin-top:8px"><b>Recent commissioner changes</b><ul style="margin:4px 0 0 18px">${entry.settings.recentChanges
@@ -211,6 +234,12 @@
     });
     listEl.querySelectorAll('[data-cov-il-save]').forEach((btn) => {
       btn.onclick = () => saveManualIlRules(btn.dataset.covIlSave, btn);
+    });
+    listEl.querySelectorAll('[data-cov-mode-save]').forEach((btn) => {
+      btn.onclick = () => saveLineupMode(btn.dataset.covModeSave, btn);
+    });
+    listEl.querySelectorAll('[data-cov-guillotine]').forEach((btn) => {
+      btn.onclick = () => loadGuillotineMarket(btn.dataset.covGuillotine, '', btn);
     });
   }
 
@@ -341,6 +370,94 @@
     } catch (e) {
       if (statusEl) statusEl.textContent = `Save IL rule failed: ${e.message}`;
       if (btn) btn.disabled = false;
+    }
+  }
+
+  async function saveLineupMode(leagueId, btn) {
+    const statusEl = document.getElementById('coverageStatus');
+    const effEl = document.querySelector(`[data-cov-mode-eff="${CSS.escape(leagueId)}"]`);
+    const capEl = document.querySelector(`[data-cov-mode-cap="${CSS.escape(leagueId)}"]`);
+    const benchEl = document.querySelector(`[data-cov-mode-bench="${CSS.escape(leagueId)}"]`);
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+    try {
+      const r = await fetch(
+        `/api/inseason/coverage/lineup-mode?league=${encodeURIComponent(leagueId)}`,
+        {
+          method: 'POST',
+          headers: hdrs(true),
+          body: JSON.stringify({
+            efficiencyMode: Boolean(effEl?.checked),
+            ignoreIdleSwaps: Boolean(capEl?.checked),
+            intentionalBench: benchEl ? benchEl.value.trim() : '',
+          }),
+        }
+      );
+      const data = await r.json();
+      if (!r.ok) throw new Error(data?.error || `HTTP ${r.status}`);
+      if (statusEl) statusEl.textContent = `Saved lineup mode for ${leagueId}; re-auditing…`;
+      await fetch(`/api/inseason/coverage?league=${encodeURIComponent(leagueId)}&runAudit=1`, { headers: hdrs() }).catch(() => null);
+      await loadCoverage();
+    } catch (e) {
+      if (statusEl) statusEl.textContent = `Save lineup mode failed: ${e.message}`;
+      if (btn) { btn.disabled = false; btn.textContent = 'Save lineup mode'; }
+    }
+  }
+
+  function renderGuillotineMarket(leagueId, data, seasonLabel) {
+    const startCash = Number(data?.startingMarketCash) || 0;
+    const deadCash = Number(data?.cumulativeDeadBudget) || 0;
+    const deadPct = startCash > 0 ? `${((deadCash / startCash) * 100).toFixed(1)}%` : '—';
+    const phases = Object.entries(data?.byPhase || {}).map(([phase, stats]) => ({ phase, ...stats }));
+    const topBids = (Array.isArray(data?.bids) ? data.bids : [])
+      .slice()
+      .sort((a, b) => (b.faabBid || 0) - (a.faabBid || 0))
+      .slice(0, 8);
+    const fmtPct = (v) => (v == null || Number.isNaN(Number(v)) ? '—' : `${Number(v).toFixed(1)}%`);
+    const fmtUsd = (v) => (v == null ? '—' : `$${Math.round(Number(v)).toLocaleString('en-US')}`);
+    const phaseRows = phases.map((p) =>
+      `<tr><td>${esc(p.phase)}</td><td>${esc(p.count)}</td><td>${esc(fmtUsd(p.avgMarketCash))}</td><td>${esc(fmtUsd(p.medianBid))}</td><td>${esc(fmtPct(p.medianPctWinnerBudget))}</td><td>${esc(fmtPct(p.medianPctMarketCash))}</td></tr>`
+    ).join('');
+    const bidRows = topBids.map((b) =>
+      `<tr><td>${esc(b.date || '')}</td><td>${esc(b.player || '')}${b.pos ? ` <span class="muted">(${esc(b.pos)})</span>` : ''}</td><td><b>${esc(fmtUsd(b.faabBid))}</b></td><td>${esc(b.teamsAlive)}t</td><td>${esc(fmtPct(b.pctOfWinnerBudget))}</td><td>${esc(fmtUsd(b.totalMarketCashBefore))}</td></tr>`
+    ).join('');
+    return `<div style="padding:10px 12px;border:1px solid var(--line,#263044);border-radius:8px;background:rgba(15,23,42,.45)">
+      <div class="row" style="justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
+        <b class="small">Guillotine FAAB market (${esc(seasonLabel || data?.season || 'current')} · ${esc(data?.initialTeams || '?')} teams · ${esc(fmtUsd(startCash))} start)</b>
+        <div class="row" style="gap:6px">
+          <button type="button" class="btn ghost small" data-cov-guil-season="${esc(leagueId)}" data-season="">Current</button>
+          <button type="button" class="btn ghost small" data-cov-guil-season="${esc(leagueId)}" data-season="2025">2025</button>
+        </div>
+      </div>
+      <div class="small muted" style="margin-top:6px">
+        Chops detected: <b>${esc(data?.eliminationsDetected ?? 0)}</b> (${esc(data?.teamsRemaining ?? '?')} alive) ·
+        Spent: <b>${esc(fmtUsd(data?.totalFaabSpent))}</b> ·
+        Dead cash lost: <b>${esc(fmtUsd(deadCash))} (${esc(deadPct)})</b> ·
+        Remaining: <b>${esc(fmtUsd(data?.survivingMarketCashFinal))}</b>
+      </div>
+      ${phaseRows ? `<table class="small" style="width:100%;margin-top:8px;border-collapse:collapse"><thead><tr><th align="left">Phase</th><th align="left">Bids</th><th align="left">Avg Market $</th><th align="left">Median Bid</th><th align="left">Med % Winner $</th><th align="left">Med % Market $</th></tr></thead><tbody>${phaseRows}</tbody></table>` : ''}
+      ${bidRows ? `<details class="small" style="margin-top:6px"><summary class="muted">Top bids (${topBids.length} of ${esc(data?.totalFaabBids ?? topBids.length)})</summary><table class="small" style="width:100%;margin-top:4px;border-collapse:collapse"><thead><tr><th align="left">Date</th><th align="left">Player</th><th align="left">Bid</th><th align="left">Alive</th><th align="left">% Winner $</th><th align="left">Market $ Before</th></tr></thead><tbody>${bidRows}</tbody></table></details>` : ''}
+    </div>`;
+  }
+
+  async function loadGuillotineMarket(leagueId, season = '', btn = null) {
+    const panel = document.querySelector(`[data-cov-guillotine-panel="${CSS.escape(leagueId)}"]`);
+    if (!panel) return;
+    if (btn) { btn.disabled = true; btn.textContent = 'Loading…'; }
+    panel.innerHTML = `<div class="small muted">Loading guillotine FAAB market (${esc(season || 'current')})…</div>`;
+    try {
+      const qs = new URLSearchParams({ league: leagueId });
+      if (season) qs.set('season', season);
+      const r = await fetch(`/api/inseason/guillotine-history?${qs}`, { headers: hdrs() });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data?.error || `HTTP ${r.status}`);
+      panel.innerHTML = renderGuillotineMarket(leagueId, data, season || 'current');
+      panel.querySelectorAll('[data-cov-guil-season]').forEach((b) => {
+        b.onclick = () => loadGuillotineMarket(b.dataset.covGuilSeason, b.dataset.season || '');
+      });
+    } catch (e) {
+      panel.innerHTML = `<div class="small muted">FAAB market (${esc(season || 'current')}): ${esc(e.message)}</div>`;
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'FAAB market'; }
     }
   }
 
