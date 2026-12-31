@@ -1,29 +1,64 @@
-# Dynasty valuation: options to talk through
+# Dynasty valuation: decisions and open points
 
-Written 2026-12-31. **Nothing here is built.** It is the starting point for a
-conversation, and source terms were read on that date.
+Written 2026-12-31, updated the same day with the first answers. **Nothing here
+is built.** Source terms were read on that date.
 
 Dynasty means keeping a player costs nothing beyond the roster spot (see
 `SPECS.md` → "League profiles"). So a player's value is what they give over
 several seasons, not this season's value minus a keeper price.
 
-## The dynasty leagues the app knows
+## Decided (2026-12-31)
 
-| League | Where | Format |
-|---|---|---|
-| Peak D23 | Sleeper, NFL | 12 teams, superflex, PPR, 6-pt pass TD, TE premium (+1); QB, 2 RB, 3 WR, TE, 2 FLEX, SF; 3 IR, 3 taxi |
-| Peak D24 | Sleeper, NFL | 12 teams, superflex, PPR, 6-pt pass TD, TE premium (+0.5); QB, 2 RB, 3 WR, TE, 3 FLEX, SF; 4 IR, 4 taxi |
-| GSB Dynasty Football | Sleeper, NFL | 12 teams, 1 QB, PPR, 4-pt pass TD; QB, 2 RB, 3 WR, TE, 2 FLEX, K, DEF; 2 IR, 3 taxi |
-| SBCFBL | Fantrax, NBA | dynasty with player contracts and a salary cap, H2H categories. Fantrax's public API returns no contract or salary fields |
-| NCAA Power 5 Football | MFL | imported as dynasty on 2026-08-24; not in in-season coverage, so current status is unknown |
+1. **Two values per player:** Market and Mine.
+2. **Order of use:** trades, then cuts, then rookie drafts.
+3. **Football first.**
+4. **Mine looks three seasons ahead,** to start; adjust after seeing how good it is.
+5. **FantasyCalc as the market source** is fine. Disagreements get talked through
+   player by player. KeepTradeCut can start as a hand copy, with the aim of
+   working out its method later (see "Replicating KeepTradeCut").
 
-Game of Zones Dynasty is **not** in this list: despite the name it is a keeper
-league (`docs/KEEPERS.md`).
+## The leagues
 
-The three Sleeper rows come from the in-season connector's cached Sleeper
-settings (`league_type` 2, which is Sleeper's dynasty). **Their saved profiles
-say `redraft`**: the Sleeper importer (`GET /api/import/sleeper/:id`) sets no
-`leagueType`. Fix that before any valuation reads the profile.
+Six Sleeper NFL dynasty leagues, each reporting `league_type` 2 (dynasty) on
+Sleeper. All have 12 teams and full or half PPR.
+
+| League | QB | Scoring | Starters | IR / taxi |
+|---|---|---|---|---|
+| Peak D23 | superflex | PPR, 6-pt pass TD, TE +1 | QB, 2 RB, 3 WR, TE, 2 FLEX, SF | 3 / 3 |
+| Peak D24, D27, D28 | superflex | PPR, 6-pt pass TD, TE +0.5 | QB, 2 RB, 3 WR, TE, 3 FLEX, SF | 4 / 4 |
+| GSB Dynasty Football | 1 QB | PPR, 4-pt pass TD | QB, 2 RB, 3 WR, TE, 2 FLEX, K, DEF | 2 / 3 |
+| Die-Nasty | superflex | half PPR, 6-pt pass TD, TE +1 | QB, 2 RB, 3 WR, TE, 2 FLEX, SF | 5 / 3 |
+
+Only Peak D23, Peak D24 and GSB have profiles in in-season coverage, and those
+are **saved as `redraft`**: the Sleeper importer (`GET /api/import/sleeper/:id`)
+sets no `leagueType`. Fix that and import the other three before any valuation
+reads a profile.
+
+Also known: an MFL league imported as dynasty on 2026-08-24, current status
+unknown. Game of Zones Dynasty is a keeper league despite its name
+(`docs/KEEPERS.md`). SBCFBL is a contract league (below).
+
+## SBCFBL: a contract league
+
+Fantrax, NBA, H2H categories, salary cap. Players are held on contracts, so it is
+neither dynasty (held indefinitely) nor keeper (a bad price can simply be
+dropped). Value has to count:
+
+- production over each remaining contract year;
+- that year's salary, turned into the same units as production using the
+  league's cap;
+- **negative totals:** an expensive multi-year contract is a liability. A keeper
+  or auction surplus stops at zero because the player can be released; a contract
+  surplus must not.
+
+**Proposed:** give it its own league type, `contract`, even as the only such
+league, because both existing types get its economics wrong. Football comes
+first.
+
+**Needed before building:** the contract list (Fantrax's public API has no salary
+or contract fields), the cap, maximum length and yearly raises, what cutting a
+player costs, whether contracts move with trades, and the rookie and extension
+rules.
 
 ## What data is available
 
@@ -34,7 +69,7 @@ say `redraft`**: the Sleeper importer (`GET /api/import/sleeper/:id`) sets no
 | [FantasyCalc](https://fantasycalc.com/terms-of-usage) | Market values built from real trades. Settings for 1QB or superflex, team count, PPR and TE premium. Includes rookie picks, age and Sleeper IDs (one superflex call returned 421 rows, 24 of them picks). Updates every 3 hours | Free under 1,000 monthly users. Only `GET /values/current` may be called; cache at least 3 hours; visible credit and link on every page showing the values or anything derived from them. **May not be used to make a substitute for their trade calculator.** No scraping |
 | [KeepTradeCut](https://keeptradecut.com/terms-and-conditions) | Crowd-voted market values, 1QB and superflex | **Bans automated collection** and reuse of its data on other sites. Numbers can only be looked up by hand |
 | [DynastyProcess](https://github.com/dynastyprocess/data) | Weekly `values.csv` with 1QB and 2QB values and age | GPL-3.0. Its values are derived from FantasyPros rankings, so it is not an independent opinion |
-| Sleeper API (already used) | Rosters, ages, league settings, traded picks | Public, no key |
+| Sleeper API (already used) | Rosters, ages, league settings, traded picks | Public, no key. See the terms note under "Replicating KeepTradeCut" |
 
 ### Basketball
 
@@ -59,54 +94,44 @@ search.
 
 ## Approaches
 
-### A. Market values only
+- **A. Market only:** show FantasyCalc's value. Small, but no opinion of its own.
+- **B. Own model only:** league-scored value over replacement, an age curve and a
+  discount per year. No market to compare against, and nothing to check it.
+- **C. Both, side by side (chosen):** Market and Mine stay separate, as Market $
+  and Target $ do in auction leagues. The gap is the trade signal.
 
-Show FantasyCalc's value for every rostered player and pick, matched to each
-league's settings.
+Build order: fix the Sleeper league type; add Market with its credit line and a
+3-hour cache; add Mine; then the trade view.
 
-- **For:** small to build; says what other managers are likely to accept;
-  includes picks.
-- **Against:** no opinion of its own; football only; ignores most league
-  scoring details; closest to the "substitute for their trade calculator" limit.
+## Replicating KeepTradeCut
 
-### B. Our own multi-year model
+[Its own FAQ](https://keeptradecut.com/frequently-asked-questions) describes
+three parts:
 
-League-scored value over replacement this season, projected forward with an age
-curve and discounted by year. The discount depends on whether the team is
-contending or rebuilding.
+| Part | What KeepTradeCut does | What we can do |
+|---|---|---|
+| Crowd | "Keep, trade, cut" votes scored with an adapted Elo | Build the same vote screen. It reflects only who votes, so it tunes Mine rather than measuring the market |
+| Trades | A private formula over millions of real trades | Not on our own. The six leagues hold 230 completed trades (193 players), and collecting other leagues' trades runs into Sleeper's terms. Use FantasyCalc, which is already built from real trades |
+| Package adjustment | Adds value to the side giving up the better player; no formula published | Write our own (PR #93 has a start) and check it against those 230 trades |
 
-- **For:** uses each league's real scoring and lineup; works for both sports;
-  the reasoning is visible.
-- **Against:** the age curves are crude; rookies and picks have no projections,
-  so they need a separate method; nothing to check it against.
+**Sleeper's terms.** The [API docs](https://docs.sleeper.com/) say the API is
+free for non-commercial use, under 1,000 calls a minute. The
+[terms of use](https://support.sleeper.com/en/articles/5486620-terms-of-use)
+(updated 2026-12-22, section 12) bar automated access to data from the service
+without Sleeper's written consent. Ask Sleeper before collecting trades from
+leagues the user is not in.
 
-### C. Both, side by side (recommended)
+**Copying KeepTradeCut by hand.** Its terms bar using its data on another site or
+tool and making derivative works, and its FAQ names full values in tools. A hand
+copy does not avoid that. If used anyway, keep it in private storage, never in
+this repository or on a public page. Working out its adjustment from its
+calculator's outputs falls under the same terms.
 
-Two numbers per player: **Market** (FantasyCalc) and **Mine** (a simple version
-of B). The gap between them is the useful part: sell what the market rates above
-Mine, buy what it rates below. Keep the two separate, the same way auction
-leagues keep Market $ and Target $ apart. Picks use the market value only at
-first.
+**FantasyCalc limit.** Showing its value next to our own, with credit, fits its
+terms. A trade calculator of our own that runs on its numbers would not: ask
+first (fantasycalcff@gmail.com).
 
-- **For:** useful after the first step (market values), and Mine can improve
-  without breaking anything.
-- **Against:** the most work of the three; two numbers to read.
-- **Order:** fix the Sleeper league type, add Market with its credit line and a
-  3-hour cache, then add Mine.
+## Still open
 
-On the FantasyCalc limit: a private tool showing their value next to our own,
-with credit, looks like permitted use. A full trade calculator running on their
-numbers would not. If Trade Finder grows that way, ask them first
-(fantasycalcff@gmail.com).
-
-## Decisions needed
-
-1. **Approach?** Recommended: C.
-2. **First use:** trades, rookie drafts, or deciding who to cut? Recommended:
-   trades, including picks.
-3. **First sport?** Recommended: the three Sleeper football leagues. The NBA
-   side has no open market source, and SBCFBL also needs contract data.
-4. **How far ahead should Mine look?** Recommended: three seasons, with each
-   team marked contending, neutral or rebuilding by you.
-5. **Is FantasyCalc enough as the market, with KeepTradeCut only checked by
-   hand?** Recommended: yes.
+- Whether SBCFBL gets the `contract` type, and its contract list and rules.
+- Whether to copy KeepTradeCut by hand, given the terms above.
