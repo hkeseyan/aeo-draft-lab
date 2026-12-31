@@ -2,7 +2,7 @@ import { analyzeScheduleWaivers, planningWindow, localDate, shiftDate } from './
 import { advanceNbaSeasonRefresh, currentNbaSeason, fetchGameSchedule, manualGameSchedule, nbaSeasonKey, nbaTeamsScheduleResponse } from './waiver-schedules.js';
 import { buildYahooHockeyWaiverExport } from './yahoo-hockey-export.js';
 import { normalizeYahooPendingTrades } from './yahoo-pending-trades.js';
-import { isKeeperLeague, keeperAdvice, keeperSeasons, keeperValuer, labelWaiverReport, myPricesKey, rosRanks, rosRanksKey, thisSeason } from './yahoo-keeper-costs.js';
+import { isKeeperLeague, keeperAdvice, keeperHolds, keeperSeasons, keeperValuer, labelWaiverReport, myPricesKey, rosRanks, rosRanksKey, thisSeason } from './yahoo-keeper-costs.js';
 import { chooseSleeperDraft, needsSleeperPlayerLookup, normalizeSleeperDraft } from './sleeper-draft.js';
 import { extractSleeperSettingsSummary, nextSleeperIrState, normalizeSleeperRosterSnapshot, normalizeSleeperTransactions } from './sleeper-inseason.js';
 import { normalizeFantraxDraft } from './fantrax-draft.js';
@@ -659,11 +659,11 @@ function maxShareFor(player, tier, teamsAlive) {
   return lo + (hi - lo) * t;
 }
 __name(maxShareFor, "maxShareFor");
-function suggestedWaiverDrop(roster, baseLineup, candidate) {
+function suggestedWaiverDrop(roster, baseLineup, candidate, holds = new Set()) {
   const starters = new Set((baseLineup.starters || []).map((p) => p.name));
   const classOrder = { dead: 0, replaceable: 1, conditional: 2 };
   const eligible = roster.filter((p) => {
-    if (!(p.dropClass in classOrder)) return false;
+    if (!(p.dropClass in classOrder) || holds.has(p.name)) return false;
     if (p.dropClass === "conditional") {
       if (!(candidate.rosRank < 999 && p.rosRank < 999 && candidate.rosRank < p.rosRank)) return false;
     }
@@ -706,10 +706,12 @@ function analyzeFaab(input, profile = {}) {
     const withPlayer = starterLineup([...roster, { ...p, adjustedWeek }], profile);
     const upgrade = Math.max(0, withPlayer.total - baseLineup.total);
     const displaced = baseLineup.starters.find((x) => !withPlayer.starters.some((y) => y.name === x.name));
-    const modelDrop = suggestedWaiverDrop(roster, baseLineup, p);
+    const holds = new Set(input.keeperHolds || []);
+    const modelDrop = suggestedWaiverDrop(roster, baseLineup, p, holds);
     const manager = overrides.get(p.name.toLowerCase()) || {};
     const suggestedDropName = manager.primaryDrop || (modelDrop ? modelDrop.name : null);
     const suggestedDropClass = manager.primaryDrop ? "manager priority" : modelDrop ? modelDrop.dropClass : null;
+    const heldDrop = !suggestedDropName && !openRosterSpots ? suggestedWaiverDrop(roster, baseLineup, p)?.name : null;
     const need = clamp(upgrade / 6 + (displaced ? 0.12 : 0));
     const immediate = clamp(adjustedWeek / 18);
     const tier = tierFor(p, upgrade);
@@ -789,6 +791,7 @@ function analyzeFaab(input, profile = {}) {
     if (p.rosterPct != null) reasons.push(`${p.rosterPct.toFixed(1)}% rostered`);
     if (p.rosterTrend != null) reasons.push(p.trendMetric === "adds" ? `${Math.round(p.rosterTrend)} recent adds` : p.trendMetric === "roster_pct_delta" ? `${p.rosterTrend >= 0 ? "+" : ""}${p.rosterTrend.toFixed(1)} ownership-point trend` : `market trend ${p.rosterTrend}`);
     if (suggestedDropName) reasons.push(`drop candidate: ${suggestedDropName} (${suggestedDropClass})`);
+    if (heldDrop) reasons.push("no drop suggested: everyone droppable is worth keeping");
     else reasons.push("drop path is unresolved; do not infer a cut from lineup displacement");
     if (manager.secondaryDrop) reasons.push(`backup claim: $${backupBid} dropping ${manager.secondaryDrop}`);
     if (historicalMarket.sampleSize) reasons.push(`${historicalMarket.match} history: $${historicalMarket.competitiveBid} competitive / $${historicalMarket.winningBid} winner (${historicalMarket.sampleSize} observation${historicalMarket.sampleSize === 1 ? "" : "s"})`);
@@ -806,6 +809,7 @@ function analyzeFaab(input, profile = {}) {
       lineupDisplaced: displaced ? displaced.name : null,
       suggestedDrop: suggestedDropName,
       suggestedDropClass,
+      heldDrop,
       backupDrop: manager.secondaryDrop || null,
       backupBid,
       adjustedWeekProjection: Number(adjustedWeek.toFixed(1)),
@@ -1266,24 +1270,40 @@ function yahooKeeperAdvice(token, kv, profile, key) {
   return keeperAdvice({ kv, profile, key, read: (path) => yahooJson(token, path), collect: collectYahooEntities, playerRows: yahooPlayerRows });
 }
 __name(yahooKeeperAdvice, "yahooKeeperAdvice");
-// Adds next season's keeper costs to a waiver report in a Yahoo keeper league.
-async function withKeeperCosts(env, kv, originUrl, profile, input, report) {
-  if (!isKeeperLeague(profile) || !(profile.yahooLeagueKey || profile.yahooLeagueId || profile.platform === "yahoo")) return report;
-  try {
-    const token = await getYahooAccessToken(env, kv, originUrl);
-    if (!token) return report;
-    const key = input.dataSourceStatus?.yahoo?.yahooLeagueKey || await resolveYahooLeagueKey(token, profile);
-    const advice = await yahooKeeperAdvice(token, kv, profile, key);
-    if (!advice) return report;
-    const { valuer, note } = await yahooKeeperValues(kv, token, profile, key, advice);
-    labelWaiverReport(report, input, advice, valuer);
-    const said = note || (valuer?.from && `Keeper value is from ${valuer.from.source} (${valuer.from.date}).`);
-    if (said) report.keeper = { ...report.keeper, notes: [...(report.keeper.notes || []), said] };
-    return report;
-  } catch (e) {
-    report.keeper = { notes: [`Keeper costs could not be read (${e.message}).`] };
-    return report;
+// Runs a waiver analysis and adds next season's keeper costs to its report in a
+// Yahoo keeper league. Players worth keeping are never offered as the drop.
+async function withKeeperCosts(env, kv, originUrl, profile, input, analyze) {
+  let advice = null, valuer, note, failed, holds = [];
+  if (isKeeperLeague(profile) && (profile.yahooLeagueKey || profile.yahooLeagueId || profile.platform === "yahoo")) {
+    try {
+      const token = await getYahooAccessToken(env, kv, originUrl);
+      if (token) {
+        const key = input.dataSourceStatus?.yahoo?.yahooLeagueKey || await resolveYahooLeagueKey(token, profile);
+        advice = await yahooKeeperAdvice(token, kv, profile, key);
+        if (advice) {
+          ({ valuer, note } = await yahooKeeperValues(kv, token, profile, key, advice));
+          if (valuer?.value) holds = keeperHolds(input.roster, advice, valuer);
+        }
+      }
+    } catch (e) {
+      failed = e;
+    }
   }
+  const report = analyze({ ...input, keeperHolds: holds });
+  if (advice) {
+    try {
+      labelWaiverReport(report, input, advice, valuer);
+      const said = [
+        note || (valuer?.from && `Keeper value is from ${valuer.from.source} (${valuer.from.date}).`),
+        holds.length && `Not suggested as drops, because they are worth keeping: ${holds.join(", ")}.`
+      ].filter(Boolean);
+      if (said.length) report.keeper = { ...report.keeper, notes: [...(report.keeper.notes || []), ...said] };
+    } catch (e) {
+      failed = e;
+    }
+  }
+  if (failed) report.keeper = { notes: [`Keeper costs could not be read (${failed.message}).`] };
+  return report;
 }
 __name(withKeeperCosts, "withKeeperCosts");
 async function yahooKeeperValues(kv, token, profile, key, advice) {
@@ -1770,7 +1790,7 @@ async function runScheduledFaab(env, scheduledDate = /* @__PURE__ */ new Date())
       const currentPool = snapshot.freshness && snapshot.freshness.available && snapshot.freshness.available.current && snapshot.coverage && snapshot.coverage.available === "yahoo" ? snapshot.available : [];
       if (currentPool.length) {
         input.available = currentPool;
-        const report = await saveInSeasonReport(kv, profile.id, await withKeeperCosts(env, kv, originUrl, profile, input, analyzeFaab(input, profile)));
+        const report = await saveInSeasonReport(kv, profile.id, await withKeeperCosts(env, kv, originUrl, profile, input, (i) => analyzeFaab(i, profile)));
         outcome = { date: dateKey, ranAt: Date.now(), status: "created", reportId: report.id, count: report.recommendations.length, source: "yahoo", poolKind: snapshot.freshness.available.kind || "available" };
         if (state.emailEnabled) {
           try {
@@ -1832,7 +1852,7 @@ async function runScheduledSportsWaivers(env, date) {
       input.acquisitionsRemaining=null; input.acquisitionsActiveFrom='';
       const window=planningWindow(input,date);
       input.gameSchedule=await fetchGameSchedule(kv,profile.sport,window,{env});
-      const report=await saveInSeasonReport(kv,profile.id,analyzeScheduleWaivers(input,profile,parseCsvObjects,date));
+      const report=await saveInSeasonReport(kv,profile.id,await withKeeperCosts(env,kv,new URL(env.PUBLIC_ORIGIN||'https://aeo-draft-lab.hkeseyan.workers.dev'),profile,input,i=>analyzeScheduleWaivers(i,profile,parseCsvObjects,date)));
       outcome={status:'created',date:dateKey,reportId:report.id};
     }catch(e){outcome={status:'failed',date:dateKey,reason:e.message};}
     await kv.put(inSeasonStateKey(profile.id),JSON.stringify({...state,lastSportsScheduledRun:outcome,...(outcome.status==='created'?{lastSportsScheduledDate:dateKey}:{})}));
@@ -1994,7 +2014,25 @@ async function refreshYahooRosterStats(env, kv, originUrl, profile, snapshot, se
   return { stats: stored, written: true };
 }
 __name(refreshYahooRosterStats, "refreshYahooRosterStats");
-async function computeWaiverOpportunitiesForLeague(kv, targetId, { limit = 15, now = Date.now(), requireProfile = false } = {}) {
+// Who on the synced roster is worth keeping, in a Yahoo keeper league. Empty
+// when that can't be worked out: the drop list is then as it was.
+async function snapshotKeeperHolds(env, kv, profile, roster) {
+  if (!env || !roster?.length || !isKeeperLeague(profile) || !(profile.yahooLeagueKey || profile.yahooLeagueId || profile.platform === "yahoo")) return [];
+  try {
+    const originUrl = new URL(env.PUBLIC_ORIGIN || "https://aeo-draft-lab.hkeseyan.workers.dev");
+    const token = await getYahooAccessToken(env, kv, originUrl);
+    if (!token) return [];
+    const key = await resolveYahooLeagueKey(token, profile);
+    const advice = await yahooKeeperAdvice(token, kv, profile, key);
+    if (!advice) return [];
+    const { valuer } = await yahooKeeperValues(kv, token, profile, key, advice);
+    return valuer?.value ? keeperHolds(roster, advice, valuer) : [];
+  } catch {
+    return [];
+  }
+}
+__name(snapshotKeeperHolds, "snapshotKeeperHolds");
+async function computeWaiverOpportunitiesForLeague(kv, targetId, { limit = 15, now = Date.now(), requireProfile = false, env = null } = {}) {
   const profile = await kv.get(leagueProfileKey(targetId), { type: "json" });
   if (requireProfile && !profile) {
     throw new Error(`Draft Lab league profile not found for ${targetId}.`);
@@ -2029,6 +2067,7 @@ async function computeWaiverOpportunitiesForLeague(kv, targetId, { limit = 15, n
     schedulesByTeam,
     opinionsDoc,
     yahooRosterStats,
+    keeperHolds: await snapshotKeeperHolds(env, kv, resolvedProfile, snapshot?.roster),
     now,
     limit
   });
@@ -2902,7 +2941,9 @@ async function runScheduledLeagueRefresh(env) {
     const config = await kv.get(leagueSourceConfigKey(profile.id), { type: "json" }) || {};
     const isSleeper = profile.platform === "sleeper" || !!profile.sleeperLeagueId;
     const isPilotOrAudited = PILOT_LEAGUES.includes(profile.id) || config.lineupAuditEnabled === true;
-    if (isSleeper && config.enabled !== false && isPilotOrAudited && !(config.archiveOnly || profile.monitoringMode === "archive_only")) {
+    // A linked Sleeper football league is live without any further switch.
+    const linkedSleeper = !!profile.sleeperLeagueId && String(profile.sport || "nfl") === "nfl" && !config.fantasyProsLeagueKey;
+    if (isSleeper && config.enabled !== false && (isPilotOrAudited || linkedSleeper) && !(config.archiveOnly || profile.monitoringMode === "archive_only")) {
       let snapshot = null, irState = null, settingsRecord = null, txnScan = null, lineupAudit = null, failure = "";
       try {
         ({ snapshot, irState, settingsRecord, txnScan, lineupAudit, failure } = await syncSleeperInseason(kv, profile));
@@ -3351,7 +3392,7 @@ var worker_default = {
           };
         },
         getWaiverOpportunities: async (slug, limit = 10) => {
-          const report = await computeWaiverOpportunitiesForLeague(env.MOCKS, slug, { limit, requireProfile: true });
+          const report = await computeWaiverOpportunitiesForLeague(env.MOCKS, slug, { limit, requireProfile: true, env });
           if (!report) {
             throw new Error(`No cached league snapshot or transaction scan found for ${slug}.`);
           }
@@ -4906,7 +4947,7 @@ var worker_default = {
         if (request.method !== "GET") return J({ error: "method" }, 405);
         const targetId = leagueId(url);
         const limitParam = Math.min(50, Math.max(1, Number(url.searchParams.get("limit")) || 15));
-        const report = await computeWaiverOpportunitiesForLeague(kv, targetId, { limit: limitParam });
+        const report = await computeWaiverOpportunitiesForLeague(kv, targetId, { limit: limitParam, env });
         if (!report) {
           return J({ error: "No league snapshot or transaction scan cached for this league yet." }, 404);
         }
@@ -5458,10 +5499,10 @@ var worker_default = {
               const window = planningWindow(input);
               input.gameSchedule = input.gameScheduleCsv?.trim() ? manualGameSchedule(csvMatrix(input.gameScheduleCsv), window) : await fetchGameSchedule(kv, profile.sport, window, { env });
             }
-            analysis=analyzeFaab(input,profile);
+            // Draft prices are the owner's Yahoo data, so only the admin's reports carry keeper costs.
+            const analyze = (i) => analyzeFaab(i, profile);
+            analysis = requireAdmin() ? analyze(input) : await withKeeperCosts(env, kv, url, profile, input, analyze);
           } catch(e) { return J({error:e.message,fallback:'Check planning dates, roster slots and schedule coverage; paste schedule CSV if the live feed is unavailable.'},422); }
-          // Draft prices are the owner's Yahoo data, so only the admin's reports carry them.
-          if (!requireAdmin()) analysis = await withKeeperCosts(env, kv, url, profile, input, analysis);
           const report = await saveInSeasonReport(kv, lg, analysis, me);
           const nextState = { ...saved, ...b, remainingBudget: input.remainingBudget, competitorBudgets: input.competitorBudgets || saved.competitorBudgets || [], dataSyncedAt: input.dataSyncedAt || saved.dataSyncedAt, dataCoverage: input.dataCoverage || saved.dataCoverage, dataFreshness: input.dataFreshness || saved.dataFreshness, dataSourceStatus: input.dataSourceStatus || saved.dataSourceStatus, dataSyncError: input.dataSyncError || "", updatedAt: Date.now() };
           delete nextState.syncYahoo;

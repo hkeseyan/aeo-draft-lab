@@ -226,9 +226,11 @@ export function evaluateWaiverOpportunities({
   playerPool = null,
   opinionsDoc = null,
   yahooRosterStats = null,
+  keeperHolds = [], // names worth keeping next season: never offered as a drop
   now = Date.now(),
   limit = 15,
 } = {}) {
+  const held = new Set(keeperHolds);
   const sport = String(profile?.sport || 'nfl').toLowerCase();
   const leagueName = profile?.name || leagueId;
   const format = [profile?.scoringMode || profile?.scoringLabel || '', profile?.leagueType || ''].filter(Boolean).join(' / ') || 'standard';
@@ -491,7 +493,7 @@ export function evaluateWaiverOpportunities({
   const dropRanked = [];
   for (const r of roster) {
     const name = String(r?.name || '').trim();
-    if (!name) continue;
+    if (!name || held.has(name)) continue;
     const pk = String(r?.player_key || r?.provider_player_id || '').trim();
     const nk = normPlayerKey(name);
     const slot = String(r?.roster_slot || '').trim().toUpperCase();
@@ -710,6 +712,7 @@ export function evaluateWaiverOpportunities({
     },
     dropCost,
     suggestedDrops,
+    keeperHolds: [...held],
     pairings,
     contestedCategories,
     newlyDroppedWatchlist: newlyDroppedWatchlist.slice(0, 20),

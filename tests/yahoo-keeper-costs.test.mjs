@@ -1,7 +1,7 @@
 // Server-side keeper costs, with made-up Yahoo responses.
 import assert from 'node:assert/strict';
 import worker from '../worker.js';
-import { auctionCurve, isKeeperLeague, keeperAdvice, keeperValuer, labelWaiverReport, playerKeeper, thisSeason, weighKeepers } from '../yahoo-keeper-costs.js';
+import { auctionCurve, isKeeperLeague, keeperAdvice, keeperHolds, keeperValuer, labelWaiverReport, playerKeeper, thisSeason, weighKeepers } from '../yahoo-keeper-costs.js';
 
 class MemoryKv {
   constructor(entries = {}) { this.data = new Map(Object.entries(entries).map(([k, v]) => [k, JSON.stringify(v)])); }
@@ -38,6 +38,7 @@ globalThis.fetch = async (input) => {
     1: { team: [{ team_key: other }, { name: 'Rival' }] } } }] } });
   if (url.includes('types=pending_trade')) return json(transactions);
   if (url.includes('/team/' + mine + '/roster')) return json({ fantasy_content: { team: [{ team_key: mine }, { roster: { 0: { players: collection([{ player: [[{ player_key: '461.p.3' }, { name: { full: 'Player 3' } }, { display_position: 'WR' }]] }]) } } }] } });
+  if (url.includes('/team/' + other + '/roster')) return json({ fantasy_content: { team: [{ team_key: other }, { roster: { 0: { players: collection([]) } } }] } });
   if (url.includes('/metadata')) return json({ fantasy_content: { league: [{ league_key: game + '.l.55', season: '2026', draft_status: 'postdraft',
     renew: game === '461' ? '449_55' : game === '449' ? '423_55' : '' }] } });
   if (url.includes('/players;status=K')) return json({ fantasy_content: { league: [{}, { players: collection(kept[game].map((id) => ({ player: [[{ player_key: game + '.p.' + id }]] }))) }] } });
@@ -116,6 +117,25 @@ try {
   assert.equal((await (await mine('GET')).json()).text, 'Jane Doe 12-20');
   assert.deepEqual((await (await mine('PUT', JSON.stringify({ text: ' ' }))).json()).prices, {});
 
+  // A player worth keeping is never offered as the drop.
+  const claim = async (roster) => (await worker.fetch(new Request('https://draft.test/api/inseason/reports?league=aeo-keepers', { method: 'POST', headers: { 'x-auth-token': 'secret', 'content-type': 'application/json' },
+    body: JSON.stringify({ week: 5, available: [{ name: 'Player 1', pos: 'WR', provider_player_id: '461.p.1' }], roster }) }), { AUTH_TOKEN: 'secret', MOCKS: reportKv }, {})).json();
+  assert.equal((await api('PUT', JSON.stringify({ text: ['Player 4', ...list.split('\n')].join('\n') }))).status, 200);
+  const spare = (id, name) => ({ name, pos: 'TE', provider_player_id: '461.p.' + id, drop_class: 'replaceable' });
+  const protectedOne = await claim([spare(4, 'Player 4'), spare(9, 'Player 9')]);
+  assert.equal(protectedOne.recommendations[0].suggestedDrop, 'Player 9');
+  assert.match(protectedOne.keeper.notes.join(' '), /worth keeping: Player 4\./);
+  const onlyKeeper = await claim([spare(4, 'Player 4')]);
+  assert.deepEqual([onlyKeeper.recommendations[0].suggestedDrop, onlyKeeper.recommendations[0].heldDrop], [null, 'Player 4']);
+  assert.match(onlyKeeper.recommendations[0].reasons.join(' '), /worth keeping/);
+  // Holds stop at the keeper limit, best first, and need a real saving.
+  const saving = { A: 5, B: 9, C: 2, D: 0 };
+  const held = (profile) => keeperHolds(Object.keys(saving).map((name) => ({ name, player_key: '1.p.' + name.charCodeAt(0) })),
+    { profile, player: () => ({ canKeep: true }) }, { value: (name) => saving[name] });
+  assert.deepEqual(held({ keeperCostType: 'round', maxKeepers: 2 }), ['B', 'A']);
+  assert.deepEqual(held({ keeperCostType: 'round' }), ['B', 'A', 'C']);
+  assert.deepEqual(held({ keeperCostType: 'dollar' }), ['B', 'A']);
+
   // Next season's value from rest-of-season ranks: rounds saved in a snake
   // league, with other teams' likely keepers off the board.
   const Rules = globalThis.KeeperRules;
@@ -176,6 +196,15 @@ try {
   assert.equal(thisSeason({ ...live, ranks: null }), null);
   assert.equal(thisSeason({ ...live, profile: { ...live.profile, keeperCostType: 'round' } }), null, 'auction only for now');
 
+  // Basketball: this season is scaled over the NBA calendar, and the season
+  // after uses the ages in the league's player list.
+  const hoops = { id: 'goz', sport: 'nba', keeperCostType: 'dollar', teams: 1, rounds: 2, playersCsv: 'name,age,custom_value\nYoung,21,51\nOld,34,31' };
+  const picks = { basis: { season: '2026', picks: { 1: {} }, leagueKey: 'k' }, player: () => null };
+  assert.equal(thisSeason({ profile: hoops, advice: picks, ranks: { names: ['Young'] }, now: Date.parse('2026-10-01') })('Young', 'PG'), 50);
+  assert.equal(thisSeason({ profile: hoops, advice: picks, ranks: { names: ['Young'] }, now: Date.parse('2027-05-01') }), null);
+  const court = await keeperValuer({ kv: new MemoryKv(), ranks: { names: ['Young', 'Old'], updatedAt: 'x' }, profile: hoops, advice: picks, teamRosters: async () => [] });
+  assert.deepEqual(['Young', 'Old'].map((name) => court.parts(name, { canKeep: true, cost: 10 }, 'PG').later), [44, 17]);
+
   // A pickup that betters my kept three raises the bid; dropping a keeper lowers it.
   const bids = weighKeepers({ startingBudget: 100, remainingBudget: 80, claimOrderRule: 'bid_descending', recommendations: [
     { name: 'Depth', recommendedBid: 9, keeper: { value: 0, canKeep: true }, suggestedDrop: 'Third', claimAction: 'bid' },
@@ -217,6 +246,20 @@ try {
     const aeo = { ...options, ranks: null, kv: new MemoryKv(), profile: { ...profile, keeperRules: { maxKeeperSeasons: 3 } } };
     const limited = await keeperValuer(aeo);
     assert.deepEqual(['K', 'DEF', 'RB'].map((pos) => limited.value(fortieth, { canKeep: true, cost: 10 }, pos)), [0, 0, 9]);
+    // A snake league counts the season after too: more for a young player, and
+    // nothing when this would be his last keeper season.
+    const { NFL_PRODUCTION } = await import('../nfl-production.js');
+    const wr = (born) => Object.values(NFL_PRODUCTION.players).find((p) => p.pos === 'WR' && born(p.born)).name;
+    const young = wr((b) => b > '2004-01-01'), old = wr((b) => b && b < '1995-01-01');
+    const table = globalThis.NextSeasonPrices.leagues['fantastic-auction'];
+    for (let i = 0; i < 100; i++) table['filler' + i + '|WR'] = [100 - i, 100 - i];
+    for (const name of [young, old]) table[name.toLowerCase().replace(/\b(jr|sr|ii|iii|iv|v)\b\.?/g, '').replace(/[^a-z]/g, '') + '|WR'] = [30, 30];
+    const csv = `name,pos,team,adp\n${young},WR,AAA,30\n${old},WR,AAA,31\n` + Array.from({ length: 120 }, (_, i) => `${named(i)},RB,AAA,${i + 1}`).join('\n');
+    const aging = await keeperValuer({ ...options, kv: new MemoryKv(), ranks: null, profile: { ...profile, playersCsv: csv, keeperRules: { maxKeeperSeasons: 3 } } });
+    const two = (yearsKept) => [young, old].map((name) => aging.parts(name, { canKeep: true, cost: 10, yearsKept }, 'WR'));
+    const [rising, falling] = two(0);
+    assert.ok(rising.later > falling.later && rising.value > rising.next, JSON.stringify([rising, falling]));
+    assert.deepEqual(two(2).map((p) => p.later), [null, null]);
     // With too small a player list, pasted ranks are used as before.
     const short = await keeperValuer({ ...options, kv: new MemoryKv(), ranks: null, profile: { ...profile, playersCsv: 'name,pos,adp\nA,RB,1' } });
     assert.match(short.why, /rest-of-season/);

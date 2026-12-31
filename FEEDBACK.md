@@ -1,5 +1,11 @@
 - 🔧 2026-12-30 — **Fix iOS `@Observable` auth state transition bug keeping Glacier stuck on `SignInView` after Google sign-in.** `AuthManager.currentAccessToken` was a computed property reading Keychain directly instead of a stored `@Observable` property, so `RootView` never observed `isAuthenticated` flipping to `true` after `persist(tokenResponse:)` (or back to `false` on `signOut()`). Promoted `currentAccessToken` to an `@Observable` stored property synced with Keychain and added `withObservationTracking` regression test in `AEODraftLabTests` (17/17 passing).
 
+- ✅ 2026-12-31 — **Dynasty values: Gap and outlook were misleading.** Gap (a rank difference) read as a value difference; switching rebuilding/contending barely moved a rookie like Fernando Mendoza, whom a rebuilding team values far more. Fixed: Gap is now Mine minus Market, and outlook moves Mine by up to 30% using FantasyCalc's single-season value (age where it has none), picks included.
+
+- ✅ 2026-12-31 — **Dynasty values: Mine showed blank** the morning after it had looked right. Cause: a tab still running the previous night's script, which reads a field the server no longer sends. Reloading the page fixes it.
+
+- 🔧 2026-12-31 — **Duplicate Sleeper leagues (made by hand, imported later).** Wants to know which copy is linked for live refresh, keep that one and remove duplicates. Built: link status on the Leagues tab, a one-tap removal of unlinked copies (settings carried over), and linked Sleeper football leagues now refresh by default.
+
 - ✅ 2026-12-31 — **Dynasty trade check: add a package (2-for-1) adjustment.** Built: the side with more pieces counts its extra, smallest pieces only above 800 (see `SPECS.md` → "Dynasty values").
 
 - 🔧 2026-12-31 — **Dynasty "Mine" ranks are off (first disagreements, superflex).** Josh Allen at 17th is far too low (usually about 3rd in a startup, rarely past 6th); Puka Nacua at 2nd is too high (injuries, team uncertainty; Gibbs and Smith-Njigba clearly ahead); George Pickens at 9th overall is indefensible, even 9th among WRs is too high; Caleb Williams belongs around 10–14, not 22. Causes found: three seasons only, early QB decline, games missed not counted, a growth bump for every player under peak age, and nothing beyond box scores. **Chosen 2026-12-31: start Mine from the market** (70% FantasyCalc, 30% a fixed stats model, plus the user's own adjustment per player); then, after hearing FantasyCalc's terms (no substitute for its trade calculator), the user decided this private tool is not recreating their site: the trade check totals Market and Mine. Built; see `SPECS.md` → "Dynasty values".
@@ -162,6 +168,18 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
 
 ## Entries
 
+- ✅ 2026-12-31 — **Don't hard-code draft habits; calibrate to what is observed** (the user, on the one-RB-one-WR rule):
+  - Teams tend to balance RB and WR, often because they keep 1-2 RBs and must start at least 3 WRs.
+  - Some still take 2 RBs after keeping 1. Nobody takes 2 RBs with their first 2 picks after keeping 2.
+  - Not every team has 2 picks in rounds 1-2: trades and keepers give some more and some fewer.
+  - "When we build these things out it shouldn't be as hard-coded rules ... we should calibrate our models such that it replicates the type of behavior we observe."
+  - *Done:* the rule was removed. Mock rivals, which weigh roster need, already behave this way (see docs/KEEPERS.md).
+- 🔧 2026-12-31 — **Basketball keeper value** (the user: "Start basketball keeper
+  value"): Game of Zones now counts this season and the season after in trade
+  verdicts. 🔧 until checked on real offers and players.
+- ✅ 2026-12-31 — **Two keeper follow-ups** (the user: "Build both fixes"): count
+  the season after for the AEO snake league, and never suggest a player worth
+  keeping as a waiver drop. See SPECS.md → "Next-season keeper value".
 - ✅ 2026-12-31 — **AEO: no one ever keeps a kicker or a defence** (the user). The app had still assumed some teams would. **Fixed** (see SPECS.md).
 - 🔧 2026-12-31 — **Build early 2027 round estimates for the snake league** ("Build round estimates"), for the user to correct. Same source as the auction price estimates. **Built the same day** (SPECS.md); 🔧 until the user has checked the rounds.
 - ✅ 2026-12-31 — **"Gone by end of" looks worse after the Re-read, and next season's "Goes" has head-scratchers** (the user).
@@ -175,12 +193,12 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
 - 🔧 2026-12-31 — **Some early next-season prices need my own judgment** (the user, reviewing the Fantastic keeper values). Added a private **My price calls** box beside the keeper costs; the calls themselves are not kept in this repo. 🔧 until the user has entered and checked them. *2026-12-31:* calls entered for one or two teams in two leagues; the third (AEOK) not yet. A round call now also decides who is assumed kept.
 - 🔧 2026-12-31 — **Keeper value weighting:** this season is by far the most important, then next season; the seasons after matter little. Keeping costs money or a pick, so don't assume a player is a three-year stud (a premium player coming off a bad injury may not be kept), and don't take a proven veteran with this season and one more over an unproven player who only pays off if kept three years. Out of contention, this season can count for less; that is part of how My Value differs from Perceived value. All four keeper leagues are on Yahoo (three football, two of them auction and one snake; one basketball auction). Basketball later. Next season's rookies matter only at draft prep, later. Auction or snake first is open (auction is easier to model, snake easier to judge). **Built the same day for Fantastic and AEOK** (SPECS.md); AEO and basketball still to do; not checked on real data.
 - 🆕 2026-12-31 — **Keeper value should mix dynasty and rest-of-season rankings:** keep the multi-year view of dynasty rankings without assuming a player can be kept for free or forever. Superseded by the weighting entry above.
-- 🔧 2026-12-31 — **"Goes" for AEO looks right, but only while the usual keepers are kept** (the user, after reading the real past drafts):
+- ✅ 2026-12-31 — **"Goes" for AEO looks right, but only while the usual keepers are kept** (the user, after reading the real past drafts):
   - **TE:** late TEs in past drafts mostly mean the best ones (McBride, Bowers) were kept. An elite TE who is not kept is still valued highly and can go in rounds 1-2.
   - **TE keepers:** a TE needs tremendous value to take one of the 3 keeper spots. A tier-2 TE (about TE3-7, e.g. Warren or Fannin) at about a 10th is kept mainly when the team has no 3 better options and can't trade for them.
   - **RB:** the league is RB-heavy (R4, R6, R9 look right; R2 is probably closer to even with WR). RBs with any keeper value are very likely kept, including ones drafted 5th-9th or undrafted who became good RB2s, so many would-be round 2-4 RBs are gone. Teams then take lower-ADP RBs in their place, ahead of equivalent QB/TE/WR, unless the trade-off is too big.
   - **Rounds 1-2:** most teams take 1 RB and 1 WR, unless they keep 2 RBs or 2 WRs.
-  - *Built the same day* (see SPECS.md): likely keepers favour RBs and ask more of a TE, and no player goes more than a round later than ADP. A measure against each past season's ADP was tried and reverted. *Still open:* the rounds 1-2 habit.
+  - *Built the same day* (see SPECS.md): likely keepers favour RBs and ask more of a TE, and no player goes more than a round later than ADP. A measure against each past season's ADP was tried and reverted. *Since:* kickers and defences are never assumed kept. The rounds 1-2 habit is not a rule (see the newer entry).
 - 🆕 2026-12-31 — **Later: the unbuilt trade-analysis ideas from PR #93** ("make sure we also capture the unfinished ideas"). Not being built now; written up with what each needs in `docs/TRADE_ANALYSIS_IDEAS.md`.
 - ✅ 2026-12-31 — **Tighten the Yahoo sign-in using the check from PR #93, then close that PR** ("Port fix then close"). Done: the Yahoo connection is saved only for a sign-in the signed-in admin started in the same browser.
 - 🔧 2026-12-31 — **Fantastic and AEOK: judge keeper value from the early 2027 price estimate** ("Use 2027 estimate"), not rest-of-season rank, so bids and trade verdicts agree with the Keep / Close / Drop call. Follow-up to the ROS-rank entry. **Built the same day**; not checked on real data.

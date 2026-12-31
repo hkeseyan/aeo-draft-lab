@@ -405,8 +405,7 @@ labels, bids and trade verdicts, and marks the price as yours. Saved in KV
 under “Next season's Goes” also values AEO keepers for trade verdicts and bids
 on the server, ahead of pasted ROS ranks; it expires with the estimate.
 **My round calls** (the same private box, in rounds) replaces the estimate for a
-player in the keeper table and in that advice, including who is assumed kept. There is no season-after value
-for snake yet.
+player in the keeper table and in that advice, including who is assumed kept.
 
 - **Trade offers:** each pending offer says whether the best players you could
   keep, up to the league's limit, are worth more or less after it. It says it
@@ -417,18 +416,36 @@ for snake yet.
   year on. It adds 30% of any gain to keeper value, and only when the player is
   worth keeping next season. No value without a known age. A verdict says when
   this is what decides the keeping side.
+- **The season after next in AEO (snake):** the round he'd go next season is
+  priced on the auction estimate's curve, moved by the same age step and turned
+  back into a round; the rounds saved against keeping him again (one round
+  earlier) count at 30%, and only when he is worth keeping next season. Nothing
+  when that would pass the three keeper seasons, or without a known age.
+- **Basketball (Game of Zones):** next season comes from the rest-of-season
+  ranks priced on the league's last auction, as above. The season after moves
+  that price by age from the league's player list (up 8% through age 27, down
+  10% after), and this season counts in trade verdicts over about Oct 20 to
+  April 12. The age curve is a starting guess. No early price estimate and no
+  suggested bids.
 - **This season (football auction leagues):** while the season priced by the
   draft is under way and ROS ranks are pasted, each traded player is worth the
   auction price of his rank, above the minimum, times the share of 17 weeks
   left. The verdict then reads overall: this season in full plus keeping at
   half; with **My season: out of it** (kept in the browser, per league) this
   season counts a quarter. These weights are starting choices, not fitted.
-  Snake and basketball verdicts cover keeping only.
+  Snake verdicts cover keeping only.
 - **FAAB bids (first pass, not fitted to data):** the suggested bid moves by 1%
   of the season budget per round of keeper value gained (auction: per $2),
   capped at 10% either way, net of the suggested drop, and claims are reordered
   by the new bid. A pickup who would not crack your keepers adds nothing. A bid
   or verdict set by hand, and a player with no rank, are left alone.
+- **Drops:** a player worth keeping is never suggested as the drop. That is the
+  best of the roster up to the keeper limit, saving at least a round (auction:
+  $3, so every such player where there is no limit). The report names them. If
+  only those could be dropped it suggests no drop, and the cheapest of them still
+  counts against the pickup. A drop set by hand is left alone. This covers Waiver
+  Lab reports, the scheduled ones included, and the assistant's waiver
+  opportunities tool.
 - **Basketball waiver reports** have no suggested bid, so keeper value only
   reorders players within their group.
 - The MCP trade result carries each player's value but not the verdict.
@@ -753,13 +770,17 @@ Each player has two values, built this way:
   the seasons. Production is `nfl-production.js`, rebuilt by hand with
   `node scripts/build-nfl-production.mjs <season>` (nflverse stats, CC-BY-4.0).
 
-**Gap** is market rank minus Mine rank among rostered players. **Trade check**
-totals Market and Mine for each side, under that side's outlook; picks count at
-market value. When one side has more pieces (2-for-1), its extra, smallest ones
-count only above 800, for the roster spot each takes; the plain sum is shown
-beside it. 800 was fitted on 39 uneven 2026 trades in the user's superflex
-leagues, using values from 2026-12-31: a rough check, not a model. Picks
-(next three drafts, after Sleeper's trades) carry market value only.
+**Outlook** (contending, neutral, rebuilding; set per team, kept in the browser)
+moves the blended Mine by up to 30%: rebuilding raises what is worth more later
+than now, contending the reverse. "Now" is FantasyCalc's single-season value
+(`redraftValue`); where it has none, age against a prime age (QB 29, RB 25, WR
+and TE 27) moves it up to 20%. Picks move the full 30%. **Gap** is Mine minus
+Market. **Trade check** totals Market and Mine for each side, under that side's
+outlook. When one side has more pieces (2-for-1), its extra, smallest ones count
+only above 800, for the roster spot each takes; the plain sum is shown beside it.
+800 was fitted on 39 uneven 2026 trades in the user's superflex leagues, using
+values from 2026-12-31: a rough check, not a model. Picks are the next three
+drafts, after Sleeper's trades.
 
 ## App shape
 
@@ -1138,8 +1159,11 @@ limit), follows the same switch, and the panel lists who it puts in and takes ou
 **No one in AEO keeps a kicker or a defence** (the user, 2026-12-31): none is
 assumed kept, on the screen or in trade and waiver advice, whether the switch is
 on or off, and they show no keeper value (`KeeperRules.neverKept`).
-Not modelled: teams usually taking one RB and one WR in rounds 1-2 unless they
-keep two of one, and trading for better keepers.
+**Balancing RB and WR is not a rule** (the user, 2026-12-31). Teams tend to
+balance, but nothing forces it: "Goes" gets the mix of positions from the past
+drafts, and mock rivals weigh what their roster still needs ("Opponent model").
+Model such habits by matching observed behaviour, never as "a team must". Not
+modelled: trading for better keepers.
 
 **Keeper cost/value**: a dedicated table, every currently-kept player
 league-wide with owner, position, cost round, ADP round, the round he'd go
@@ -1310,6 +1334,20 @@ on — no separate in-app "conference" concept, no promotion/relegation
 movement between seasons modeled (that's a future season's problem, not
 this one's).
 
+
+### Live links and duplicate copies (added 2026-12-31)
+
+The Leagues tab labels every profile with its live source (Sleeper, Yahoo,
+Fantrax) or "not linked", and shows the selected Sleeper league's ID. When one
+linked profile and one or more unlinked profiles have the same name (ignoring
+"[...]" and "$" amounts) and sport, a **Remove unlinked copies** button copies the
+hand-made settings (type, draft type, rounds, roster and IR spots, starters,
+flex, scoring label, draft date) to the linked profile and deletes the copies,
+with their saved draft setup and mocks. A copy holding members or dues is kept.
+Code: `public/league-links.js`.
+
+A Sleeper-linked NFL profile is refreshed by the scheduled in-season sync with no
+further switch (`enabled: false` in its source config turns it off).
 
 ## Cross-league retention, IR, and auction-keeper rules
 

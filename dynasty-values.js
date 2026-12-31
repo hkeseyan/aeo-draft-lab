@@ -66,7 +66,7 @@ export async function refreshMarket(store, keys, fetchImpl, now) {
         const id = p.position === 'PICK' ? `pick:${p.name}` : p.sleeperId;
         if (!id) continue;
         store.players[id] = [p.name, p.position, p.maybeAge ?? null];
-        values[id] = [row.value, row.trend30Day || 0];
+        values[id] = [row.value, row.trend30Day || 0, row.redraftValue || 0];
       }
       if (Object.keys(values).length < 100) throw new Error('FantasyCalc returned too few players');
       Object.assign(combo, { values, fetchedAt: now, error: '' });
@@ -203,6 +203,23 @@ export function projectYears(ppg, pos, age, replacement, available = 1) {
 // market's own curve, so both halves are on one scale.
 export const MARKET_SHARE = 0.7;
 
+// How far an outlook moves a value. A rebuilding team pays up for what is worth
+// more later than now, a contending team the reverse. "Now" is FantasyCalc's
+// single-season value; where it has none (injured, stashes), age stands in.
+export const OUTLOOK_LIMIT = 0.3;
+const PRIME_AGE = { QB: 29, RB: 25, WR: 27, TE: 27 };
+const clamp = (v, limit) => Math.max(-limit, Math.min(limit, v));
+
+export function outlookFactor({ market, redraft, pos, age }, direction) {
+  const sign = { rebuilding: 1, contending: -1 }[direction];
+  if (!sign) return 1;
+  let later = 0;
+  if (pos === 'PICK') later = OUTLOOK_LIMIT;
+  else if (redraft > 0 && market > 0) later = clamp(0.75 * (market - redraft) / market, OUTLOOK_LIMIT);
+  else if (PRIME_AGE[pos] && age != null) later = 0.2 * clamp((PRIME_AGE[pos] - age) / 4, 1);
+  return 1 + sign * later;
+}
+
 export function blendMine(players) {
   const list = Object.values(players);
   for (const p of list) p.mine = p.market == null ? null : {};
@@ -219,7 +236,7 @@ export function blendMine(players) {
         // All players at zero tie, so production can lower them but never lift.
         stats = own > 0 ? curve[points.indexOf(own)] : Math.min(p.market, curve[scoring] ?? p.market);
       }
-      p.mine[direction] = Math.round(MARKET_SHARE * p.market + (1 - MARKET_SHARE) * stats);
+      p.mine[direction] = Math.round((MARKET_SHARE * p.market + (1 - MARKET_SHARE) * stats) * outlookFactor(p, direction));
     }
   }
   return players;
@@ -278,7 +295,7 @@ export function buildDynastyBoard({ league, rosters, users, traded, store, produ
         : projectYears(ppg, pos, age, replacement[pos] ?? 0, availability(produced, production.season, production.maxGames));
       players[id] = {
         name: produced?.name || listed[0], pos, age,
-        market: values[id]?.[0] ?? null, trend: values[id]?.[1] ?? null,
+        market: values[id]?.[0] ?? null, trend: values[id]?.[1] ?? null, redraft: values[id]?.[2] ?? null,
         ppg: ppg == null ? null : Math.round(ppg * 10) / 10,
         stats: years && Object.fromEntries(Object.entries(DIRECTION_WEIGHTS)
           .map(([direction, weights]) => [direction, Math.round(years.reduce((sum, v, i) => sum + v * weights[i], 0))])),
@@ -289,10 +306,14 @@ export function buildDynastyBoard({ league, rosters, users, traded, store, produ
       rosterId: r.roster_id,
       name: userName.get(r.owner_id) || `Team ${r.roster_id}`,
       players: ids,
-      picks: picks.filter((p) => p.owner === r.roster_id).map((p) => ({
-        id: `${p.year}-${p.round}-${p.from}`, name: p.name, from: p.from,
-        market: values[`pick:${p.name}`]?.[0] ?? null,
-      })),
+      picks: picks.filter((p) => p.owner === r.roster_id).map((p) => {
+        const market = values[`pick:${p.name}`]?.[0] ?? null;
+        return {
+          id: `${p.year}-${p.round}-${p.from}`, name: p.name, from: p.from, market,
+          mine: market == null ? null : Object.fromEntries(Object.keys(DIRECTION_WEIGHTS)
+            .map((direction) => [direction, Math.round(market * outlookFactor({ market, pos: 'PICK' }, direction))])),
+        };
+      }),
     };
   });
 

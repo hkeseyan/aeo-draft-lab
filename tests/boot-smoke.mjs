@@ -35,6 +35,7 @@ const dom = new JSDOM(html, {
   beforeParse(w) {
     w.localStorage.__proto__.getItem = (k) => (k in store ? store[k] : null);
     w.localStorage.__proto__.setItem = (k, v) => { store[k] = String(v); };
+    w.localStorage.__proto__.removeItem = (k) => { delete store[k]; };
     w.fetch = async (url, opts) => {
       const u = String(url);
       const j = (b) => ({ ok: true, status: 200, json: async () => b, text: async () => JSON.stringify(b) });
