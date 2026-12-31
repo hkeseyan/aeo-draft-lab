@@ -222,22 +222,60 @@
     </div>`;
   }
 
+  let lastCoverageData = null;
+
+  function isArchivedEntry(entry) {
+    return Boolean(entry && (entry.archiveOnly || entry.monitoringMode === 'archive_only'));
+  }
+
+  function applyFilters(leagues) {
+    const sport = document.getElementById('coverageSportFilter')?.value || 'all';
+    const status = document.getElementById('coverageStatusFilter')?.value || 'all';
+    const hideArchived = Boolean(document.getElementById('coverageHideArchived')?.checked);
+    return (Array.isArray(leagues) ? leagues : []).filter((entry) => {
+      if (!entry) return false;
+      if (hideArchived && isArchivedEntry(entry)) return false;
+      if (sport !== 'all' && String(entry.sport || '').toLowerCase() !== sport) return false;
+      if (status === 'flagged') {
+        return ['ACTION_REQUIRED', 'ERROR', 'PARTIAL'].includes(entry.status);
+      }
+      if (status !== 'all' && entry.status !== status) return false;
+      return true;
+    });
+  }
+
   function renderSummary(data) {
+    lastCoverageData = data;
     const statusEl = document.getElementById('coverageStatus');
     const summaryEl = document.getElementById('coverageSummaryPills');
     const listEl = document.getElementById('coverageLeagueList');
+    const recheckBtn = document.getElementById('coverageRecheckFlaggedBtn');
     if (!statusEl || !summaryEl || !listEl) return;
+
+    const allLeagues = Array.isArray(data?.leagues) ? data.leagues : [];
+    const flaggedLeagues = allLeagues.filter(
+      (e) => !isArchivedEntry(e) && ['ACTION_REQUIRED', 'ERROR', 'PARTIAL'].includes(e.status)
+    );
+    if (recheckBtn) {
+      if (flaggedLeagues.length > 0) {
+        recheckBtn.style.display = '';
+        recheckBtn.textContent = `Re-check flagged (${flaggedLeagues.length})`;
+      } else {
+        recheckBtn.style.display = 'none';
+      }
+    }
 
     const c = data?.counts || {};
     summaryEl.innerHTML = Object.keys(STATUS_META)
       .map((key) => `${statusBadge(key)} <span class="small" style="margin-right:10px"><b>${c[key] || 0}</b></span>`)
       .join('');
-    statusEl.textContent = `Updated ${fmtTime(data?.generatedAt)} · ${data?.pilotCount || 0} pilot league(s), ${data?.total || 0} total tracked.`;
+    const filtered = applyFilters(allLeagues);
+    const filterNote = filtered.length !== allLeagues.length ? ` · showing ${filtered.length} of ${allLeagues.length}` : '';
+    statusEl.textContent = `Updated ${fmtTime(data?.generatedAt)} · ${data?.pilotCount || 0} pilot league(s), ${data?.total || 0} total tracked${filterNote}.`;
 
-    const leagues = Array.isArray(data?.leagues) ? data.leagues : [];
-    listEl.innerHTML = leagues.length
-      ? leagues.map(renderLeagueCard).join('')
-      : '<p class="small muted">No leagues tracked yet.</p>';
+    listEl.innerHTML = filtered.length
+      ? filtered.map(renderLeagueCard).join('')
+      : '<p class="small muted">No leagues match the current filters.</p>';
 
     listEl.querySelectorAll('[data-cov-check]').forEach((btn) => {
       btn.onclick = () => runLeagueCheck(btn.dataset.covCheck, btn);
@@ -290,10 +328,11 @@
     const selectEl = document.getElementById('coverageBriefingSelect');
     if (statusEl) statusEl.textContent = 'Loading coverage ledger…';
     try {
-      const [covRes, brRes, listRes] = await Promise.all([
+      const [covRes, brRes, listRes, emailRes] = await Promise.all([
         fetch('/api/inseason/coverage', { headers: hdrs() }),
         fetch('/api/inseason/briefing', { headers: hdrs() }).catch(() => null),
         fetch('/api/inseason/briefings', { headers: hdrs() }).catch(() => null),
+        fetch('/api/inseason/briefing/email-config', { headers: hdrs() }).catch(() => null),
       ]);
       const data = await covRes.json();
       if (!covRes.ok) throw new Error(data?.error || `HTTP ${covRes.status}`);
@@ -308,8 +347,60 @@
           .concat((saved?.entries || []).map((e) => `<option value="${esc(e.date)}">${esc(e.date)} (${e.actionCount || 0} action)</option>`));
         selectEl.innerHTML = opts.join('');
       }
+      if (emailRes && emailRes.ok) {
+        const cfg = await emailRes.json();
+        const enEl = document.getElementById('coverageEmailEnabled');
+        const cadEl = document.getElementById('coverageEmailCadence');
+        const stEl = document.getElementById('coverageEmailStatus');
+        if (enEl) enEl.checked = Boolean(cfg?.enabled);
+        if (cadEl && cfg?.cadence) cadEl.value = cfg.cadence;
+        if (stEl) stEl.textContent = cfg?.to ? `To ${cfg.to}` : (cfg?.emailConfigured ? 'No recipient set' : 'Email sender not configured');
+      }
     } catch (e) {
       if (statusEl) statusEl.textContent = `Could not load coverage: ${e.message}`;
+    }
+  }
+
+  async function recheckFlaggedLeagues(btn) {
+    const statusEl = document.getElementById('coverageStatus');
+    const flagged = (Array.isArray(lastCoverageData?.leagues) ? lastCoverageData.leagues : [])
+      .filter((e) => !isArchivedEntry(e) && ['ACTION_REQUIRED', 'ERROR', 'PARTIAL'].includes(e.status));
+    if (!flagged.length) return;
+    if (btn) { btn.disabled = true; btn.textContent = `Checking 0/${flagged.length}…`; }
+    try {
+      for (let i = 0; i < flagged.length; i += 1) {
+        const lg = flagged[i];
+        if (btn) btn.textContent = `Checking ${i + 1}/${flagged.length}…`;
+        if (statusEl) statusEl.textContent = `Re-checking flagged league ${i + 1}/${flagged.length}: ${lg.leagueName || lg.leagueId}…`;
+        await fetch(`/api/inseason/coverage?league=${encodeURIComponent(lg.leagueId)}&runAudit=1`, { headers: hdrs() }).catch(() => null);
+      }
+      await loadCoverage();
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function saveEmailCadence(btn) {
+    const enEl = document.getElementById('coverageEmailEnabled');
+    const cadEl = document.getElementById('coverageEmailCadence');
+    const stEl = document.getElementById('coverageEmailStatus');
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+    try {
+      const r = await fetch('/api/inseason/briefing/email-config', {
+        method: 'POST',
+        headers: hdrs(true),
+        body: JSON.stringify({
+          enabled: Boolean(enEl?.checked),
+          cadence: cadEl?.value || 'morning',
+        }),
+      });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data?.error || `HTTP ${r.status}`);
+      if (stEl) stEl.textContent = data?.config?.enabled ? `Saved (${data.config.cadence === 'morning_and_night' ? 'Morning + Nightly' : 'Morning only'})` : 'Saved (emails paused)';
+    } catch (e) {
+      if (stEl) stEl.textContent = `Save failed: ${e.message}`;
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Save cadence'; }
     }
   }
 
@@ -705,6 +796,14 @@
     if (selectEl) {
       selectEl.onchange = () => loadBriefingByDate(selectEl.value);
     }
+    const recheckBtn = document.getElementById('coverageRecheckFlaggedBtn');
+    if (recheckBtn) recheckBtn.onclick = () => recheckFlaggedLeagues(recheckBtn);
+    const emailSaveBtn = document.getElementById('coverageEmailSaveBtn');
+    if (emailSaveBtn) emailSaveBtn.onclick = () => saveEmailCadence(emailSaveBtn);
+    ['coverageSportFilter', 'coverageStatusFilter', 'coverageHideArchived'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.onchange = () => { if (lastCoverageData) renderSummary(lastCoverageData); };
+    });
   }
 
   if (document.readyState === 'loading') {
