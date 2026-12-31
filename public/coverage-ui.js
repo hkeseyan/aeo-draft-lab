@@ -173,6 +173,7 @@
         <div><b>Lineup horizon:</b> ${esc(horizonText)}</div>
         <div><b>Transactions:</b> ${txText}</div>
         <div><b>IR check:</b> ${esc(irText)}</div>
+        ${entry.locks?.nextLockLabel ? `<div style="grid-column:1/-1"><b>Lock rule:</b> ${esc(entry.locks.nextLockLabel)}</div>` : ''}
       </div>
       ${issuesHtml}
       ${advHtml}

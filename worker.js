@@ -6,6 +6,7 @@ import { isKeeperLeague, keeperAdvice, keeperHolds, keeperSeasons, keeperValuer,
 import { chooseSleeperDraft, needsSleeperPlayerLookup, normalizeSleeperDraft } from './sleeper-draft.js';
 import { extractSleeperSettingsSummary, nextSleeperIrState, normalizeSleeperRosterSnapshot, normalizeSleeperTransactions } from './sleeper-inseason.js';
 import { normalizeFantraxDraft } from './fantrax-draft.js';
+import { auditFantraxWeeklyLineup, extractFantraxSettingsSummary, normalizeFantraxRosterSnapshot } from './fantrax-inseason.js';
 import { MARKET_GRID, MARKET_KEY, buildDynastyBoard, dueMarketKeys, marketHistoryKey, marketKey, refreshMarket, settingsFromSleeper } from './dynasty-values.js';
 import { NFL_PRODUCTION } from './nfl-production.js';
 import { IR_SLOTS, nextIrState } from './ir-alerts.js';
@@ -2407,6 +2408,121 @@ async function syncSleeperInseason(kv, profile, { now = Date.now(), forceSetting
   return { snapshot, irState, settingsRecord, txnScan, lineupAudit, failure: snapshot.sourceStatus?.sleeper?.ok ? "" : (snapshot.sourceStatus?.sleeper?.error || "") };
 }
 __name(syncSleeperInseason, "syncSleeperInseason");
+async function syncFantraxInseason(env, kv, profile, { now = Date.now(), forceSettings = false } = {}) {
+  const fxId = String(profile?.fantraxLeagueId || "").trim();
+  if (!fxId) return { snapshot: null, settingsRecord: null, lineupAudit: null, failure: "Missing fantraxLeagueId." };
+  const apiKey = await fantraxApiKeyFor(kv, env, fxId);
+  if (!apiKey) {
+    return {
+      snapshot: null,
+      settingsRecord: null,
+      lineupAudit: null,
+      failure: `No Fantrax API key configured for league ${fxId}.`
+    };
+  }
+  const sport = String(profile?.sport || "nhl").toLowerCase();
+  const sportUpper = sport.toUpperCase();
+  const base = "https://www.fantrax.com/fxea/general";
+  const fxHeaders = { "user-agent": FANTRAX_UA };
+  const fxGet = async (endpoint, params) => {
+    const r = await fetch(fantraxUrl(`${base}/${endpoint}`, params, apiKey), { headers: fxHeaders });
+    if (r.status === 429) throw new Error("Fantrax rate limit hit (HTTP 429)");
+    if (!r.ok) throw new Error(`Fantrax ${endpoint} returned HTTP ${r.status}`);
+    return r.json();
+  };
+
+  const idsCacheKey = `fantrax:playerIds:${sportUpper}:cache`;
+  const idsTsKey = `fantrax:playerIds:${sportUpper}:ts`;
+  let playerIdsRaw = await kv.get(idsCacheKey, { type: "json" });
+  const idsCachedAt = await kv.get(idsTsKey);
+  const idsStale = !playerIdsRaw || !idsCachedAt || now - Number(idsCachedAt) > 24 * 60 * 60 * 1000;
+
+  const [leagueInfo, teamRosters, freshIds] = await Promise.all([
+    fxGet("getLeagueInfo", { leagueId: fxId }),
+    fxGet("getTeamRosters", { leagueId: fxId }),
+    idsStale ? fxGet("getPlayerIds", { sport: sportUpper }).catch(() => null) : Promise.resolve(null)
+  ]);
+  if (freshIds && !freshIds.error) {
+    playerIdsRaw = freshIds;
+    await kv.put(idsCacheKey, JSON.stringify(freshIds));
+    await kv.put(idsTsKey, String(now));
+  }
+
+  const snapshot = normalizeFantraxRosterSnapshot({
+    leagueId: profile.id,
+    fantraxLeagueId: fxId,
+    leagueInfo,
+    teamRosters,
+    playerIdsRaw: playerIdsRaw || {},
+    meOwner: profile.meOwner || "",
+    fantraxTeamId: profile.fantraxTeamId || "",
+    sport,
+    profileStarters: profile.starters || null,
+    now
+  });
+  await kv.put(leagueSnapshotKey(profile.id), JSON.stringify(snapshot));
+
+  let settingsRecord = await kv.get(settingsSnapshotKey(profile.id), { type: "json" });
+  const settingsStale = forceSettings || !settingsRecord?.checkedAt || now - settingsRecord.checkedAt > DEFAULT_SETTINGS_REFRESH_MS;
+  if (settingsStale && snapshot.sourceStatus?.fantrax?.ok) {
+    const summary = extractFantraxSettingsSummary(leagueInfo, sport);
+    const hash = await sha256Hex(summary);
+    const prevSummary = settingsRecord?.summary || null;
+    const changes = prevSummary && settingsRecord?.hash !== hash ? diffLeagueSettings(prevSummary, summary, now) : [];
+    settingsRecord = {
+      leagueId: profile.id,
+      checkedAt: now,
+      hash,
+      summary,
+      unacknowledgedChanges: [...changes, ...(settingsRecord?.unacknowledgedChanges || [])].slice(0, 50),
+      changeHistory: [...changes, ...(settingsRecord?.changeHistory || [])].slice(0, 50),
+      manualIlEligibleStatuses: settingsRecord?.manualIlEligibleStatuses || "",
+      manualIlNote: settingsRecord?.manualIlNote || "",
+      manualIlUpdatedAt: settingsRecord?.manualIlUpdatedAt || null
+    };
+    await kv.put(settingsSnapshotKey(profile.id), JSON.stringify(settingsRecord));
+  }
+
+  let lineupAudit = await kv.get(lineupAuditKey(profile.id), { type: "json" });
+  if (snapshot.sourceStatus?.fantrax?.ok && snapshot.myTeam?.key) {
+    const today = localDate(new Date(now));
+    const end7 = shiftDate(today, 6);
+    let schedulesByTeam = null;
+    if (sport === "nba") {
+      const nbaSeasonSnap = await kv.get(nbaSeasonKey(currentNbaSeason(new Date(now))), { type: "json" });
+      schedulesByTeam = nbaSeasonSnap?.teams || null;
+    } else if (sport === "nhl") {
+      try {
+        const sched = await fetchGameSchedule(kv, "nhl", { start: today, end: end7 }, { env });
+        schedulesByTeam = sched?.teams || null;
+      } catch (e) {
+        console.error({ event: "fantrax_nhl_schedule_failed", leagueId: profile.id, error: e.message });
+      }
+    }
+    const audit = auditFantraxWeeklyLineup({
+      snapshot,
+      schedulesByTeam,
+      profile,
+      settingsRecord,
+      now
+    });
+    const auditHash = await lineupAuditContentHash(audit);
+    if (!lineupAudit || lineupAudit.contentHash !== auditHash) {
+      lineupAudit = { ...audit, contentHash: auditHash };
+      await kv.put(lineupAuditKey(profile.id), JSON.stringify(lineupAudit));
+    } else {
+      lineupAudit = { ...lineupAudit, auditedAt: now };
+    }
+  }
+
+  return {
+    snapshot,
+    settingsRecord,
+    lineupAudit,
+    failure: snapshot.sourceStatus?.fantrax?.ok ? "" : (snapshot.sourceStatus?.fantrax?.error || "")
+  };
+}
+__name(syncFantraxInseason, "syncFantraxInseason");
 function yahooTransactionRows(raw) {
   return collectYahooEntityNodes(raw, "transaction").map((node) => {
     // Players hang off the same node, so read the transaction's own fields from
@@ -2953,6 +3069,22 @@ async function runScheduledLeagueRefresh(env) {
       }
       try {
         await updateCoverageLedger(kv, { ...profile, platform: "sleeper" }, { snapshot, irState, settingsRecord, transactionScan: txnScan, lineupAudit, failure });
+      } catch (e) {
+        console.error({ event: "coverage_ledger_failed", leagueId: profile.id, error: e.message });
+      }
+      continue;
+    }
+    const isFantrax = profile.platform === "fantrax" || !!profile.fantraxLeagueId;
+    if (isFantrax && config.enabled !== false && isPilotOrAudited && !(config.archiveOnly || profile.monitoringMode === "archive_only")) {
+      let snapshot = null, settingsRecord = null, lineupAudit = null, failure = "";
+      try {
+        ({ snapshot, settingsRecord, lineupAudit, failure } = await syncFantraxInseason(env, kv, profile));
+      } catch (e) {
+        failure = e.message;
+        console.error({ event: "fantrax_inseason_refresh_failed", leagueId: profile.id, error: e.message });
+      }
+      try {
+        await updateCoverageLedger(kv, { ...profile, platform: "fantrax" }, { snapshot, irState: null, settingsRecord, transactionScan: null, lineupAudit, failure });
       } catch (e) {
         console.error({ event: "coverage_ledger_failed", leagueId: profile.id, error: e.message });
       }
@@ -5008,6 +5140,16 @@ var worker_default = {
               return J(entry);
             } catch (e) {
               return J({ error: "Sleeper in-season sync failed: " + e.message }, 502);
+            }
+          }
+          const isFantrax = profile.platform === "fantrax" || !!profile.fantraxLeagueId;
+          if (isFantrax && (refreshSettings || runAudit)) {
+            try {
+              const res = await syncFantraxInseason(env, kv, profile, { forceSettings: refreshSettings });
+              const { entry } = await updateCoverageLedger(kv, { ...profile, platform: "fantrax" }, { snapshot: res.snapshot, irState: null, settingsRecord: res.settingsRecord, transactionScan: null, lineupAudit: res.lineupAudit, failure: res.failure });
+              return J(entry);
+            } catch (e) {
+              return J({ error: "Fantrax in-season sync failed: " + e.message }, 502);
             }
           }
           let settingsRecord = await kv.get(settingsSnapshotKey(targetId), { type: "json" });
