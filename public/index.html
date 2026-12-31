@@ -337,7 +337,7 @@
       </div>
       <div id="yahooTradeList" class="small"></div>
     </div>
-    <div class="card"><h2>Trade analysis <span class="tag">Planned</span></h2><p>Next: evaluate these offers using current rosters, scoring, keeper costs and each team's goals. Draft Trades currently handles keeper rights, draft rosters and picks.</p></div>
+    <div class="card"><h2>Trade analysis <span class="tag">Planned</span></h2><p>Next: evaluate these offers using current rosters, scoring and each team's goals. Draft Trades currently handles keeper rights, draft rosters and picks.</p></div>
   </section>
   <section class="view" id="view-h2h" aria-label="H2H matchup projections">
     <div class="card"><h2>H2H matchup projections <span class="tag">Planned</span></h2><p>Project upcoming matchups using scoring settings, expected lineups, player availability and schedules.</p><p class="small muted">Matchup calculations are planned.</p></div>
@@ -1084,6 +1084,7 @@
   </section>
 </main>
 <script src="/auction-values.js"></script>
+<script src="/keeper-rules.js"></script>
 <script src="/player-pools.js"></script>
 <script src="/sport-config.js"></script>
 <script src="/roto-forecast.js"></script>
@@ -7544,18 +7545,6 @@ function yahooNflProfileFromSettings(data){
   warnings.push('rankings and projections are the 2026 half-PPR pool, not rescored to this league');
   return {profile,summary:profile.name+' · '+profile.teams+' teams · '+scoringLabel+' · '+rosterText+' + '+bench+' BN + '+ir+' IR · '+profile.draftType,warnings};
 }
-// What keeping a player costs next season, from how he was drafted last season.
-// Auction: that price plus the increase. Snake: one round earlier, so a
-// first-rounder can't be kept. A player nobody drafted takes the free-agent cost.
-function yahooKeeperCost(pick,pos,auction,rules){
-  if(auction){
-    if(pick)return pick.cost!=null?pick.cost+(rules.annualIncrease!=null?rules.annualIncrease:1):'NONE';
-    const undrafted=rules.undraftedFirstKeeperCost!=null?rules.undraftedFirstKeeperCost:2;
-    return pos==='QB'&&rules.undraftedQbFirstKeeperCost!=null?rules.undraftedQbFirstKeeperCost:undrafted;
-  }
-  if(!pick)return rules.undraftedKeeperRound!=null?rules.undraftedKeeperRound:10;
-  return pick.round>1?pick.round-1:'NONE';
-}
 // Current rosters, draft results and keeper costs for an imported football
 // league. A renewed league that hasn't drafted yet is priced from last season.
 async function yahooLeagueBoard(key,teamList,slot,{auction,rules,meta,keeperLeague,anyOrder}){
@@ -7595,10 +7584,7 @@ async function yahooLeagueBoard(key,teamList,slot,{auction,rules,meta,keeperLeag
       if(!seasons.length||!seasons[0].keepers.length)notes.push('Yahoo listed no keepers for that season, so check the '+rules.maxKeeperSeasons+'-season limit by hand');
       else{
         historyKnown=true;
-        seasons[0].keepers.forEach(id=>{
-          let n=1;while(n<rules.maxKeeperSeasons&&n<seasons.length&&seasons[n].keepers.includes(id))n++;
-          years.set(id,n);
-        });
+        KeeperRules.yearsKept(seasons,rules.maxKeeperSeasons).forEach((n,id)=>years.set(id,n));
       }
     }catch(e){notes.push('the '+rules.maxKeeperSeasons+'-season keeper limit was not checked ('+e.message+')');}
   }
@@ -7635,9 +7621,7 @@ async function yahooLeagueBoard(key,teamList,slot,{auction,rules,meta,keeperLeag
       const d=drafted.get(p.player_key);
       const got=!d?'FA':d.cost!=null?'$'+d.cost:d.round||'FA';
       const kept=historyKnown?years.get((/\.p\.(\d+)$/.exec(p.player_key||'')||[])[1])||0:null;
-      const out=historyKnown&&kept>=rules.maxKeeperSeasons;
-      const cost=priced&&!out?yahooKeeperCost(d,p.pos,auction,rules):'NONE';
-      const why=cost!=='NONE'||!priced?'':out?rules.maxKeeperSeasons+' keeper seasons used':d&&d.round===1&&!auction?'1st-round pick':'no price in the draft results';
+      const {cost,why}=priced?KeeperRules.outcome(d,p.pos,auction,rules,kept):{cost:'NONE',why:''};
       lines.push(`${owner}|${name}|${got}|${cost}`);
       rows.push({owner,mine:!!(teams.find(t=>t.key===team.id)||{}).mine,name,pos:p.pos,got,years:kept,cost,why});
     });
@@ -7661,8 +7645,7 @@ async function showYahooKeeperCosts(){
       key=hit.key;
     }
     const auction=LEAGUE.keeperCostType==='dollar';
-    let rules=Object.keys(LEAGUE.keeperRules||{}).length?LEAGUE.keeperRules:auction?{annualIncrease:1,undraftedFirstKeeperCost:2}:{undraftedKeeperRound:10};
-    if(id==='aeo-keepers')rules={...LEAGUES_DEFAULT['aeo-keepers'].keeperRules,...rules};
+    const rules=KeeperRules.rulesFor(id,LEAGUE.keeperRules,auction);
     const board=await yahooLeagueBoard(key,[],1,{auction,rules,meta:{},keeperLeague:true,anyOrder:true});
     if(id!==CURRENT_LEAGUE_ID)return;   // switched leagues while Yahoo was answering
     const owners=[...new Set(board.rows.slice().sort((a,b)=>b.mine-a.mine||a.owner.localeCompare(b.owner)).map(r=>r.owner))];
@@ -7841,7 +7824,7 @@ async function importYahooProfile(slotOverride){
     // Football always brings its rosters; basketball only for a keeper league.
     if(built.sport==='nfl'||known){
       const auction=built.draftType==='auction';
-      const rules=(known&&known.keeperRules)||(auction?{annualIncrease:1,undraftedFirstKeeperCost:2}:{undraftedKeeperRound:10});
+      const rules=KeeperRules.rulesFor(known&&known.id,known&&known.keeperRules,auction);
       board=await yahooLeagueBoard(yahooCompared.key,teamList,slot,{auction,rules,meta,keeperLeague:!!known});
       teamList=board.teams;
       extra={rostersRaw:board.rostersRaw,leagueType:known||board.keepers?'keeper':'redraft'};
@@ -7941,8 +7924,8 @@ async function loadYahooPendingTrades(){
     const offers=d.offers||[];
     status.textContent='✓ Live Yahoo · '+new Date(d.fetchedAt).toLocaleString()+' · '+offers.length+' pending trade'+(offers.length===1?'':'s')+' for '+(d.team?.name||'your team');
     if(!offers.length){list.textContent='No pending offers were returned for this team. This does not include trade suggestions or completed trades.';return;}
-    const names=players=>players?.length?players.map(p=>faabEsc(p.name)).join(', '):'None reported';
-    list.innerHTML=offers.map(o=>{
+    const names=players=>players?.length?players.map(p=>faabEsc(p.name)+keeperTag(p.keeper)).join(', '):'None reported';
+    list.innerHTML=keeperNote(d.keeper)+offers.map(o=>{
       const time=o.proposedAt?new Date(o.proposedAt).toLocaleString():'Time unavailable';
       const caution=o.complete?'':' <span class="muted">⚠ Some players or draft picks require manual verification in Yahoo.</span>';
       return '<div style="padding:12px 0;border-bottom:1px solid var(--line)">'+
@@ -7950,12 +7933,33 @@ async function loadYahooPendingTrades(){
         ' <span class="muted">· '+faabEsc(o.status)+' · '+faabEsc(time)+'</span>'+
         '<p style="margin:8px 0 4px"><b>You receive:</b> '+names(o.receiving)+'</p>'+
         '<p style="margin:4px 0"><b>You send:</b> '+names(o.giving)+'</p>'+
+        keeperTotals(d.keeper,o)+
         (o.note?'<p class="muted">Note: '+faabEsc(o.note)+'</p>':'')+caution+'</div>';
     }).join('');
   }catch(e){
     if(selected!==CURRENT_LEAGUE_ID)return;
     status.textContent='⚠ '+e.message;list.textContent='The pending trade list could not be verified. No empty-result assumption was made.';
   }finally{if(selected===CURRENT_LEAGUE_ID)refresh.disabled=false;}
+}
+// Next season's keeper cost, in keeper leagues only (the Worker leaves it off elsewhere).
+function keeperTag(k){
+  return k?' <span class="muted">('+faabEsc(k.label+(k.canKeep&&k.yearsKept?', kept '+k.yearsKept+' yr':''))+')</span>':'';
+}
+function keeperNote(info){
+  if(!info)return '';
+  const rule=info.costType?'In brackets: what each player costs to keep next season'+(info.maxKeepers?', at most '+info.maxKeepers+' per team':'')+'. ':'';
+  return '<p class="muted">'+faabEsc(rule+(info.notes||[]).join(' '))+'</p>';
+}
+// Auction prices add up; rounds don't, so snake leagues get no total.
+function keeperTotals(info,o){
+  if(!info||info.costType!=='dollar')return '';
+  const side=list=>{
+    if(!list?.length||list.some(p=>!p.keeper))return null;
+    const can=list.filter(p=>p.keeper.canKeep);
+    return '$'+can.reduce((sum,p)=>sum+p.keeper.cost,0)+' ('+can.length+' of '+list.length+' keepable)';
+  };
+  const get=side(o.receiving),give=side(o.giving);
+  return get&&give?'<p class="muted" style="margin:4px 0">To keep them all next season: '+faabEsc('receive '+get+' · send '+give)+'</p>':'';
 }
 async function copyYahooPendingTrades(){
   if(!YAHOO_PENDING_TRADES)return;

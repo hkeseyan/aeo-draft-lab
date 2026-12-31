@@ -19,7 +19,7 @@ let html = fs.readFileSync('public/index.html', 'utf8');
 // index.html pulls external scripts (/auction-values.js, /player-pools.js, /sport-config.js).
 // jsdom won't fetch them, so inline them here — otherwise the league profiles and helpers
 // that reference their constants throw before LEAGUES_DEFAULT is ever defined.
-for (const file of ['auction-values', 'player-pools', 'sport-config']) {
+for (const file of ['auction-values', 'keeper-rules', 'player-pools', 'sport-config']) {
   html = html.replace(`<script src="/${file}.js"></script>`,
     () => '<script>' + fs.readFileSync(`public/${file}.js`, 'utf8') + '</script>');
 }
@@ -1122,7 +1122,10 @@ ok &= check('no errors in NBA auction',()=>errors.slice(0,3).join(' | '),'');
   ok &= check('a built-in football league can be opened or imported fresh',
     () => [...w.document.querySelectorAll('#yahooLeagueList button')].map(b => b.textContent).join(','), 'Open,Import a fresh copy');
   ok &= check('keeper costs: a round earlier, and +$1 or the undrafted price at auction',
-    () => ev('[yahooKeeperCost({round:6},"WR",false,{}),yahooKeeperCost({round:1},"WR",false,{}),yahooKeeperCost(null,"WR",false,{}),yahooKeeperCost({cost:30},"WR",true,{}),yahooKeeperCost(null,"WR",true,{}),yahooKeeperCost(null,"QB",true,LEAGUES_DEFAULT["aeok-auction"].keeperRules)].join()'), '5,NONE,10,31,2,6');
+    () => ev('[KeeperRules.cost({round:6},"WR",false,{}),KeeperRules.cost({round:1},"WR",false,{}),KeeperRules.cost(null,"WR",false,{}),KeeperRules.cost({cost:30},"WR",true,{}),KeeperRules.cost(null,"WR",true,{}),KeeperRules.cost(null,"QB",true,LEAGUES_DEFAULT["aeok-auction"].keeperRules)].join()'), '5,NONE,10,31,2,6');
+  ok &= check('Trade Lab shows next season\'s keeper price per player and per side',
+    () => ev('keeperTag({label:"keep $12",canKeep:true,yearsKept:0})+keeperTotals({costType:"dollar"},{receiving:[{keeper:{canKeep:true,cost:12}}],giving:[{keeper:{canKeep:false}}]})+keeperTotals({costType:"round"},{receiving:[],giving:[]})'),
+    v => /\(keep \$12\).*receive \$12 \(1 of 1 keepable\) · send \$0 \(0 of 1 keepable\)<\/p>$/.test(v));
   // A renewed league before its draft is priced from last season's.
   const asked = [];
   w.fetch = async url => {
