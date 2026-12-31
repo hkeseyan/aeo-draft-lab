@@ -325,6 +325,14 @@ league from its own Yahoo settings. Two real redraft leagues imported fine
   keepers. Each league uses its own `keeperRules`. Dynasty and redraft leagues
   get none. A known keeper **basketball** league (Game of Zones) gets rosters and
   costs the same way.
+  - **Next season's auction prices (2026-12-31):** the import of a known auction
+    keeper league copies how that league prices (`auctionDecay`, `auctionShape`,
+    `auctionMaxPriceShare`, `keeperHorizon`, `auctionCompetitiveness`, category
+    weights, scoring rules, and Game of Zones' category price model when the
+    league is still roto). Last season's dollar columns, injury review and keeper
+    lists are not copied, so NFL prices start from the fallback curve until new
+    market and expert values are added. The built-in 2026 Game of Zones rosters
+    and keepers are never applied to a later season's Yahoo league.
   - **Auction:** price + $1, unchanged by adds, drops or trades; undrafted $2
     (AEOK: undrafted QB $6). No limit on seasons or count beyond the non-IR
     roster and $200, with $1 held per empty non-IR spot.

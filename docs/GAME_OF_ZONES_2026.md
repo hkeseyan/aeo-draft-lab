@@ -35,6 +35,12 @@ The keeper revision is `goz-final-2026-10-27-to025-v2`. An old active pre-declar
 
 Roster settings have their own revision, `goz-roster-18-2026-10-31-v1`. On the next authenticated load, an already-finalized profile receives only the corrected roster/label/cap fields and updated assumptions. It retains custom projection data, category priorities, Yahoo linkage and all setup purchases. The keeper revision is unchanged, so this correction never triggers a keeper or auction reset. Historical mock snapshots remain as saved.
 
+## Next season
+
+A later season's Yahoo import keeps this price model and priorities. It does not
+get these rosters, keepers, budgets or the October 28 injury review
+(`auctionModelRevision` marks the season the review belongs to).
+
 ## Category prices and tiers
 
 The engine uses Draft Lab's Hashtag 50% / CBS 25% / ESPN 25% raw-stat blend (embedded snapshot with October 24 adjustments, refreshed live only when the complete Hashtag anchor is available). It scores each player's roto category contributions with TO at 0.25 and full attempt-weighted FT impact. The existing roto model includes replacement play for missed games under the daily games cap.
