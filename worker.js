@@ -2002,13 +2002,14 @@ async function computeWaiverOpportunitiesForLeague(kv, targetId, { limit = 15, n
   const resolvedProfile = profile || { id: targetId, name: targetId, sport: "nfl", platform: "yahoo" };
   const sport = resolvedProfile.sport || "nfl";
   const today = localDate(new Date(now));
-  const [snapshot, settingsRecord, txnScan, irState, rotoCurrent, opinionsDoc, nbaSeasonSnap, nhlSched7d, nhlSched3d] = await Promise.all([
+  const [snapshot, settingsRecord, txnScan, irState, rotoCurrent, opinionsDoc, yahooRosterStats, nbaSeasonSnap, nhlSched7d, nhlSched3d] = await Promise.all([
     kv.get(leagueSnapshotKey(targetId), { type: "json" }),
     kv.get(settingsSnapshotKey(targetId), { type: "json" }),
     kv.get(txnScanKey(targetId), { type: "json" }),
     kv.get(irCheckKey(targetId), { type: "json" }),
     sport === "nba" || sport === "nhl" ? kv.get(rotoCurrentKey(targetId), { type: "json" }) : Promise.resolve(null),
     kv.get(opinionsKey(sport), { type: "json" }),
+    sport === "nba" || sport === "nhl" ? kv.get(rosterStatsKey(targetId), { type: "json" }) : Promise.resolve(null),
     sport === "nba" ? kv.get(nbaSeasonKey(currentNbaSeason(new Date(now))), { type: "json" }) : Promise.resolve(null),
     sport === "nhl" ? kv.get(`waiver:schedule:nhl:${today}:${shiftDate(today, 6)}`, { type: "json" }) : Promise.resolve(null),
     sport === "nhl" ? kv.get(`waiver:schedule:nhl:${today}:${shiftDate(today, 2)}`, { type: "json" }) : Promise.resolve(null)
@@ -2027,6 +2028,7 @@ async function computeWaiverOpportunitiesForLeague(kv, targetId, { limit = 15, n
     rotoCurrent,
     schedulesByTeam,
     opinionsDoc,
+    yahooRosterStats,
     now,
     limit
   });
@@ -2039,6 +2041,8 @@ async function computeWaiverOpportunitiesForLeague(kv, targetId, { limit = 15, n
       txnScannedAt: txnScan?.scannedAt || null,
       hasRotoCurrent: Boolean(rotoCurrent?.teams?.length),
       hasSchedule: Boolean(schedulesByTeam),
+      hasLiveYahooStats: Boolean(yahooRosterStats?.season?.count || yahooRosterStats?.recent?.count),
+      yahooStatsFetchedAt: yahooRosterStats?.fetchedAt || null,
       generatedAt: now
     }
   };
@@ -2173,6 +2177,20 @@ async function runLineupAudit(env, kv, originUrl, profile, snapshot, txnScanStat
     ? Math.floor((existing.auditedAt - 60 * 1000) / 1000)
     : Math.floor((now - 24 * 60 * 60 * 1000) / 1000);
   const recentMyMoves = (txnScanState?.recentMyMoves || []).filter((m) => !m.timestamp || m.timestamp >= cutoffTs);
+  let yahooStats = undefined;
+  if (sport === "nba" || sport === "nhl") {
+    const statsRoster = Array.isArray(rostersByDate[today]) && rostersByDate[today].length
+      ? rostersByDate[today]
+      : (Array.isArray(snapshot.roster) ? snapshot.roster : []);
+    if (statsRoster.length) {
+      try {
+        const statsRes = await refreshYahooRosterStats(env, kv, originUrl, profile, { ...snapshot, roster: statsRoster }, settingsRecord, { now });
+        yahooStats = statsRes?.stats || null;
+      } catch (e) {
+        console.error({ event: "yahoo_roster_stats_refresh_failed", leagueId: profile.id, error: e.message });
+      }
+    }
+  }
   let startWorthiness = null;
   const shouldEvaluateRotoWorthiness =
     (sport === "nba" || sport === "nhl") &&
@@ -2186,13 +2204,6 @@ async function runLineupAudit(env, kv, originUrl, profile, snapshot, txnScanStat
         ? rostersByDate[today]
         : (Array.isArray(snapshot.roster) ? snapshot.roster : []);
       if (worthinessRoster.length) {
-        let yahooStats = undefined;
-        try {
-          const statsRes = await refreshYahooRosterStats(env, kv, originUrl, profile, { ...snapshot, roster: worthinessRoster }, settingsRecord, { now });
-          yahooStats = statsRes?.stats || null;
-        } catch (e) {
-          console.error({ event: "yahoo_roster_stats_refresh_failed", leagueId: profile.id, error: e.message });
-        }
         const { result } = await computeRotoStartWorthinessForLeague(kv, profile, worthinessRoster, { settingsRecord, yahooRosterStats: yahooStats, now });
         startWorthiness = result;
       }
@@ -2921,7 +2932,8 @@ async function runScheduledLeagueRefresh(env) {
       }
       let txnScan = await kv.get(txnScanKey(profile.id), { type: "json" });
       let lineupAudit = await kv.get(lineupAuditKey(profile.id), { type: "json" });
-      if (snapshot && isPilotOrAudited && (profile.platform === "yahoo" || profile.yahooLeagueId || profile.yahooLeagueKey)) {
+      const isArchiveOnly = Boolean(config.archiveOnly || profile.monitoringMode === "archive_only");
+      if (snapshot && isPilotOrAudited && !isArchiveOnly && (profile.platform === "yahoo" || profile.yahooLeagueId || profile.yahooLeagueKey)) {
         try {
           const res = await runTransactionScan(env, kv, originUrl, profile, snapshot);
           if (res.state) txnScan = res.state;

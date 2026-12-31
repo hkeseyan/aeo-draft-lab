@@ -203,4 +203,76 @@ const NOW = Date.parse('2026-12-30T20:00:00-08:00'); // 2026-12-30 PT
   assert.deepEqual(report.pairings[0].suggestedDrops, ['Bills']);
 }
 
-console.log('Waiver opportunity intelligence: clear dates, stuck-IR drop cost, drop pairings, REQ-30 usable games, briefing enrichment, and worker route passed.');
+// 7. Live Yahoo rosterStats sharpen NBA & NHL own-roster drop ordering (low MPG / slumps rise, hot unranked breakouts protected).
+{
+  const nbaLive = evaluateWaiverOpportunities({
+    leagueId: 'yahoo-exhibit-10',
+    profile: { id: 'yahoo-exhibit-10', name: 'Exhibit 10', sport: 'nba', scoringMode: 'categories', rosterSize: 3 },
+    snapshot: {
+      roster: [
+        { player_key: '478.p.1', name: 'Breakout Wing', pos: 'SF', roster_slot: 'BN' },
+        { player_key: '478.p.2', name: 'Cold Bench Guard', pos: 'PG', roster_slot: 'BN' },
+      ],
+      available: [
+        { player_key: '478.p.99', name: 'Waiver Streamer', pos: 'SG', team: 'BOS', roster_pct: 45, availability_status: 'FA' },
+      ],
+    },
+    yahooRosterStats: {
+      season: {
+        byKey: {
+          '478.p.1': { player_key: '478.p.1', name: 'Breakout Wing', gp: 25, mpg: 33.5, perGameStats: { pts: 19.4 } },
+          '478.p.2': { player_key: '478.p.2', name: 'Cold Bench Guard', gp: 22, mpg: 24.0, perGameStats: { pts: 12.0 } },
+        },
+      },
+      recent: {
+        byKey: {
+          '478.p.1': { player_key: '478.p.1', name: 'Breakout Wing', gp: 10, mpg: 35.2, perGameStats: { pts: 21.1 } },
+          '478.p.2': { player_key: '478.p.2', name: 'Cold Bench Guard', gp: 8, mpg: 15.5, perGameStats: { pts: 7.4 } },
+        },
+      },
+    },
+    now: NOW,
+  });
+
+  assert.equal(nbaLive.suggestedDrops[0].name, 'Cold Bench Guard', 'low-MPG slumping bench guard rises above breakout wing');
+  assert.equal(nbaLive.suggestedDrops[0].liveStats.recentMpg, 15.5);
+  assert.ok(nbaLive.suggestedDrops[0].reasons.some((r) => /low minutes|scoring slump/i.test(r)));
+  const breakout = nbaLive.suggestedDrops.find((d) => d.name === 'Breakout Wing');
+  assert.equal(breakout.tier, 'conditional', 'strong live role lifts unranked breakout out of replaceable tier');
+  assert.ok(breakout.reasons.some((r) => /strong live NBA role/i.test(r)));
+
+  const nhlLive = evaluateWaiverOpportunities({
+    leagueId: 'yahoo-prize-cat-3175',
+    profile: { id: 'yahoo-prize-cat-3175', name: 'Yahoo Prize H2H-Cat 3175', sport: 'nhl', scoringMode: 'categories', rosterSize: 3 },
+    snapshot: {
+      roster: [
+        { player_key: '465.p.1', name: 'Hot Skater', pos: 'C', roster_slot: 'BN' },
+        { player_key: '465.p.2', name: 'Cold Skater', pos: 'LW', roster_slot: 'BN' },
+        { player_key: '465.p.3', name: 'Struggling Goalie', pos: 'G', roster_slot: 'BN' },
+      ],
+      available: [
+        { player_key: '465.p.99', name: 'NHL FA', pos: 'RW', team: 'EDM', roster_pct: 40, availability_status: 'FA' },
+      ],
+    },
+    yahooRosterStats: {
+      season: { byKey: {} },
+      recent: {
+        byKey: {
+          '465.p.1': { player_key: '465.p.1', name: 'Hot Skater', gp: 10, perGameStats: { g: 0.5, a: 0.6, sog: 3.6 } },
+          '465.p.2': { player_key: '465.p.2', name: 'Cold Skater', gp: 10, perGameStats: { g: 0.1, a: 0.1, sog: 1.2 } },
+          '465.p.3': { player_key: '465.p.3', name: 'Struggling Goalie', gp: 5, totals: { svPct: 0.871, gaa: 3.82 }, perGameStats: { sv: 24, _shotsAgainst: 27.5 } },
+        },
+      },
+    },
+    now: NOW,
+  });
+
+  const hotDrop = nhlLive.suggestedDrops.find((d) => d.name === 'Hot Skater');
+  const coldDrop = nhlLive.suggestedDrops.find((d) => d.name === 'Cold Skater');
+  const goalieDrop = nhlLive.suggestedDrops.find((d) => d.name === 'Struggling Goalie');
+  assert.ok(coldDrop.dropScore > hotDrop.dropScore, 'cold NHL skater ranks higher to drop than hot skater');
+  assert.ok(goalieDrop.reasons.some((r) => /cold goalie form/i.test(r)));
+  assert.ok(hotDrop.reasons.some((r) => /strong NHL form/i.test(r)));
+}
+
+console.log('Waiver opportunity intelligence: clear dates, stuck-IR drop cost, drop pairings, live Yahoo form, REQ-30 usable games, briefing enrichment, and worker route passed.');
