@@ -221,6 +221,19 @@ enum SampleData {
             uncertainty: ["Free-agent pool uses Sleeper trending snapshot; full wire not scanned."],
             checkedAt: nowMs
         ),
+        CoverageLeagueEntry(
+            leagueId: "guillotine-chop-block",
+            leagueName: "Chop Block Guillotine",
+            platform: "yahoo",
+            sport: "nfl",
+            format: "Guillotine / FAAB",
+            pilot: false,
+            status: .verifiedSafe,
+            lastSuccessfulReadAt: twelveMinAgoMs,
+            lastTransactionScanAt: twelveMinAgoMs,
+            lineupHorizonChecked: LineupHorizon(days: 1, dates: ["2026-12-30"], complete: true),
+            checkedAt: nowMs
+        ),
     ]
 
     static var coverageSummary: CoverageSummaryResponse {
@@ -228,7 +241,7 @@ enum SampleData {
             generatedAt: nowMs,
             total: coverageLeagues.count,
             pilotCount: coverageLeagues.filter(\.pilot).count,
-            counts: CoverageCounts(verifiedSafe: 2, actionRequired: 2, partial: 1, unverified: 0, error: 0),
+            counts: CoverageCounts(verifiedSafe: 3, actionRequired: 2, partial: 1, unverified: 0, error: 0),
             actionRequiredLeagues: ["yahoo-exhibit-10", "fantastic-auction"],
             errorLeagues: [],
             leagues: coverageLeagues
@@ -364,16 +377,79 @@ enum SampleData {
         data: .init(
             teamId: "mine",
             teamName: "Hovo",
-            gaps: [],
+            gaps: [
+                .init(key: "FG%", label: "Field-goal percentage", lowerBetter: false, myValue: 0.484, myRank: 2, myPoints: 5, aheadTeam: .init(id: "t2", name: "Sunny", value: 0.491), gapToAhead: 0.007, pointsIfPassAhead: 1, behindTeam: .init(id: "t3", name: "Mher", value: 0.476), cushionToBehind: 0.008, pointsAtRiskFromBehind: 1),
+                .init(key: "FT%", label: "Free-throw percentage", lowerBetter: false, myValue: 0.812, myRank: 2, myPoints: 5, aheadTeam: .init(id: "t4", name: "Sako", value: 0.821), gapToAhead: 0.009, pointsIfPassAhead: 1, behindTeam: .init(id: "t2", name: "Sunny", value: 0.801), cushionToBehind: 0.011, pointsAtRiskFromBehind: 1),
+                .init(key: "3PM", label: "3-pointers made", lowerBetter: false, myValue: 612, myRank: 1, myPoints: 6, aheadTeam: nil, gapToAhead: nil, pointsIfPassAhead: nil, behindTeam: .init(id: "t2", name: "Sunny", value: 579), cushionToBehind: 33, pointsAtRiskFromBehind: 1),
+                .init(key: "PTS", label: "Points", lowerBetter: false, myValue: 5410, myRank: 2, myPoints: 5, aheadTeam: .init(id: "t2", name: "Sunny", value: 5525), gapToAhead: 115, pointsIfPassAhead: 1, behindTeam: .init(id: "t3", name: "Mher", value: 5280), cushionToBehind: 130, pointsAtRiskFromBehind: 1),
+                .init(key: "REB", label: "Rebounds", lowerBetter: false, myValue: 1842, myRank: 4, myPoints: 3, aheadTeam: .init(id: "t3", name: "Mher", value: 1879), gapToAhead: 37, pointsIfPassAhead: 1, behindTeam: .init(id: "t5", name: "Vartan", value: 1790), cushionToBehind: 52, pointsAtRiskFromBehind: 1),
+                .init(key: "AST", label: "Assists", lowerBetter: false, myValue: 1215, myRank: 2, myPoints: 5, aheadTeam: .init(id: "t3", name: "Mher", value: 1260), gapToAhead: 45, pointsIfPassAhead: 1, behindTeam: .init(id: "t2", name: "Sunny", value: 1180), cushionToBehind: 35, pointsAtRiskFromBehind: 1),
+                .init(key: "STL", label: "Steals", lowerBetter: false, myValue: 311, myRank: 2, myPoints: 5, aheadTeam: .init(id: "t2", name: "Sunny", value: 329), gapToAhead: 18, pointsIfPassAhead: 1, behindTeam: .init(id: "t4", name: "Sako", value: 304), cushionToBehind: 7, pointsAtRiskFromBehind: 1),
+                .init(key: "BLK", label: "Blocks", lowerBetter: false, myValue: 218, myRank: 3, myPoints: 4, aheadTeam: .init(id: "t2", name: "Sunny", value: 231), gapToAhead: 13, pointsIfPassAhead: 1, behindTeam: .init(id: "t4", name: "Sako", value: 201), cushionToBehind: 17, pointsAtRiskFromBehind: 1),
+                .init(key: "TO", label: "Turnovers", lowerBetter: true, myValue: 598, myRank: 4, myPoints: 3, aheadTeam: .init(id: "t5", name: "Vartan", value: 584), gapToAhead: 14, pointsIfPassAhead: 1, behindTeam: .init(id: "t2", name: "Sunny", value: 622), cushionToBehind: 24, pointsAtRiskFromBehind: 1),
+            ],
             closestOpportunities: [
-                .init(key: "blk", label: "BLK", lowerBetter: false, myValue: 218, myRank: 3, myPoints: 4, aheadTeam: .init(id: "t2", name: "Sunny", value: 231), gapToAhead: 13, pointsIfPassAhead: 1, behindTeam: nil, cushionToBehind: nil, pointsAtRiskFromBehind: nil),
-                .init(key: "reb", label: "REB", lowerBetter: false, myValue: 1842, myRank: 4, myPoints: 3, aheadTeam: .init(id: "t3", name: "Mher", value: 1879), gapToAhead: 37, pointsIfPassAhead: 1, behindTeam: nil, cushionToBehind: nil, pointsAtRiskFromBehind: nil),
+                .init(key: "BLK", label: "BLK", lowerBetter: false, myValue: 218, myRank: 3, myPoints: 4, aheadTeam: .init(id: "t2", name: "Sunny", value: 231), gapToAhead: 13, pointsIfPassAhead: 1, behindTeam: nil, cushionToBehind: nil, pointsAtRiskFromBehind: nil),
+                .init(key: "REB", label: "REB", lowerBetter: false, myValue: 1842, myRank: 4, myPoints: 3, aheadTeam: .init(id: "t3", name: "Mher", value: 1879), gapToAhead: 37, pointsIfPassAhead: 1, behindTeam: nil, cushionToBehind: nil, pointsAtRiskFromBehind: nil),
             ],
             mostAtRisk: [
-                .init(key: "stl", label: "STL", lowerBetter: false, myValue: 311, myRank: 2, myPoints: 5, aheadTeam: nil, gapToAhead: nil, pointsIfPassAhead: nil, behindTeam: .init(id: "t4", name: "Sako", value: 304), cushionToBehind: 7, pointsAtRiskFromBehind: 1),
+                .init(key: "STL", label: "STL", lowerBetter: false, myValue: 311, myRank: 2, myPoints: 5, aheadTeam: nil, gapToAhead: nil, pointsIfPassAhead: nil, behindTeam: .init(id: "t4", name: "Sako", value: 304), cushionToBehind: 7, pointsAtRiskFromBehind: 1),
             ]
         )
     )
+
+    static let sampleRotoCurrent = RotoCurrentResponse(
+        key: "478.l.51902",
+        source: "Sample Preview",
+        fetchedAt: "2026-12-30T19:00:00Z",
+        teams: [
+            RotoCurrentTeam(id: "t2", name: "Sunny", mine: false, values: ["FG%": 0.491, "FT%": 0.801, "3PM": 579, "PTS": 5525, "REB": 1920, "AST": 1180, "STL": 329, "BLK": 231, "TO": 622]),
+            RotoCurrentTeam(id: "mine", name: "Hovo", mine: true, values: ["FG%": 0.484, "FT%": 0.812, "3PM": 612, "PTS": 5410, "REB": 1842, "AST": 1215, "STL": 311, "BLK": 218, "TO": 598]),
+            RotoCurrentTeam(id: "t3", name: "Mher", mine: false, values: ["FG%": 0.476, "FT%": 0.794, "3PM": 540, "PTS": 5280, "REB": 1879, "AST": 1260, "STL": 292, "BLK": 244, "TO": 641]),
+            RotoCurrentTeam(id: "t4", name: "Sako", mine: false, values: ["FG%": 0.469, "FT%": 0.821, "3PM": 556, "PTS": 5110, "REB": 1940, "AST": 1110, "STL": 304, "BLK": 201, "TO": 570]),
+            RotoCurrentTeam(id: "t5", name: "Vartan", mine: false, values: ["FG%": 0.462, "FT%": 0.788, "3PM": 502, "PTS": 4950, "REB": 1790, "AST": 1090, "STL": 284, "BLK": 188, "TO": 584]),
+            RotoCurrentTeam(id: "t6", name: "Aram", mine: false, values: ["FG%": 0.455, "FT%": 0.779, "3PM": 471, "PTS": 4720, "REB": 1715, "AST": 1020, "STL": 265, "BLK": 174, "TO": 559]),
+        ]
+    )
+
+    static func sampleGuillotineHistory(for leagueId: String) -> GuillotineHistoryResponse? {
+        guard leagueId == "guillotine-chop-block" else { return nil }
+        return GuillotineHistoryResponse(
+            leagueId: "guillotine-chop-block",
+            leagueName: "Chop Block Guillotine",
+            leagueKey: "461.l.991042",
+            season: "2026",
+            startingBudget: 1000,
+            initialTeams: 18,
+            startingMarketCash: 18000,
+            eliminationsDetected: 11,
+            teamsRemaining: 7,
+            totalFaabBids: 64,
+            totalFaabSpent: 9840,
+            cumulativeDeadBudget: 4120,
+            survivingMarketCashFinal: 4040,
+            byPhase: [
+                "early": GuillotineGroupSummary(count: 26, medianBid: 115, meanBid: 142, maxBid: 410, medianPctWinnerBudget: 14.5, medianPctMarketCash: 0.9, avgTeamsAlive: 16.0, avgMarketCash: 14800),
+                "middle": GuillotineGroupSummary(count: 24, medianBid: 168, meanBid: 194, maxBid: 465, medianPctWinnerBudget: 24.0, medianPctMarketCash: 2.1, avgTeamsAlive: 11.2, avgMarketCash: 8400),
+                "late": GuillotineGroupSummary(count: 14, medianBid: 142, meanBid: 161, maxBid: 325, medianPctWinnerBudget: 31.5, medianPctMarketCash: 3.4, avgTeamsAlive: 7.5, avgMarketCash: 4600),
+            ],
+            byPosition: [
+                "WR": GuillotineGroupSummary(count: 24, medianBid: 155, meanBid: 182, maxBid: 465, medianPctWinnerBudget: 22.0, medianPctMarketCash: 1.9, avgTeamsAlive: 12.1, avgMarketCash: 9200),
+                "RB": GuillotineGroupSummary(count: 22, medianBid: 172, meanBid: 201, maxBid: 410, medianPctWinnerBudget: 25.5, medianPctMarketCash: 2.2, avgTeamsAlive: 11.8, avgMarketCash: 8900),
+                "QB": GuillotineGroupSummary(count: 10, medianBid: 88, meanBid: 104, maxBid: 240, medianPctWinnerBudget: 13.0, medianPctMarketCash: 1.1, avgTeamsAlive: 11.0, avgMarketCash: 8200),
+                "TE": GuillotineGroupSummary(count: 8, medianBid: 95, meanBid: 112, maxBid: 215, medianPctWinnerBudget: 15.0, medianPctMarketCash: 1.3, avgTeamsAlive: 10.4, avgMarketCash: 7600),
+            ],
+            waves: [
+                GuillotineWaveEntry(wave: 10, date: "2026-11-11", eliminatedTeam: "461.l.991042.t.12", droppedCount: 14, deadBudgetRemoved: 310, teamsAliveAfter: 8, survivingMarketCashAfter: 4680),
+                GuillotineWaveEntry(wave: 11, date: "2026-11-18", eliminatedTeam: "461.l.991042.t.4", droppedCount: 14, deadBudgetRemoved: 245, teamsAliveAfter: 7, survivingMarketCashAfter: 4040),
+            ],
+            bids: [
+                GuillotineContextualBid(transactionKey: "tr-901", date: "2026-11-12", timestamp: 1794441600, waveIndex: 10, seasonPhase: "middle", teamsAlive: 8, player: "Ja'Marr Chase", pos: "WR", nflTeam: "CIN", winnerTeamKey: "t.1", faabBid: 325, winnerBudgetBefore: 720, winnerBudgetAfter: 395, pctOfWinnerBudget: 45.1, totalMarketCashBefore: 4680, avgSurvivingBudget: 585, medianSurvivingBudget: 560, maxSurvivingBudget: 790, pctOfMarketCash: 6.9, cumulativeDeadBudget: 3875, dropped: ["Rome Odunze"]),
+                GuillotineContextualBid(transactionKey: "tr-902", date: "2026-11-19", timestamp: 1795046400, waveIndex: 11, seasonPhase: "late", teamsAlive: 7, player: "Bijan Robinson", pos: "RB", nflTeam: "ATL", winnerTeamKey: "t.2", faabBid: 265, winnerBudgetBefore: 610, winnerBudgetAfter: 345, pctOfWinnerBudget: 43.4, totalMarketCashBefore: 4040, avgSurvivingBudget: 577, medianSurvivingBudget: 540, maxSurvivingBudget: 740, pctOfMarketCash: 6.6, cumulativeDeadBudget: 4120, dropped: ["Rhamondre Stevenson"]),
+                GuillotineContextualBid(transactionKey: "tr-903", date: "2026-11-19", timestamp: 1795046500, waveIndex: 11, seasonPhase: "late", teamsAlive: 7, player: "Trey McBride", pos: "TE", nflTeam: "ARI", winnerTeamKey: "t.5", faabBid: 145, winnerBudgetBefore: 490, winnerBudgetAfter: 345, pctOfWinnerBudget: 29.6, totalMarketCashBefore: 3775, avgSurvivingBudget: 539, medianSurvivingBudget: 510, maxSurvivingBudget: 740, pctOfMarketCash: 3.8, cumulativeDeadBudget: 4120, dropped: ["Dallas Goedert"]),
+            ]
+        )
+    }
 
     static let sampleTradePartners = TradePartnersToolResponse(
         tool: "trade_partners",
@@ -434,6 +510,21 @@ enum SampleData {
             version: 1,
             updatedAt: twelveMinAgoMs,
             createdAt: twelveMinAgoMs,
+            source: "user"
+        ),
+        PlayerOpinion(
+            key: "zion williamson::redraft::general",
+            player: "Zion Williamson",
+            sport: "nba",
+            scope: "redraft",
+            teamContext: "general",
+            stance: "exclude",
+            confidence: "high",
+            reasoning: "Availability risk + FT% drag in 9-cat roto; revisit only on sustained health + role shift.",
+            excluded: true,
+            version: 1,
+            updatedAt: twelveMinAgoMs - 3600 * 1000,
+            createdAt: twelveMinAgoMs - 3600 * 1000,
             source: "user"
         ),
     ]

@@ -457,6 +457,26 @@ final class AppState {
         await loadOpinions(sport: draft.sport)
     }
 
+    func reviewOpinionTriggers(
+        sport: String,
+        catalysts: [OpinionCatalystInput],
+        rankDeltaThreshold: Int? = nil
+    ) async throws -> OpinionTriggersResponse {
+        if auth.isDemoMode {
+            let target = opinions.filter { $0.sport.lowercased() == sport.lowercased() }
+            return OpinionTriggerLocalEvaluator.evaluate(
+                opinions: target,
+                catalysts: catalysts,
+                rankDeltaThreshold: rankDeltaThreshold ?? 15
+            )
+        }
+        return try await api.reviewOpinionTriggers(
+            sport: sport,
+            catalysts: catalysts,
+            rankDeltaThreshold: rankDeltaThreshold
+        )
+    }
+
     func handleIncomingURL(_ url: URL) {
         // Supports future APNs / Universal deep links such as aeodraftlab://league/<leagueId> or aeodraftlab://today
         guard url.scheme == AuthManager.callbackScheme else { return }
