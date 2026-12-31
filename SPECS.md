@@ -1590,10 +1590,14 @@ coverage contract from `docs/IN_SEASON_OPERATIONS_ROADMAP.md` (`VERIFIED_SAFE`,
     **League Detail & Tools** (live check, ack-settings, read-only Pending Yahoo
     Trades with next-season keeper cost & eligibility badges, read-only Waiver
     Lab latest report & active tickets with pickup/drop keeper cost badges,
-    Current Roster preview with 1-tap Intentional Bench Holds, hydrated
-    `lineupMode`, manual IL rules, false-negative logging, contextual Category
-    Gaps / Trade Partners / Auction Review, and Open-in-Web link), **Opinions** (P3 search, inline
-    version history, and 1-tap update), **Alert Preferences & Dry-Run Push
+    read-only Guillotine FAAB Market history with phase/position medians,
+    contextual bids, and chop waves, Current Roster preview with 1-tap
+    Intentional Bench Holds, hydrated `lineupMode`, manual IL rules,
+    false-negative logging, deterministic Roto Progression "Normalized on Me"
+    standings & category delta summary, contextual Category Gaps / Trade
+    Partners / Auction Review, and Open-in-Web link), **Opinions** (P3 search,
+    inline version history, 1-tap update, and Catalyst Trigger Check scanning
+    24h Injury Watch or custom catalysts via `/api/opinions/review-triggers`), **Alert Preferences & Dry-Run Push
     Preview** (including temporary morning email toggle & device permission
     controls), `AppDelegate` APNs/deep-link wiring, stale-while-revalidate
     `LocalCache` (cleared on sign-out), native `AppIcon`, `AEODraftLabTests`

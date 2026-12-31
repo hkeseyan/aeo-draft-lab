@@ -261,6 +261,10 @@ struct CoverageLeagueEntry: Codable, Sendable, Identifiable, Hashable {
         format.lowercased().contains("auction")
     }
 
+    var isGuillotine: Bool {
+        format.lowercased().contains("guillotine") || leagueName.lowercased().contains("guillotine")
+    }
+
     var oneLineSummary: String {
         if !issues.isEmpty {
             let count = issues.count

@@ -8,6 +8,7 @@ struct LeagueDetailView: View {
     let leagueId: String
 
     @State private var detailEntry: CoverageLeagueEntry?
+    @State private var leagueProfile: LeagueSnapshotToolResponse.LeagueSafeProfile?
     @State private var rosterRows: [RosterPlayerRow] = []
     @State private var pendingTrades: PendingYahooTradesResponse?
     @State private var pendingTradesLoading = false
@@ -16,6 +17,11 @@ struct LeagueDetailView: View {
     @State private var latestWaiverReport: WaiverReportDetail?
     @State private var waiverTickets: [WaiverTicketSummary] = []
 
+    @State private var guillotineHistory: GuillotineHistoryResponse?
+    @State private var guillotineLoading = false
+    @State private var guillotineNote: String?
+
+    @State private var rotoProgression: RotoProgressionSummary?
     @State private var categoryGaps: CategoryGapsToolResponse?
     @State private var tradePartners: TradePartnersToolResponse?
     @State private var auctionReview: AuctionReviewToolResponse?
@@ -41,6 +47,16 @@ struct LeagueDetailView: View {
 
     private var entry: CoverageLeagueEntry? {
         detailEntry ?? appState.league(for: leagueId)
+    }
+
+    private var isGuillotineLeague: Bool {
+        if leagueProfile?.leagueType?.lowercased() == "guillotine" { return true }
+        return entry?.isGuillotine == true
+    }
+
+    private var isRotoLeague: Bool {
+        if leagueProfile?.scoringMode?.lowercased() == "roto" { return true }
+        return entry?.isRoto == true
     }
 
     var body: some View {
@@ -80,6 +96,15 @@ struct LeagueDetailView: View {
                             waiverLabSection
                         }
 
+                        // Guillotine FAAB Historical Market (guillotine leagues only, read-only)
+                        if isGuillotineLeague {
+                            GuillotineMarketCard(
+                                history: guillotineHistory,
+                                isLoading: guillotineLoading,
+                                note: guillotineNote
+                            )
+                        }
+
                         // Current Roster Preview (with 1-tap Intentional Bench Hold toggle)
                         if !rosterRows.isEmpty {
                             rosterPreviewSection(entry)
@@ -91,7 +116,7 @@ struct LeagueDetailView: View {
                         }
 
                         // Read-Only Analysis Tools (contextual by league type)
-                        if entry.isRoto || entry.isAuction {
+                        if isRotoLeague || entry.isAuction {
                             toolsSection(entry)
                         }
 
@@ -640,6 +665,13 @@ struct LeagueDetailView: View {
                 }
             }
 
+            if let rotoProgression {
+                RotoProgressionCard(summary: rotoProgression)
+                if categoryGaps != nil || tradePartners != nil || auctionReview != nil {
+                    Divider().overlay(DLTheme.border)
+                }
+            }
+
             if let gaps = categoryGaps?.data {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("CATEGORY GAPS (\(gaps.teamName))")
@@ -652,7 +684,7 @@ struct LeagueDetailView: View {
                             .foregroundStyle(DLTheme.positive)
                         ForEach(gaps.closestOpportunities) { row in
                             HStack {
-                                Text(row.label)
+                                Text(row.key.isEmpty ? row.label : row.key)
                                     .font(.caption.weight(.bold))
                                     .foregroundStyle(DLTheme.ink)
                                     .frame(width: 46, alignment: .leading)
@@ -680,7 +712,7 @@ struct LeagueDetailView: View {
                             .padding(.top, 4)
                         ForEach(gaps.mostAtRisk) { row in
                             HStack {
-                                Text(row.label)
+                                Text(row.key.isEmpty ? row.label : row.key)
                                     .font(.caption.weight(.bold))
                                     .foregroundStyle(DLTheme.ink)
                                     .frame(width: 46, alignment: .leading)
@@ -761,7 +793,7 @@ struct LeagueDetailView: View {
                 }
             }
 
-            if let toolsNote, categoryGaps == nil && tradePartners == nil && auctionReview == nil {
+            if let toolsNote, rotoProgression == nil && categoryGaps == nil && tradePartners == nil && auctionReview == nil {
                 Text(toolsNote)
                     .font(.caption)
                     .foregroundStyle(DLTheme.muted)
@@ -1011,15 +1043,26 @@ struct LeagueDetailView: View {
             }
             latestWaiverReport = SampleData.sampleWaiverReport(for: leagueId)
             waiverTickets = SampleData.sampleWaiverTickets(for: leagueId)
+            if entry.isGuillotine {
+                guillotineHistory = SampleData.sampleGuillotineHistory(for: leagueId)
+                guillotineNote = guillotineHistory == nil ? "No transaction archive yet for this league." : nil
+            }
             if entry.isRoto {
                 categoryGaps = SampleData.sampleCategoryGaps
                 tradePartners = SampleData.sampleTradePartners
+                rotoProgression = RotoProgressionSummary.compute(
+                    rotoCurrent: SampleData.sampleRotoCurrent,
+                    categoryGaps: categoryGaps,
+                    seasonEndDate: "2027-04-12",
+                    ignoreIdleSwaps: entry.lineupMode?.ignoreIdleSwaps ?? true
+                )
             }
             return
         }
 
-        // Load cached snapshot roster (zero Yahoo API calls, read-only KV).
+        // Load cached snapshot roster & safe profile (zero Yahoo API calls, read-only KV).
         if let snap = try? await appState.api.fetchLeagueSnapshot(leagueId: leagueId) {
+            leagueProfile = snap.data.profile
             rosterRows = snap.data.snapshot?.roster ?? []
             if let cov = snap.data.coverage {
                 detailEntry = cov
@@ -1036,22 +1079,50 @@ struct LeagueDetailView: View {
             waiverTickets = tickets
         }
 
+        // Load Guillotine FAAB historical market (read-only KV archive).
+        if isGuillotineLeague {
+            guillotineLoading = true
+            guillotineNote = nil
+            do {
+                guillotineHistory = try await appState.api.fetchGuillotineHistory(leagueId: leagueId)
+            } catch DraftLabAPIError.server(404, _) {
+                guillotineHistory = nil
+                guillotineNote = "No transaction archive yet for this league — archive transactions in AEO Draft Lab web to view FAAB market history."
+            } catch {
+                guillotineHistory = nil
+                guillotineNote = error.localizedDescription
+            }
+            guillotineLoading = false
+        }
+
         // Load contextual roto/auction analysis tools.
-        if entry.isRoto || entry.isAuction {
+        if isRotoLeague || entry.isAuction {
             toolsLoading = true
             toolsNote = nil
             defer { toolsLoading = false }
 
-            if entry.isRoto && (entry.sport.lowercased() == "nba" || entry.sport.lowercased() == "nhl") {
-                categoryGaps = try? await appState.api.fetchCategoryGaps(leagueId: leagueId)
-                tradePartners = try? await appState.api.fetchTradePartners(leagueId: leagueId)
-                if categoryGaps == nil && tradePartners == nil {
+            if isRotoLeague && (entry.sport.lowercased() == "nba" || entry.sport.lowercased() == "nhl") {
+                async let gapsReq = try? appState.api.fetchCategoryGaps(leagueId: leagueId)
+                async let partnersReq = try? appState.api.fetchTradePartners(leagueId: leagueId)
+                async let rotoCurrentReq = try? appState.api.fetchRotoCurrent(leagueId: leagueId)
+
+                categoryGaps = await gapsReq
+                tradePartners = await partnersReq
+                if let rotoCurrent = await rotoCurrentReq {
+                    rotoProgression = RotoProgressionSummary.compute(
+                        rotoCurrent: rotoCurrent,
+                        categoryGaps: categoryGaps,
+                        seasonEndDate: leagueProfile?.seasonEndDate,
+                        ignoreIdleSwaps: detailEntry?.lineupMode?.ignoreIdleSwaps ?? entry.lineupMode?.ignoreIdleSwaps ?? false
+                    )
+                }
+                if rotoProgression == nil && categoryGaps == nil && tradePartners == nil {
                     toolsNote = "No cached Yahoo roto standings yet for this league."
                 }
             }
             if entry.isAuction {
                 auctionReview = try? await appState.api.fetchAuctionReview(leagueId: leagueId)
-                if auctionReview == nil && categoryGaps == nil {
+                if auctionReview == nil && categoryGaps == nil && rotoProgression == nil {
                     toolsNote = "No cached auction review available yet."
                 }
             }

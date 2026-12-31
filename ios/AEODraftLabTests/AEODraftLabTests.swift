@@ -486,4 +486,170 @@ final class AEODraftLabTests: XCTestCase {
         state.coverageSummary = SampleData.coverageSummary
         XCTAssertEqual(state.flaggedLeagueIds, ["yahoo-exhibit-10", "fantastic-auction"])
     }
+
+    func testGuillotineHistoryDecodingAndOrdering() throws {
+        let json = """
+        {
+          "leagueId": "guillotine-chop-block",
+          "leagueName": "Chop Block Guillotine",
+          "leagueKey": "461.l.991042",
+          "season": "2026",
+          "startingBudget": 1000,
+          "initialTeams": 18,
+          "startingMarketCash": 18000,
+          "eliminationsDetected": 11,
+          "teamsRemaining": 7,
+          "totalFaabBids": 2,
+          "totalFaabSpent": 590,
+          "cumulativeDeadBudget": 4120,
+          "survivingMarketCashFinal": 4040,
+          "byPhase": {
+            "late": { "count": 1, "medianBid": 265, "meanBid": 265, "maxBid": 265, "medianPctWinnerBudget": 43.4, "medianPctMarketCash": 6.6, "avgTeamsAlive": 7, "avgMarketCash": 4040 },
+            "early": { "count": 1, "medianBid": 325, "meanBid": 325, "maxBid": 325, "medianPctWinnerBudget": 45.1, "medianPctMarketCash": 6.9, "avgTeamsAlive": 16, "avgMarketCash": 14800 }
+          },
+          "byPosition": {
+            "RB": { "count": 1, "medianBid": 265, "meanBid": 265, "maxBid": 265, "medianPctWinnerBudget": 43.4, "medianPctMarketCash": 6.6, "avgTeamsAlive": 7, "avgMarketCash": 4040 },
+            "WR": { "count": 3, "medianBid": 180, "meanBid": 195, "maxBid": 325, "medianPctWinnerBudget": 28.0, "medianPctMarketCash": 2.4, "avgTeamsAlive": 12, "avgMarketCash": 9200 }
+          },
+          "waves": [
+            { "wave": 11, "date": "2026-11-18", "eliminatedTeam": "t.4", "droppedCount": 14, "deadBudgetRemoved": 245, "teamsAliveAfter": 7, "survivingMarketCashAfter": 4040 }
+          ],
+          "teamBudgets": [
+            { "teamKey": "t.1", "startingBudget": 1000, "totalSpent": 605, "remainingBudget": 395, "status": "alive", "eliminatedDate": null, "deadBudgetLost": 0 }
+          ],
+          "bids": [
+            {
+              "transaction_key": "tr-1",
+              "date": "2026-11-19",
+              "timestamp": 1795046400,
+              "waveIndex": 11,
+              "seasonPhase": "late",
+              "teamsAlive": 7,
+              "player": "Bijan Robinson",
+              "pos": "RB",
+              "nflTeam": "ATL",
+              "winnerTeamKey": "t.2",
+              "faabBid": 265,
+              "winnerBudgetBefore": 610,
+              "winnerBudgetAfter": 345,
+              "pctOfWinnerBudget": 43.4,
+              "totalMarketCashBefore": 4040,
+              "avgSurvivingBudget": 577,
+              "medianSurvivingBudget": 540,
+              "maxSurvivingBudget": 740,
+              "pctOfMarketCash": 6.6,
+              "cumulativeDeadBudget": 4120,
+              "dropped": ["Rhamondre Stevenson"]
+            }
+          ]
+        }
+        """
+        let history = try JSONDecoder().decode(GuillotineHistoryResponse.self, from: Data(json.utf8))
+        XCTAssertEqual(history.teamsRemaining, 7)
+        XCTAssertEqual(history.cumulativeDeadBudget, 4120)
+        // Phases sort early -> middle -> late regardless of JSON key order.
+        XCTAssertEqual(history.orderedPhases.map(\.key), ["early", "late"])
+        // Positions sort by count descending.
+        XCTAssertEqual(history.orderedPositions.map(\.pos), ["WR", "RB"])
+        XCTAssertEqual(history.bids.first?.player, "Bijan Robinson")
+        XCTAssertEqual(history.bids.first?.pctOfWinnerBudget, 43.4)
+        XCTAssertEqual(history.waves.first?.deadBudgetRemoved, 245)
+    }
+
+    func testRotoProgressionDeterministicStandingsAndLowerBetterSign() throws {
+        // 3-team mini roto league with a tie in PTS and a lowerBetter TO category.
+        let rotoJSON = """
+        {
+          "key": "478.l.51902",
+          "source": "Yahoo live season-to-date stats",
+          "fetchedAt": "2026-12-30T19:00:00Z",
+          "teams": [
+            { "id": "t1", "name": "Hovo", "mine": true, "values": { "PTS": 1000, "FG%": 0.480, "TO": 100 } },
+            { "id": "t2", "name": "Sunny", "mine": false, "values": { "PTS": 1000, "FG%": 0.500, "TO": 150 } },
+            { "id": "t3", "name": "Mher", "mine": false, "values": { "PTS": 800, "FG%": 0.440, "TO": 140 } }
+          ]
+        }
+        """
+        let current = try JSONDecoder().decode(RotoCurrentResponse.self, from: Data(rotoJSON.utf8))
+        let refDate = ISO8601DateFormatter().date(from: "2026-12-30T00:00:00Z")!
+        let summary = try XCTUnwrap(RotoProgressionSummary.compute(
+            rotoCurrent: current,
+            categoryGaps: nil,
+            seasonEndDate: "2027-01-29",
+            ignoreIdleSwaps: true,
+            referenceDate: refDate
+        ))
+
+        // PTS: t1 & t2 tie for 1st (2.5 pts each), t3 = 1 pt.
+        // FG%: t2 = 3, t1 = 2, t3 = 1.
+        // TO (lowerBetter): t1 (100) = 3, t3 (140) = 2, t2 (150) = 1.
+        // Totals: t1 = 7.5 (#1), t2 = 6.5 (#2), t3 = 4.0 (#3).
+        XCTAssertEqual(summary.rank, 1)
+        XCTAssertEqual(summary.totalTeams, 3)
+        XCTAssertEqual(summary.points, 7.5, accuracy: 0.001)
+        XCTAssertNil(summary.teamAhead)
+        XCTAssertEqual(summary.teamBehind?.name, "Sunny")
+        XCTAssertEqual(summary.pointsAheadOfBehind ?? -1, 1.0, accuracy: 0.001)
+        XCTAssertEqual(summary.daysRemaining, 30)
+        XCTAssertEqual(summary.pacingLabel, "Final Push · 30d left")
+
+        // Verify lowerBetter sign flip: Hovo has 100 TO vs league avg 130 TO -> +30.0 (better than avg!).
+        let toRow = try XCTUnwrap(summary.categories.first(where: { $0.key == "TO" }))
+        XCTAssertTrue(toRow.lowerBetter)
+        XCTAssertEqual(toRow.deltaVsAvg ?? 0, 30.0, accuracy: 0.01)
+        XCTAssertEqual(toRow.tier, .strong)
+    }
+
+    func testOpinionTriggerDecodingInjuryConversionAndExcludedException() throws {
+        let injuryChanges = [
+            InjuryChangeRecord(sport: "nba", player: "Stephen Curry", team: "GSW", from: "Q", to: "O", toNote: "Knee", seenAt: 1_798_600_000_000),
+            InjuryChangeRecord(sport: "nhl", player: "Auston Matthews", team: "TOR", from: "DTD", to: "IR", toNote: "Lower-body", seenAt: 1_798_600_000_000),
+        ]
+        let nbaCatalysts = OpinionCatalystInput.fromInjuryChanges(injuryChanges, sport: "nba")
+        XCTAssertEqual(nbaCatalysts.count, 1)
+        XCTAssertEqual(nbaCatalysts.first?.player, "Stephen Curry")
+        XCTAssertEqual(nbaCatalysts.first?.type, "injury")
+
+        // Local evaluator must surface excluded player exceptions AND enforce rank_divergence threshold.
+        let smallShift = OpinionCatalystInput(player: "Zion Williamson", type: "rank_divergence", summary: "Minor drift", rankDelta: 8)
+        let bigShift = OpinionCatalystInput(player: "Zion Williamson", type: "rank_divergence", summary: "Jumped 22 spots after return", rankDelta: 22)
+        let result = OpinionTriggerLocalEvaluator.evaluate(
+            opinions: SampleData.sampleOpinions,
+            catalysts: nbaCatalysts + [smallShift, bigShift],
+            rankDeltaThreshold: 15
+        )
+        XCTAssertEqual(result.count, 2)
+        XCTAssertTrue(result.triggers.contains(where: { $0.player == "Stephen Curry" && !$0.wasExcluded }))
+        XCTAssertTrue(result.triggers.contains(where: { $0.player == "Zion Williamson" && $0.wasExcluded }))
+
+        // Decode live Worker POST /api/opinions/review-triggers JSON payload.
+        let apiJSON = """
+        {
+          "generatedAt": 1798600000000,
+          "count": 1,
+          "triggers": [
+            {
+              "player": "Zion Williamson",
+              "opinionKey": "zion williamson::redraft::general",
+              "scope": "redraft",
+              "teamContext": "general",
+              "currentStance": "exclude",
+              "currentConfidence": "high",
+              "wasExcluded": true,
+              "catalystType": "role_change",
+              "whatChanged": "Cleared for full minutes without B2B restrictions.",
+              "rankDelta": 20,
+              "source": "ios-manual",
+              "observedAt": 1798600000000,
+              "proposedAction": "review_opinion",
+              "note": "Player is marked excluded — verify whether this catalyst invalidates the exclusion."
+            }
+          ]
+        }
+        """
+        let decoded = try JSONDecoder().decode(OpinionTriggersResponse.self, from: Data(apiJSON.utf8))
+        XCTAssertEqual(decoded.count, 1)
+        XCTAssertEqual(decoded.triggers.first?.wasExcluded, true)
+        XCTAssertEqual(decoded.triggers.first?.catalystType, "role_change")
+    }
 }
