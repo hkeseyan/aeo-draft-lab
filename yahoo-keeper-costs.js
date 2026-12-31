@@ -137,10 +137,22 @@ function ageStep(name, pos, season) {
   const age = Math.floor((Date.UTC(season, 8, 1) - born) / (365.25 * 864e5));
   return age <= curve.peak ? 1 + curve.rise : 1 - curve.fall;
 }
+// Basketball ages come from the league's own player list, as of the season its
+// pool was built for. A starting guess at the curve, not fitted.
+const NBA_AGE = { peak: 27, rise: 0.08, fall: 0.10 };
+const NBA_POOL_SEASON = 2026;
+function nbaAgeStep(profile, name, season) {
+  const [head, ...rows] = String(profile.playersCsv || '').split('\n').map((l) => l.split(','));
+  const at = (c) => head.findIndex((h) => h.trim() === c);
+  const key = Rules.nameKey(name), nameAt = at('name'), ageAt = at('age');
+  const age = Number(rows.find((r) => Rules.nameKey(r[nameAt]) === key)?.[ageAt]);
+  if (!(age > 0)) return null;
+  return age + season - NBA_POOL_SEASON <= NBA_AGE.peak ? 1 + NBA_AGE.rise : 1 - NBA_AGE.fall;
+}
 // Surplus the season after next: that price less one more year's increase.
 function laterSurplus(profile, name, pos, season, nextPrice, cost) {
-  const step = ageStep(name, pos, season);
-  if (step == null || (profile.sport || 'nfl') !== 'nfl') return null;
+  const step = profile.sport === 'nba' ? nbaAgeStep(profile, name, season) : ageStep(name, pos, season);
+  if (step == null) return null;
   const rules = Rules.rulesFor(profile.id, profile.keeperRules, true);
   return Math.max(Number(profile.minBid) || 1, Math.round(nextPrice * step)) - (cost + rules.annualIncrease);
 }
@@ -166,8 +178,8 @@ const parts = (next, later) => ({ value: next == null ? null : Rules.keeperTotal
 // the minimum, or null when the season isn't live or there is nothing to go on.
 export function thisSeason({ profile, advice, ranks, now = Date.now() }) {
   const season = Number(advice?.basis?.season);
-  if (!ranks || !season || profile.keeperCostType !== 'dollar' || (profile.sport || 'nfl') !== 'nfl') return null;
-  const left = Rules.seasonLeft(season, now);
+  if (!ranks || !season || profile.keeperCostType !== 'dollar' || !['nfl', 'nba'].includes(profile.sport || 'nfl')) return null;
+  const left = Rules.seasonLeft(season, now, profile.sport);
   const slots = (Number(profile.teams) || 12) * (Number(profile.rounds || profile.rosterSize) || 16);
   const curve = auctionCurve(profile, advice.basis, slots);
   if (!left || !curve) return null;
