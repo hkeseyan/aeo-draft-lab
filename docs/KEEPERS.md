@@ -69,6 +69,8 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
      real trades. Still to do: AEO (snake), then basketball, and a value for
      next season's rookies at draft prep. The age step stands in for a dynasty
      ranking in the later season.
+   - The user's own price calls go in the app (**My price calls**, private), not
+     in this repo. The early estimates are rough; expect corrections.
    - To consider: have the model avoid suggesting a keeper-worthy player as the
      drop; today the bid only goes down for it.
    - Decided 2026-12-31: Fantastic and AEOK bids and trade verdicts use the

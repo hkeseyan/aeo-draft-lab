@@ -1145,6 +1145,15 @@ ok &= check('no errors in NBA auction',()=>errors.slice(0,3).join(' | '),'');
   ok &= check('pasted rankings: CSV or plain lines, best first', () => ev(`JSON.stringify([
     KeeperRules.parseRanks('"RK",TIERS,"PLAYER NAME",TEAM\\n"2",1,"Kenneth Walker III",KC\\n"1",1,"Bijan Robinson",ATL'),
     KeeperRules.parseRanks('1. Puka Nacua (LAR)\\nJosh Allen, BUF')])`), '[["Bijan Robinson","Kenneth Walker III"],["Puka Nacua","Josh Allen"]]');
+  ok &= check('my own price call replaces the estimate in the labels', () => ev(`(()=>{
+    const was=CURRENT_LEAGUE_ID;CURRENT_LEAGUE_ID='aeok-auction';
+    const before=window.NextSeasonPrices;
+    window.NextSeasonPrices={season:2027,asOf:'2026-12-31',expires:'2999-01-01',leagues:{'aeok-auction':{'janedoe|RB':[1,2]}}};
+    MY_PRICES={league:'aeok-auction',prices:{janedoe:[12,20]}};
+    const text=keeperTag({canKeep:true,cost:3,label:'keep $3'},{name:'Jane Doe',pos:'RB'}).replace(/<[^>]+>/g,'').trim();
+    MY_PRICES={league:'',prices:{}};window.NextSeasonPrices=before;CURRENT_LEAGUE_ID=was;
+    return text;
+  })()`), '(keep $3 · my price $12–20: keep)');
   // A renewed league before its draft is priced from last season's.
   const asked = [];
   w.fetch = async url => {

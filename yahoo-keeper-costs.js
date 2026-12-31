@@ -94,6 +94,8 @@ export function playerKeeper(basis, profile, player) {
 }
 
 // ---------- Next-season value ----------
+// My own price calls for a league, which replace the early estimate.
+export const myPricesKey = (leagueId) => `myPrices:${leagueId}`;
 export const rosRanksKey = (sport, leagueId) => `rosRanks:${sport}${leagueId ? ':' + leagueId : ''}`;
 
 // The league's own list, else the sport's; basketball falls back to the synced
@@ -171,17 +173,19 @@ export async function keeperValuer({ kv, profile, advice, ranks, teamRosters, no
   const table = Rules.priceTable(globalThis.NextSeasonPrices, profile?.id, new Date(now).toISOString().slice(0, 10));
   if (table) {
     const { season, asOf } = globalThis.NextSeasonPrices;
+    const mine = (await kv?.get(myPricesKey(profile.id), { type: 'json' }))?.prices;
     const price = (name, keeper, pos) => {
       if (!keeper?.canKeep) return parts(0, null);
       const at = position(pos);
+      const range = Rules.priceRange(table, name, at, mine);
       // The estimate covers skill players; kickers and defences go for the minimum.
-      if (['K', 'DEF', 'DST'].includes(at)) return parts((Number(profile.minBid) || 1) - keeper.cost, null);
-      const range = Rules.priceRange(table, name, at);
+      if (!range && ['K', 'DEF', 'DST'].includes(at)) return parts((Number(profile.minBid) || 1) - keeper.cost, null);
       if (!range) return parts(null, null);
       const mid = Math.round((range[0] + range[1]) / 2);
       return parts(mid - keeper.cost, laterSurplus(profile, name, at, season + 1, mid, keeper.cost));
     };
-    return { from: { source: `the ${season} price estimate, middle of each range`, date: asOf },
+    const calls = Object.keys(mine || {}).length ? ', with your price calls' : '';
+    return { from: { source: `the ${season} price estimate, middle of each range${calls}`, date: asOf },
       parts: price, value: (name, keeper, pos) => price(name, keeper, pos).value };
   }
   if (!ranks) return { why: 'No rest-of-season ranks are loaded. Paste them in Waiver Lab.' };

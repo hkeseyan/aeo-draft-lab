@@ -17,9 +17,10 @@ final class AuthManager: NSObject {
     private static let userAccount = "mobile_user_json"
 
     let baseURL: URL
-    private let keychain: KeychainStore
+    private let keychain: any SecretStore
     private let session: URLSession
 
+    private(set) var currentAccessToken: String?
     private(set) var currentUser: AuthUser?
     private(set) var isSigningIn = false
     private(set) var isDemoMode = false
@@ -32,22 +33,19 @@ final class AuthManager: NSObject {
         isDemoMode || currentAccessToken != nil
     }
 
-    var currentAccessToken: String? {
-        keychain.read(account: Self.accessAccount)
-    }
-
     private var currentRefreshToken: String? {
         keychain.read(account: Self.refreshAccount)
     }
 
     init(
         baseURL: URL = AuthManager.defaultOrigin,
-        keychain: KeychainStore = KeychainStore(),
+        keychain: any SecretStore = KeychainStore(),
         session: URLSession = .shared
     ) {
         self.baseURL = baseURL
         self.keychain = keychain
         self.session = session
+        self.currentAccessToken = keychain.read(account: Self.accessAccount)
         super.init()
         restorePersistedUser()
     }
@@ -216,13 +214,14 @@ final class AuthManager: NSObject {
         return try JSONDecoder().decode(MobileTokenResponse.self, from: data)
     }
 
-    private func persist(tokenResponse: MobileTokenResponse) throws {
+    func persist(tokenResponse: MobileTokenResponse) throws {
         try keychain.save(tokenResponse.accessToken, account: Self.accessAccount)
         try keychain.save(tokenResponse.refreshToken, account: Self.refreshAccount)
         if let userData = try? JSONEncoder().encode(tokenResponse.user),
            let userString = String(data: userData, encoding: .utf8) {
             try keychain.save(userString, account: Self.userAccount)
         }
+        currentAccessToken = tokenResponse.accessToken
         currentUser = tokenResponse.user
         authError = nil
     }
@@ -231,6 +230,7 @@ final class AuthManager: NSObject {
         keychain.delete(account: Self.accessAccount)
         keychain.delete(account: Self.refreshAccount)
         keychain.delete(account: Self.userAccount)
+        currentAccessToken = nil
         currentUser = nil
     }
 
