@@ -79,13 +79,15 @@ final class DraftLabAPI {
         efficiencyMode: Bool,
         ignoreIdleSwaps: Bool,
         intentionalBench: [String],
-        note: String
+        note: String,
+        archiveOnly: Bool? = nil
     ) async throws -> LineupModeResponse {
         struct Payload: Encodable {
             let efficiencyMode: Bool
             let ignoreIdleSwaps: Bool
             let intentionalBench: [String]
             let note: String
+            let archiveOnly: Bool?
         }
         return try await post(
             path: "/api/inseason/coverage/lineup-mode",
@@ -94,7 +96,8 @@ final class DraftLabAPI {
                 efficiencyMode: efficiencyMode,
                 ignoreIdleSwaps: ignoreIdleSwaps,
                 intentionalBench: intentionalBench,
-                note: note
+                note: note,
+                archiveOnly: archiveOnly
             )
         )
     }
@@ -200,6 +203,30 @@ final class DraftLabAPI {
     func fetchRotoCurrent(leagueId: String) async throws -> RotoCurrentResponse {
         try await get(
             path: "/api/roto-current",
+            query: [URLQueryItem(name: "league", value: leagueId)]
+        )
+    }
+
+    func fetchRotoProgressionTool(leagueId: String) async throws -> RotoProgressionToolResponse {
+        try await get(
+            path: "/api/tools/roto_progression",
+            query: [URLQueryItem(name: "league", value: leagueId)]
+        )
+    }
+
+    func fetchWaiverOpportunities(leagueId: String, limit: Int = 10) async throws -> WaiverOpportunitiesResponse {
+        try await get(
+            path: "/api/inseason/waiver-opportunities",
+            query: [
+                URLQueryItem(name: "league", value: leagueId),
+                URLQueryItem(name: "limit", value: String(limit)),
+            ]
+        )
+    }
+
+    func fetchRotoStartWorthiness(leagueId: String) async throws -> RotoStartWorthinessResponse {
+        try await get(
+            path: "/api/inseason/roto-start-worthiness",
             query: [URLQueryItem(name: "league", value: leagueId)]
         )
     }

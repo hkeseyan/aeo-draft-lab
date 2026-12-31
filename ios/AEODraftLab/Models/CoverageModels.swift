@@ -178,6 +178,8 @@ struct CoverageLeagueEntry: Codable, Sendable, Identifiable, Hashable {
     let sport: String
     let format: String
     let pilot: Bool
+    let archiveOnly: Bool
+    let monitoringMode: String?
     let status: CoverageStatus
     let lastSuccessfulReadAt: Double?
     let lastTransactionScanAt: Double?
@@ -198,6 +200,8 @@ struct CoverageLeagueEntry: Codable, Sendable, Identifiable, Hashable {
         sport: String,
         format: String,
         pilot: Bool,
+        archiveOnly: Bool = false,
+        monitoringMode: String? = nil,
         status: CoverageStatus,
         lastSuccessfulReadAt: Double? = nil,
         lastTransactionScanAt: Double? = nil,
@@ -217,6 +221,8 @@ struct CoverageLeagueEntry: Codable, Sendable, Identifiable, Hashable {
         self.sport = sport
         self.format = format
         self.pilot = pilot
+        self.archiveOnly = archiveOnly
+        self.monitoringMode = monitoringMode
         self.status = status
         self.lastSuccessfulReadAt = lastSuccessfulReadAt
         self.lastTransactionScanAt = lastTransactionScanAt
@@ -239,6 +245,8 @@ struct CoverageLeagueEntry: Codable, Sendable, Identifiable, Hashable {
         sport = try c.decodeIfPresent(String.self, forKey: .sport) ?? "nfl"
         format = try c.decodeIfPresent(String.self, forKey: .format) ?? ""
         pilot = try c.decodeIfPresent(Bool.self, forKey: .pilot) ?? false
+        archiveOnly = try c.decodeIfPresent(Bool.self, forKey: .archiveOnly) ?? false
+        monitoringMode = try c.decodeIfPresent(String.self, forKey: .monitoringMode)
         status = try c.decodeIfPresent(CoverageStatus.self, forKey: .status) ?? .unverified
         lastSuccessfulReadAt = try c.decodeIfPresent(Double.self, forKey: .lastSuccessfulReadAt)
         lastTransactionScanAt = try c.decodeIfPresent(Double.self, forKey: .lastTransactionScanAt)
@@ -265,7 +273,14 @@ struct CoverageLeagueEntry: Codable, Sendable, Identifiable, Hashable {
         format.lowercased().contains("guillotine") || leagueName.lowercased().contains("guillotine")
     }
 
+    var isArchiveOnly: Bool {
+        archiveOnly || monitoringMode == "archive_only"
+    }
+
     var oneLineSummary: String {
+        if isArchiveOnly {
+            return "Archive-only · daily alerts muted"
+        }
         if !issues.isEmpty {
             let count = issues.count
             return "\(count) action item\(count == 1 ? "" : "s") · \(horizonShort)"
@@ -506,6 +521,7 @@ struct LineupModeResponse: Codable, Sendable {
     let ok: Bool
     let leagueId: String
     let lineupMode: LineupModeConfig
+    let archiveOnly: Bool?
     let coverage: CoverageLeagueEntry?
 }
 

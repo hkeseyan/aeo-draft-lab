@@ -1134,3 +1134,584 @@ struct RotoProgressionSummary: Sendable {
         )
     }
 }
+
+// MARK: - /api/tools/roto_progression (Server-Enriched Pacing, Buckets, Filler Targets & Weekly Note)
+struct RotoProgressionToolResponse: Codable, Sendable {
+    let tool: String
+    let leagueId: String
+    let provenance: ToolProvenance?
+    let data: WeeklyNoteData
+
+    struct WeeklyNoteData: Codable, Sendable {
+        let asOfDate: String?
+        let seasonEndDate: String?
+        let pacing: PacingData?
+        let buckets: PlayerBuckets?
+        let fillerTarget: FillerTargetData?
+        let summaryText: String?
+    }
+
+    struct PacingData: Codable, Sendable {
+        let weekly: Bool
+        let totalCapacity: Double
+        let used: Double
+        let unfilled: Double
+        let plannedTotal: Double
+        let overUnder: Double
+        let daysRemaining: Int?
+        let phase: String
+        let phaseNote: String
+        let tightSlots: [String]
+        let openSlots: [OpenSlot]
+
+        struct OpenSlot: Codable, Sendable, Identifiable, Hashable {
+            var id: String { key }
+            let key: String
+            let unfilled: Double
+        }
+
+        init(
+            weekly: Bool = false,
+            totalCapacity: Double = 0,
+            used: Double = 0,
+            unfilled: Double = 0,
+            plannedTotal: Double = 0,
+            overUnder: Double = 0,
+            daysRemaining: Int? = nil,
+            phase: String = "balanced",
+            phaseNote: String = "",
+            tightSlots: [String] = [],
+            openSlots: [OpenSlot] = []
+        ) {
+            self.weekly = weekly
+            self.totalCapacity = totalCapacity
+            self.used = used
+            self.unfilled = unfilled
+            self.plannedTotal = plannedTotal
+            self.overUnder = overUnder
+            self.daysRemaining = daysRemaining
+            self.phase = phase
+            self.phaseNote = phaseNote
+            self.tightSlots = tightSlots
+            self.openSlots = openSlots
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            weekly = try c.decodeIfPresent(Bool.self, forKey: .weekly) ?? false
+            totalCapacity = try c.decodeIfPresent(Double.self, forKey: .totalCapacity) ?? 0
+            used = try c.decodeIfPresent(Double.self, forKey: .used) ?? 0
+            unfilled = try c.decodeIfPresent(Double.self, forKey: .unfilled) ?? 0
+            plannedTotal = try c.decodeIfPresent(Double.self, forKey: .plannedTotal) ?? 0
+            overUnder = try c.decodeIfPresent(Double.self, forKey: .overUnder) ?? 0
+            daysRemaining = try c.decodeIfPresent(Int.self, forKey: .daysRemaining)
+            phase = try c.decodeIfPresent(String.self, forKey: .phase) ?? "balanced"
+            phaseNote = try c.decodeIfPresent(String.self, forKey: .phaseNote) ?? ""
+            tightSlots = try c.decodeIfPresent([String].self, forKey: .tightSlots) ?? []
+            openSlots = try c.decodeIfPresent([OpenSlot].self, forKey: .openSlots) ?? []
+        }
+    }
+
+    struct BucketPlayer: Codable, Sendable, Identifiable, Hashable {
+        var id: String { "\(name)|\(status ?? "")" }
+        let name: String
+        let status: String?
+        let gamesRemaining: Double?
+        let gamesLikelyMissed: Double?
+
+        init(name: String, status: String? = nil, gamesRemaining: Double? = nil, gamesLikelyMissed: Double? = nil) {
+            self.name = name
+            self.status = status
+            self.gamesRemaining = gamesRemaining
+            self.gamesLikelyMissed = gamesLikelyMissed
+        }
+    }
+
+    struct PlayerBuckets: Codable, Sendable {
+        let sureStarts: [BucketPlayer]
+        let selective: [BucketPlayer]
+        let avoidOverstarting: [BucketPlayer]
+        let injured: [BucketPlayer]
+
+        init(
+            sureStarts: [BucketPlayer] = [],
+            selective: [BucketPlayer] = [],
+            avoidOverstarting: [BucketPlayer] = [],
+            injured: [BucketPlayer] = []
+        ) {
+            self.sureStarts = sureStarts
+            self.selective = selective
+            self.avoidOverstarting = avoidOverstarting
+            self.injured = injured
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            sureStarts = try c.decodeIfPresent([BucketPlayer].self, forKey: .sureStarts) ?? []
+            selective = try c.decodeIfPresent([BucketPlayer].self, forKey: .selective) ?? []
+            avoidOverstarting = try c.decodeIfPresent([BucketPlayer].self, forKey: .avoidOverstarting) ?? []
+            injured = try c.decodeIfPresent([BucketPlayer].self, forKey: .injured) ?? []
+        }
+    }
+
+    struct FillerTargetData: Codable, Sendable {
+        let fillerGames: Double
+        let categories: [FillerCategoryRow]
+
+        struct FillerCategoryRow: Codable, Sendable, Identifiable, Hashable {
+            var id: String { key }
+            let key: String
+            let isContested: Bool
+            let isRatio: Bool
+            let lowerBetter: Bool
+            let target: Double?
+            let direction: String
+            let note: String
+
+            init(
+                key: String,
+                isContested: Bool = false,
+                isRatio: Bool = false,
+                lowerBetter: Bool = false,
+                target: Double? = nil,
+                direction: String = "at least",
+                note: String = ""
+            ) {
+                self.key = key
+                self.isContested = isContested
+                self.isRatio = isRatio
+                self.lowerBetter = lowerBetter
+                self.target = target
+                self.direction = direction
+                self.note = note
+            }
+
+            init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                key = try c.decodeIfPresent(String.self, forKey: .key) ?? ""
+                isContested = try c.decodeIfPresent(Bool.self, forKey: .isContested) ?? false
+                isRatio = try c.decodeIfPresent(Bool.self, forKey: .isRatio) ?? false
+                lowerBetter = try c.decodeIfPresent(Bool.self, forKey: .lowerBetter) ?? false
+                target = try c.decodeIfPresent(Double.self, forKey: .target)
+                direction = try c.decodeIfPresent(String.self, forKey: .direction) ?? "at least"
+                note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+            }
+
+            var compactTargetLabel: String? {
+                guard let t = target else { return nil }
+                let sym = direction == "at most" ? "≤" : "≥"
+                if isRatio {
+                    if t <= 1.0 && !lowerBetter {
+                        return "\(key) \(sym)\(String(format: "%.1f%%", t * 100))"
+                    }
+                    return "\(key) \(sym)\(String(format: "%.2f", t))"
+                }
+                return "\(key) \(sym)\(String(format: "%.1f", t))"
+            }
+        }
+
+        init(fillerGames: Double = 0, categories: [FillerCategoryRow] = []) {
+            self.fillerGames = fillerGames
+            self.categories = categories
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            fillerGames = try c.decodeIfPresent(Double.self, forKey: .fillerGames) ?? 0
+            categories = try c.decodeIfPresent([FillerCategoryRow].self, forKey: .categories) ?? []
+        }
+    }
+}
+
+// MARK: - /api/inseason/waiver-opportunities (Live Read-Only Waiver Target Intelligence)
+struct WaiverOpportunitiesResponse: Codable, Sendable {
+    let leagueId: String
+    let leagueName: String
+    let sport: String
+    let format: String
+    let dropCost: DropCostSummary
+    let suggestedDrops: [SuggestedDropRow]
+    let keeperHolds: [String]
+    let pairings: [AddDropPairing]
+    let candidates: [WaiverCandidateRow]
+    let recommendation: String
+    let recommendationReason: String
+    let voiceSummary: String?
+    let evaluatedAt: Double?
+
+    struct DropCostSummary: Codable, Sendable {
+        let activeRosterCount: Int
+        let activeCapacity: Int?
+        let openRosterSpots: Int
+        let stuckIrCount: Int
+        let requiredDropsForOneAdd: Int
+        let warning: String?
+
+        init(
+            activeRosterCount: Int = 0,
+            activeCapacity: Int? = nil,
+            openRosterSpots: Int = 0,
+            stuckIrCount: Int = 0,
+            requiredDropsForOneAdd: Int = 1,
+            warning: String? = nil
+        ) {
+            self.activeRosterCount = activeRosterCount
+            self.activeCapacity = activeCapacity
+            self.openRosterSpots = openRosterSpots
+            self.stuckIrCount = stuckIrCount
+            self.requiredDropsForOneAdd = requiredDropsForOneAdd
+            self.warning = warning
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            activeRosterCount = try c.decodeIfPresent(Int.self, forKey: .activeRosterCount) ?? 0
+            activeCapacity = try c.decodeIfPresent(Int.self, forKey: .activeCapacity)
+            openRosterSpots = try c.decodeIfPresent(Int.self, forKey: .openRosterSpots) ?? 0
+            stuckIrCount = try c.decodeIfPresent(Int.self, forKey: .stuckIrCount) ?? 0
+            requiredDropsForOneAdd = try c.decodeIfPresent(Int.self, forKey: .requiredDropsForOneAdd) ?? 1
+            warning = try c.decodeIfPresent(String.self, forKey: .warning)
+        }
+    }
+
+    struct LiveStatsBrief: Codable, Sendable, Hashable {
+        let gp: Int?
+        let mpg: Double?
+        let recentGp: Int?
+        let recentMpg: Double?
+    }
+
+    struct SuggestedDropRow: Codable, Sendable, Identifiable, Hashable {
+        var id: String { "\(name)|\(rosterSlot)" }
+        let name: String
+        let pos: String
+        let team: String
+        let rosterSlot: String
+        let tier: String
+        let stuckIr: Bool
+        let dropScore: Double
+        let liveStats: LiveStatsBrief?
+        let reasons: [String]
+
+        init(
+            name: String,
+            pos: String = "",
+            team: String = "",
+            rosterSlot: String = "BN",
+            tier: String = "conditional",
+            stuckIr: Bool = false,
+            dropScore: Double = 0,
+            liveStats: LiveStatsBrief? = nil,
+            reasons: [String] = []
+        ) {
+            self.name = name
+            self.pos = pos
+            self.team = team
+            self.rosterSlot = rosterSlot
+            self.tier = tier
+            self.stuckIr = stuckIr
+            self.dropScore = dropScore
+            self.liveStats = liveStats
+            self.reasons = reasons
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+            pos = try c.decodeIfPresent(String.self, forKey: .pos) ?? ""
+            team = try c.decodeIfPresent(String.self, forKey: .team) ?? ""
+            rosterSlot = try c.decodeIfPresent(String.self, forKey: .rosterSlot) ?? "BN"
+            tier = try c.decodeIfPresent(String.self, forKey: .tier) ?? "conditional"
+            stuckIr = try c.decodeIfPresent(Bool.self, forKey: .stuckIr) ?? false
+            dropScore = try c.decodeIfPresent(Double.self, forKey: .dropScore) ?? 0
+            liveStats = try c.decodeIfPresent(LiveStatsBrief.self, forKey: .liveStats)
+            reasons = try c.decodeIfPresent([String].self, forKey: .reasons) ?? []
+        }
+    }
+
+    struct AddDropPairing: Codable, Sendable, Identifiable, Hashable {
+        var id: String { "\(addPlayer)|\(suggestedDrops.joined(separator: ","))" }
+        let addPlayer: String
+        let clearLabel: String?
+        let requiredDrops: Int
+        let suggestedDrops: [String]
+        let usableGames7d: Int?
+        let helpsCategories: [String]
+
+        init(
+            addPlayer: String,
+            clearLabel: String? = nil,
+            requiredDrops: Int = 1,
+            suggestedDrops: [String] = [],
+            usableGames7d: Int? = nil,
+            helpsCategories: [String] = []
+        ) {
+            self.addPlayer = addPlayer
+            self.clearLabel = clearLabel
+            self.requiredDrops = requiredDrops
+            self.suggestedDrops = suggestedDrops
+            self.usableGames7d = usableGames7d
+            self.helpsCategories = helpsCategories
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            addPlayer = try c.decodeIfPresent(String.self, forKey: .addPlayer) ?? ""
+            clearLabel = try c.decodeIfPresent(String.self, forKey: .clearLabel)
+            requiredDrops = try c.decodeIfPresent(Int.self, forKey: .requiredDrops) ?? 1
+            suggestedDrops = try c.decodeIfPresent([String].self, forKey: .suggestedDrops) ?? []
+            usableGames7d = try c.decodeIfPresent(Int.self, forKey: .usableGames7d)
+            helpsCategories = try c.decodeIfPresent([String].self, forKey: .helpsCategories) ?? []
+        }
+    }
+
+    struct WaiverCandidateRow: Codable, Sendable, Identifiable, Hashable {
+        var id: String { "\(name)|\(pos)|\(team)" }
+        let name: String
+        let pos: String
+        let team: String
+        let availabilityStatus: String
+        let newlyDropped: Bool
+        let clearDate: String?
+        let clearLabel: String
+        let rosterPct: Double?
+        let usableGames7d: Int?
+        let injuryStatus: String?
+        let injuredLongTerm: Bool
+        let helpsCategories: [String]
+        let score: Double
+        let reasons: [String]
+
+        init(
+            name: String,
+            pos: String = "",
+            team: String = "",
+            availabilityStatus: String = "FA",
+            newlyDropped: Bool = false,
+            clearDate: String? = nil,
+            clearLabel: String = "free agent",
+            rosterPct: Double? = nil,
+            usableGames7d: Int? = nil,
+            injuryStatus: String? = nil,
+            injuredLongTerm: Bool = false,
+            helpsCategories: [String] = [],
+            score: Double = 0,
+            reasons: [String] = []
+        ) {
+            self.name = name
+            self.pos = pos
+            self.team = team
+            self.availabilityStatus = availabilityStatus
+            self.newlyDropped = newlyDropped
+            self.clearDate = clearDate
+            self.clearLabel = clearLabel
+            self.rosterPct = rosterPct
+            self.usableGames7d = usableGames7d
+            self.injuryStatus = injuryStatus
+            self.injuredLongTerm = injuredLongTerm
+            self.helpsCategories = helpsCategories
+            self.score = score
+            self.reasons = reasons
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+            pos = try c.decodeIfPresent(String.self, forKey: .pos) ?? ""
+            team = try c.decodeIfPresent(String.self, forKey: .team) ?? ""
+            availabilityStatus = try c.decodeIfPresent(String.self, forKey: .availabilityStatus) ?? "FA"
+            newlyDropped = try c.decodeIfPresent(Bool.self, forKey: .newlyDropped) ?? false
+            clearDate = try c.decodeIfPresent(String.self, forKey: .clearDate)
+            clearLabel = try c.decodeIfPresent(String.self, forKey: .clearLabel) ?? availabilityStatus
+            rosterPct = try c.decodeIfPresent(Double.self, forKey: .rosterPct)
+            usableGames7d = try c.decodeIfPresent(Int.self, forKey: .usableGames7d)
+            injuryStatus = try c.decodeIfPresent(String.self, forKey: .injuryStatus)
+            injuredLongTerm = try c.decodeIfPresent(Bool.self, forKey: .injuredLongTerm) ?? false
+            helpsCategories = try c.decodeIfPresent([String].self, forKey: .helpsCategories) ?? []
+            score = try c.decodeIfPresent(Double.self, forKey: .score) ?? 0
+            reasons = try c.decodeIfPresent([String].self, forKey: .reasons) ?? []
+        }
+    }
+
+    init(
+        leagueId: String,
+        leagueName: String,
+        sport: String,
+        format: String = "",
+        dropCost: DropCostSummary = DropCostSummary(),
+        suggestedDrops: [SuggestedDropRow] = [],
+        keeperHolds: [String] = [],
+        pairings: [AddDropPairing] = [],
+        candidates: [WaiverCandidateRow] = [],
+        recommendation: String = "CANDIDATES_FOUND",
+        recommendationReason: String = "",
+        voiceSummary: String? = nil,
+        evaluatedAt: Double? = nil
+    ) {
+        self.leagueId = leagueId
+        self.leagueName = leagueName
+        self.sport = sport
+        self.format = format
+        self.dropCost = dropCost
+        self.suggestedDrops = suggestedDrops
+        self.keeperHolds = keeperHolds
+        self.pairings = pairings
+        self.candidates = candidates
+        self.recommendation = recommendation
+        self.recommendationReason = recommendationReason
+        self.voiceSummary = voiceSummary
+        self.evaluatedAt = evaluatedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        leagueId = try c.decodeIfPresent(String.self, forKey: .leagueId) ?? ""
+        leagueName = try c.decodeIfPresent(String.self, forKey: .leagueName) ?? leagueId
+        sport = try c.decodeIfPresent(String.self, forKey: .sport) ?? "nfl"
+        format = try c.decodeIfPresent(String.self, forKey: .format) ?? ""
+        dropCost = try c.decodeIfPresent(DropCostSummary.self, forKey: .dropCost) ?? DropCostSummary()
+        suggestedDrops = try c.decodeIfPresent([SuggestedDropRow].self, forKey: .suggestedDrops) ?? []
+        keeperHolds = try c.decodeIfPresent([String].self, forKey: .keeperHolds) ?? []
+        pairings = try c.decodeIfPresent([AddDropPairing].self, forKey: .pairings) ?? []
+        candidates = try c.decodeIfPresent([WaiverCandidateRow].self, forKey: .candidates) ?? []
+        recommendation = try c.decodeIfPresent(String.self, forKey: .recommendation) ?? "CANDIDATES_FOUND"
+        recommendationReason = try c.decodeIfPresent(String.self, forKey: .recommendationReason) ?? ""
+        voiceSummary = try c.decodeIfPresent(String.self, forKey: .voiceSummary)
+        evaluatedAt = try c.decodeIfPresent(Double.self, forKey: .evaluatedAt)
+    }
+
+    var isNoMoveRecommended: Bool {
+        recommendation == "NO_MOVE_RECOMMENDED"
+    }
+}
+
+// MARK: - /api/inseason/roto-start-worthiness (Games-Cap Start Worthiness)
+struct RotoStartWorthinessResponse: Codable, Sendable {
+    let leagueId: String
+    let leagueName: String
+    let sport: String
+    let capSummary: CapSummary?
+    let contestedCategories: [ContestedCategoryTag]
+    let evaluations: [PlayerWorthinessEvaluation]
+
+    struct CapSummary: Codable, Sendable {
+        let capPressure: String
+        let capFillRatio: Double?
+        let totalSlots: Int?
+
+        init(capPressure: String = "unknown", capFillRatio: Double? = nil, totalSlots: Int? = nil) {
+            self.capPressure = capPressure
+            self.capFillRatio = capFillRatio
+            self.totalSlots = totalSlots
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            capPressure = try c.decodeIfPresent(String.self, forKey: .capPressure) ?? "unknown"
+            capFillRatio = try c.decodeIfPresent(Double.self, forKey: .capFillRatio)
+            totalSlots = try c.decodeIfPresent(Int.self, forKey: .totalSlots)
+        }
+    }
+
+    struct ContestedCategoryTag: Codable, Sendable, Identifiable, Hashable {
+        var id: String { key }
+        let key: String
+        let opportunity: Bool
+        let atRisk: Bool
+
+        init(key: String, opportunity: Bool = false, atRisk: Bool = false) {
+            self.key = key
+            self.opportunity = opportunity
+            self.atRisk = atRisk
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            key = try c.decodeIfPresent(String.self, forKey: .key) ?? ""
+            opportunity = try c.decodeIfPresent(Bool.self, forKey: .opportunity) ?? false
+            atRisk = try c.decodeIfPresent(Bool.self, forKey: .atRisk) ?? false
+        }
+    }
+
+    struct PlayerWorthinessEvaluation: Codable, Sendable, Identifiable, Hashable {
+        var id: String { "\(playerKey)|\(name)" }
+        let playerKey: String
+        let name: String
+        let verdict: String
+        let score: Double?
+        let threshold: Double?
+        let tier: String?
+        let helpsCategories: [String]
+        let hurtsCategories: [String]
+        let reasons: [String]
+
+        init(
+            playerKey: String = "",
+            name: String,
+            verdict: String = "UNCERTAIN",
+            score: Double? = nil,
+            threshold: Double? = nil,
+            tier: String? = nil,
+            helpsCategories: [String] = [],
+            hurtsCategories: [String] = [],
+            reasons: [String] = []
+        ) {
+            self.playerKey = playerKey
+            self.name = name
+            self.verdict = verdict
+            self.score = score
+            self.threshold = threshold
+            self.tier = tier
+            self.helpsCategories = helpsCategories
+            self.hurtsCategories = hurtsCategories
+            self.reasons = reasons
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            playerKey = try c.decodeIfPresent(String.self, forKey: .playerKey) ?? ""
+            name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+            verdict = try c.decodeIfPresent(String.self, forKey: .verdict) ?? "UNCERTAIN"
+            score = try c.decodeIfPresent(Double.self, forKey: .score)
+            threshold = try c.decodeIfPresent(Double.self, forKey: .threshold)
+            tier = try c.decodeIfPresent(String.self, forKey: .tier)
+            helpsCategories = try c.decodeIfPresent([String].self, forKey: .helpsCategories) ?? []
+            hurtsCategories = try c.decodeIfPresent([String].self, forKey: .hurtsCategories) ?? []
+            reasons = try c.decodeIfPresent([String].self, forKey: .reasons) ?? []
+        }
+
+        var sortPriority: Int {
+            switch verdict {
+            case "SKIP_CAP_PRESERVE": return 0
+            case "START_WORTHY": return 1
+            default: return 2
+            }
+        }
+    }
+
+    init(
+        leagueId: String,
+        leagueName: String,
+        sport: String,
+        capSummary: CapSummary? = nil,
+        contestedCategories: [ContestedCategoryTag] = [],
+        evaluations: [PlayerWorthinessEvaluation] = []
+    ) {
+        self.leagueId = leagueId
+        self.leagueName = leagueName
+        self.sport = sport
+        self.capSummary = capSummary
+        self.contestedCategories = contestedCategories
+        self.evaluations = evaluations
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        leagueId = try c.decodeIfPresent(String.self, forKey: .leagueId) ?? ""
+        leagueName = try c.decodeIfPresent(String.self, forKey: .leagueName) ?? leagueId
+        sport = try c.decodeIfPresent(String.self, forKey: .sport) ?? "nba"
+        capSummary = try c.decodeIfPresent(CapSummary.self, forKey: .capSummary)
+        contestedCategories = try c.decodeIfPresent([ContestedCategoryTag].self, forKey: .contestedCategories) ?? []
+        evaluations = try c.decodeIfPresent([PlayerWorthinessEvaluation].self, forKey: .evaluations) ?? []
+    }
+}

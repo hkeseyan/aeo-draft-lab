@@ -227,6 +227,9 @@ struct LeaguesView: View {
                             if entry.pilot {
                                 MetaTagPill(text: "Pilot", tint: DLTheme.accent)
                             }
+                            if entry.isArchiveOnly {
+                                MetaTagPill(text: "Archive", tint: DLTheme.muted)
+                            }
                         }
                         HStack(spacing: 6) {
                             SportBadge(sport: entry.sport)
@@ -261,10 +264,13 @@ struct LeaguesView: View {
                 }
             }
             .dlCard(
-                borderColor: entry.status == .actionRequired
-                    ? DLTheme.actionOrange.opacity(0.6)
-                    : (entry.status == .error ? DLTheme.danger.opacity(0.6) : DLTheme.border)
+                borderColor: entry.isArchiveOnly
+                    ? DLTheme.border.opacity(0.6)
+                    : (entry.status == .actionRequired
+                        ? DLTheme.actionOrange.opacity(0.6)
+                        : (entry.status == .error ? DLTheme.danger.opacity(0.6) : DLTheme.border))
             )
+            .opacity(entry.isArchiveOnly ? 0.72 : 1.0)
         }
         .buttonStyle(.plain)
         .contextMenu {

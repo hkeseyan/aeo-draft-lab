@@ -285,7 +285,10 @@ enum SampleData {
                     pos: "SF/PF",
                     team: "HOU",
                     timestamp: nowMs / 1000.0 - 3600,
-                    byMe: false
+                    byMe: false,
+                    clearDate: "2027-01-01",
+                    waiverLocked: true,
+                    clearLabel: "Clears Jan 1"
                 ),
                 BriefingDroppedPlayer(
                     leagueId: "yahoo-prize-cat-3175",
@@ -295,7 +298,10 @@ enum SampleData {
                     pos: "G",
                     team: "CAR",
                     timestamp: nowMs / 1000.0 - 14400,
-                    byMe: false
+                    byMe: false,
+                    clearDate: nil,
+                    waiverLocked: false,
+                    clearLabel: "FA now"
                 ),
             ],
             actionItems: [
@@ -343,6 +349,26 @@ enum SampleData {
                     sport: "nba",
                     code: "idle_starter_with_playing_bench",
                     message: "2026-12-29: 1 playing bench player can replace idle starter [games-cap roto]."
+                ),
+            ],
+            opinionCatalysts: [
+                BriefingOpinionCatalyst(
+                    sport: "nba",
+                    player: "Zion Williamson",
+                    stance: "exclude",
+                    excluded: true,
+                    catalystType: "usage_trend",
+                    summary: "Scoring breakout in Game of Zones (28.2 vs 20.4 pts/g)",
+                    leagueName: "Game of Zones"
+                ),
+                BriefingOpinionCatalyst(
+                    sport: "nba",
+                    player: "Tari Eason",
+                    stance: "target",
+                    excluded: false,
+                    catalystType: "market_move",
+                    summary: "Dropped in Exhibit 10",
+                    leagueName: "Exhibit 10"
                 ),
             ],
             uncertainty: [
@@ -675,6 +701,76 @@ enum SampleData {
             ),
         ]
     }
+
+    static func sampleWaiverOpportunities(for leagueId: String) -> WaiverOpportunitiesResponse {
+        WaiverOpportunitiesResponse(
+            leagueId: leagueId,
+            leagueName: leagueId,
+            sport: leagueId.contains("exhibit") || leagueId.contains("zones") ? "nba" : "nfl",
+            format: "Standard",
+            dropCost: .init(activeRosterCount: 13, activeCapacity: 13, openRosterSpots: 0, stuckIrCount: 0, requiredDropsForOneAdd: 1, warning: nil),
+            suggestedDrops: [
+                .init(name: "Cameron Johnson", pos: "SF/PF", team: "DEN", rosterSlot: "BN", tier: "replaceable", stuckIr: false, dropScore: 22, liveStats: .init(gp: 28, mpg: 24.5, recentGp: 6, recentMpg: 19.2), reasons: ["minutes down (19.2 vs 24.5 mpg)"]),
+            ],
+            keeperHolds: ["Jayson Tatum"],
+            pairings: [
+                .init(addPlayer: "Tari Eason", clearLabel: "Clears Jan 1", requiredDrops: 1, suggestedDrops: ["Cameron Johnson"], usableGames7d: 4, helpsCategories: ["STL", "BLK"]),
+            ],
+            candidates: [
+                .init(name: "Tari Eason", pos: "SF/PF", team: "HOU", availabilityStatus: "W", newlyDropped: true, clearDate: "2027-01-01", clearLabel: "Clears Jan 1", rosterPct: 58, usableGames7d: 4, helpsCategories: ["STL", "BLK"], score: 74, reasons: ["newly dropped (Clears Jan 1)", "helps contested STL/BLK", "4 usable games in 7d"]),
+            ],
+            recommendation: "CANDIDATES_FOUND",
+            recommendationReason: "1 candidate ranked; top healthy target is Tari Eason (Clears Jan 1)."
+        )
+    }
+
+    static let sampleServerRotoNote = RotoProgressionToolResponse.WeeklyNoteData(
+        asOfDate: "2026-12-31",
+        seasonEndDate: "2027-04-12",
+        pacing: .init(
+            weekly: false,
+            totalCapacity: 820,
+            used: 774,
+            unfilled: 46,
+            plannedTotal: 782,
+            overUnder: -38,
+            daysRemaining: 102,
+            phase: "ramp",
+            phaseNote: "Mid-season ramp — selectively fill open slot cap targeting contested categories.",
+            tightSlots: ["PG", "C"],
+            openSlots: [.init(key: "UTIL", unfilled: 24)]
+        ),
+        buckets: .init(
+            sureStarts: [.init(name: "Stephen Curry", gamesRemaining: 48), .init(name: "Jayson Tatum", gamesRemaining: 50)],
+            selective: [.init(name: "Cameron Johnson", gamesRemaining: 42)],
+            avoidOverstarting: [.init(name: "Donovan Clingan", gamesRemaining: 38)],
+            injured: [.init(name: "Tari Eason", status: "O", gamesLikelyMissed: 2)]
+        ),
+        fillerTarget: .init(
+            fillerGames: 46,
+            categories: [
+                .init(key: "BLK", isContested: true, isRatio: false, lowerBetter: false, target: 1.2, direction: "at least"),
+                .init(key: "STL", isContested: true, isRatio: false, lowerBetter: false, target: 1.1, direction: "at least"),
+                .init(key: "FG%", isContested: true, isRatio: true, lowerBetter: false, target: 0.484, direction: "at least"),
+            ]
+        ),
+        summaryText: "Hovo — Rank 2/6, 41.0 pts (+9.5 vs avg)\nGames budget: 774.0 / 820 used (46.0 filler games open) · 102d left."
+    )
+
+    static let sampleStartWorthiness = RotoStartWorthinessResponse(
+        leagueId: "game-of-zones-dynasty",
+        leagueName: "Game of Zones",
+        sport: "nba",
+        capSummary: .init(capPressure: "tight", capFillRatio: 0.96, totalSlots: 10),
+        contestedCategories: [
+            .init(key: "BLK", opportunity: true, atRisk: false),
+            .init(key: "STL", opportunity: false, atRisk: true),
+        ],
+        evaluations: [
+            .init(playerKey: "p1", name: "Stephen Curry", verdict: "START_WORTHY", score: 88, threshold: 52, tier: "Core", helpsCategories: ["3PM", "PTS", "FT%"], reasons: ["Elite per-game 3PM/PTS impact"]),
+            .init(playerKey: "p2", name: "Donovan Clingan", verdict: "SKIP_CAP_PRESERVE", score: 41, threshold: 52, tier: "Streamer", hurtsCategories: ["FT%"], reasons: ["Tight games-cap pace (96% covered)", "Low 18.5 mpg role"]),
+        ]
+    )
 
     static var samplePushPreview: MobilePushPreviewResponse {
         MobilePushPreviewResponse(

@@ -16,12 +16,19 @@ struct LeagueDetailView: View {
 
     @State private var latestWaiverReport: WaiverReportDetail?
     @State private var waiverTickets: [WaiverTicketSummary] = []
+    @State private var waiverOpportunities: WaiverOpportunitiesResponse?
+    @State private var waiverOpportunitiesLoading = false
+    @State private var waiverOpportunitiesNote: String?
 
     @State private var guillotineHistory: GuillotineHistoryResponse?
     @State private var guillotineLoading = false
     @State private var guillotineNote: String?
 
     @State private var rotoProgression: RotoProgressionSummary?
+    @State private var serverRotoNote: RotoProgressionToolResponse.WeeklyNoteData?
+    @State private var startWorthiness: RotoStartWorthinessResponse?
+    @State private var startWorthinessLoading = false
+    @State private var startWorthinessNote: String?
     @State private var categoryGaps: CategoryGapsToolResponse?
     @State private var tradePartners: TradePartnersToolResponse?
     @State private var auctionReview: AuctionReviewToolResponse?
@@ -37,6 +44,7 @@ struct LeagueDetailView: View {
     // Editable controls state (hydrated from entry.lineupMode & entry.settings)
     @State private var efficiencyMode = false
     @State private var ignoreIdleSwaps = false
+    @State private var archiveOnly = false
     @State private var intentionalBench: [String] = []
     @State private var newBenchHoldInput = ""
     @State private var manualILStatuses: Set<String> = []
@@ -91,9 +99,31 @@ struct LeagueDetailView: View {
                             pendingTradesSection(entry)
                         }
 
+                        // Live Read-Only Waiver Opportunities Intelligence
+                        if !entry.isArchiveOnly {
+                            WaiverOpportunitiesCard(
+                                data: waiverOpportunities,
+                                isLoading: waiverOpportunitiesLoading,
+                                note: waiverOpportunitiesNote
+                            ) {
+                                Task { await loadWaiverOpportunities() }
+                            }
+                        }
+
                         // Latest Waiver Lab Report & Active Waiver Tickets (read-only)
                         if latestWaiverReport != nil || !waiverTickets.isEmpty {
                             waiverLabSection
+                        }
+
+                        // Games-Cap Start Worthiness (NBA/NHL roto leagues, read-only)
+                        if isRotoLeague && (entry.sport.lowercased() == "nba" || entry.sport.lowercased() == "nhl") {
+                            StartWorthinessCard(
+                                data: startWorthiness,
+                                isLoading: startWorthinessLoading,
+                                note: startWorthinessNote
+                            ) {
+                                Task { await loadStartWorthiness() }
+                            }
                         }
 
                         // Guillotine FAAB Historical Market (guillotine leagues only, read-only)
@@ -176,19 +206,22 @@ struct LeagueDetailView: View {
                     .foregroundStyle(DLTheme.muted)
             }
 
-            if let lm = entry.lineupMode,
-               lm.efficiencyMode || lm.ignoreIdleSwaps || !lm.intentionalBench.isEmpty {
+            let lm = entry.lineupMode
+            if entry.isArchiveOnly || lm?.efficiencyMode == true || lm?.ignoreIdleSwaps == true || !(lm?.intentionalBench.isEmpty ?? true) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        if lm.efficiencyMode {
+                        if entry.isArchiveOnly {
+                            MetaTagPill(text: "Archive-only", tint: DLTheme.muted)
+                        }
+                        if lm?.efficiencyMode == true {
                             MetaTagPill(text: "Efficiency Mode", tint: DLTheme.accent)
                         }
-                        if lm.ignoreIdleSwaps {
+                        if lm?.ignoreIdleSwaps == true {
                             MetaTagPill(text: "Games-Cap Guard", tint: DLTheme.warning)
                         }
-                        if !lm.intentionalBench.isEmpty {
+                        if let holds = lm?.intentionalBench, !holds.isEmpty {
                             MetaTagPill(
-                                text: "Bench Holds (\(lm.intentionalBench.count))",
+                                text: "Bench Holds (\(holds.count))",
                                 tint: DLTheme.positive
                             )
                         }
@@ -666,7 +699,7 @@ struct LeagueDetailView: View {
             }
 
             if let rotoProgression {
-                RotoProgressionCard(summary: rotoProgression)
+                RotoProgressionCard(summary: rotoProgression, serverNote: serverRotoNote)
                 if categoryGaps != nil || tradePartners != nil || auctionReview != nil {
                     Divider().overlay(DLTheme.border)
                 }
@@ -820,6 +853,10 @@ struct LeagueDetailView: View {
                         .font(.caption)
                         .foregroundStyle(DLTheme.ink)
                         .tint(DLTheme.accent)
+                    Toggle("Archive-only (mute daily alerts)", isOn: $archiveOnly)
+                        .font(.caption)
+                        .foregroundStyle(DLTheme.ink)
+                        .tint(DLTheme.muted)
 
                     Text("INTENTIONAL BENCH HOLDS")
                         .font(.caption2.weight(.bold))
@@ -989,6 +1026,7 @@ struct LeagueDetailView: View {
             ignoreIdleSwaps = entry.isRoto
             intentionalBench = []
         }
+        archiveOnly = entry.isArchiveOnly
         if let raw = entry.settings?.manualIlEligibleStatuses {
             let tokens = raw
                 .uppercased()
@@ -1015,7 +1053,8 @@ struct LeagueDetailView: View {
             efficiencyMode: efficiencyMode,
             ignoreIdleSwaps: ignoreIdleSwaps,
             intentionalBench: intentionalBench,
-            note: "Updated from iOS companion"
+            note: "Updated from iOS companion",
+            archiveOnly: archiveOnly
         )
         isSavingControls = false
         if let updated {
@@ -1043,6 +1082,7 @@ struct LeagueDetailView: View {
             }
             latestWaiverReport = SampleData.sampleWaiverReport(for: leagueId)
             waiverTickets = SampleData.sampleWaiverTickets(for: leagueId)
+            waiverOpportunities = SampleData.sampleWaiverOpportunities(for: leagueId)
             if entry.isGuillotine {
                 guillotineHistory = SampleData.sampleGuillotineHistory(for: leagueId)
                 guillotineNote = guillotineHistory == nil ? "No transaction archive yet for this league." : nil
@@ -1050,6 +1090,8 @@ struct LeagueDetailView: View {
             if entry.isRoto {
                 categoryGaps = SampleData.sampleCategoryGaps
                 tradePartners = SampleData.sampleTradePartners
+                serverRotoNote = SampleData.sampleServerRotoNote
+                startWorthiness = SampleData.sampleStartWorthiness
                 rotoProgression = RotoProgressionSummary.compute(
                     rotoCurrent: SampleData.sampleRotoCurrent,
                     categoryGaps: categoryGaps,
@@ -1105,9 +1147,11 @@ struct LeagueDetailView: View {
                 async let gapsReq = try? appState.api.fetchCategoryGaps(leagueId: leagueId)
                 async let partnersReq = try? appState.api.fetchTradePartners(leagueId: leagueId)
                 async let rotoCurrentReq = try? appState.api.fetchRotoCurrent(leagueId: leagueId)
+                async let progressionReq = try? appState.api.fetchRotoProgressionTool(leagueId: leagueId)
 
                 categoryGaps = await gapsReq
                 tradePartners = await partnersReq
+                serverRotoNote = await progressionReq?.data
                 if let rotoCurrent = await rotoCurrentReq {
                     rotoProgression = RotoProgressionSummary.compute(
                         rotoCurrent: rotoCurrent,
@@ -1141,6 +1185,36 @@ struct LeagueDetailView: View {
             pendingTrades = try await appState.api.fetchPendingYahooTrades(leagueId: leagueId)
         } catch {
             pendingTradesNote = error.localizedDescription
+        }
+    }
+
+    private func loadWaiverOpportunities() async {
+        if appState.auth.isDemoMode {
+            waiverOpportunities = SampleData.sampleWaiverOpportunities(for: leagueId)
+            return
+        }
+        waiverOpportunitiesLoading = true
+        waiverOpportunitiesNote = nil
+        defer { waiverOpportunitiesLoading = false }
+        do {
+            waiverOpportunities = try await appState.api.fetchWaiverOpportunities(leagueId: leagueId, limit: 10)
+        } catch {
+            waiverOpportunitiesNote = error.localizedDescription
+        }
+    }
+
+    private func loadStartWorthiness() async {
+        if appState.auth.isDemoMode {
+            startWorthiness = SampleData.sampleStartWorthiness
+            return
+        }
+        startWorthinessLoading = true
+        startWorthinessNote = nil
+        defer { startWorthinessLoading = false }
+        do {
+            startWorthiness = try await appState.api.fetchRotoStartWorthiness(leagueId: leagueId)
+        } catch {
+            startWorthinessNote = error.localizedDescription
         }
     }
 

@@ -91,6 +91,9 @@ final class AppState {
                 return true
             }
             .sorted { lhs, rhs in
+                if lhs.isArchiveOnly != rhs.isArchiveOnly {
+                    return !lhs.isArchiveOnly && rhs.isArchiveOnly
+                }
                 if lhs.status.sortPriority != rhs.status.sortPriority {
                     return lhs.status.sortPriority < rhs.status.sortPriority
                 }
@@ -218,7 +221,7 @@ final class AppState {
 
     var flaggedLeagueIds: [String] {
         (coverageSummary?.leagues ?? [])
-            .filter { $0.status == .actionRequired || $0.status == .error }
+            .filter { !$0.isArchiveOnly && ($0.status == .actionRequired || $0.status == .error) }
             .map(\.leagueId)
     }
 
@@ -292,7 +295,8 @@ final class AppState {
         efficiencyMode: Bool,
         ignoreIdleSwaps: Bool,
         intentionalBench: [String],
-        note: String
+        note: String,
+        archiveOnly: Bool? = nil
     ) async -> CoverageLeagueEntry? {
         if auth.isDemoMode {
             return league(for: leagueId)
@@ -303,7 +307,8 @@ final class AppState {
                 efficiencyMode: efficiencyMode,
                 ignoreIdleSwaps: ignoreIdleSwaps,
                 intentionalBench: intentionalBench,
-                note: note
+                note: note,
+                archiveOnly: archiveOnly
             )
             await loadCoverage()
             await loadBriefing(date: selectedBriefingDate)
@@ -312,6 +317,14 @@ final class AppState {
             coverageError = error.localizedDescription
             return nil
         }
+    }
+
+    func openOpinionReview(sport: String, player: String) {
+        let normalized = sport.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let targetSport = ["nba", "nhl", "nfl"].contains(normalized) ? normalized : opinionsSport
+        opinionSearchText = player
+        selectedTab = .opinions
+        Task { await loadOpinions(sport: targetSport) }
     }
 
     func loadPushPrefs() async {

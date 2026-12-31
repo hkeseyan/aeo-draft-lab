@@ -1,12 +1,17 @@
 import SwiftUI
+import UIKit
 
 /// Glanceable Roto Progression ("Normalized on Me") summary computed deterministically from
-/// cached live Yahoo standings (`/api/roto-current`) and `/api/tools/category_gaps`.
+/// cached live Yahoo standings (`/api/roto-current`), `/api/tools/category_gaps`, and optionally
+/// enriched by server-side `/api/tools/roto_progression` (cap pacing, player buckets, filler targets, weekly note).
 struct RotoProgressionCard: View {
     let summary: RotoProgressionSummary
+    var serverNote: RotoProgressionToolResponse.WeeklyNoteData? = nil
 
     @State private var showFullStandings = false
     @State private var showAllCategories = true
+    @State private var showBuckets = false
+    @State private var copiedNote = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -137,6 +142,141 @@ struct RotoProgressionCard: View {
                 }
                 .tint(DLTheme.muted)
             }
+
+            // Server-enriched Games Budget, Filler Targets, Player Buckets & Weekly Note
+            if let serverNote {
+                serverEnrichmentSection(serverNote)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func serverEnrichmentSection(_ note: RotoProgressionToolResponse.WeeklyNoteData) -> some View {
+        if let pacing = note.pacing {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Text("GAMES BUDGET")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(DLTheme.muted)
+                    Spacer()
+                    MetaTagPill(text: "Phase: \(pacing.phase.capitalized)", tint: phaseTint(pacing.phase))
+                }
+                if pacing.weekly {
+                    Text("Weekly lineup mode · \(formatPts(pacing.plannedTotal)) planned games")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(DLTheme.ink)
+                } else {
+                    let deltaNote = pacing.overUnder > 0.05
+                        ? "\(formatPts(pacing.overUnder)) over cap"
+                        : "\(formatPts(pacing.unfilled)) filler open"
+                    Text("\(formatPts(pacing.used)) / \(Int(pacing.totalCapacity.rounded())) used (\(deltaNote))")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(DLTheme.ink)
+                }
+                if !pacing.phaseNote.isEmpty {
+                    Text(pacing.phaseNote)
+                        .font(.caption2)
+                        .foregroundStyle(DLTheme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 9).fill(DLTheme.surfaceElevated))
+        }
+
+        if let filler = note.fillerTarget {
+            let contestedTargets = filler.categories.filter(\.isContested).compactMap(\.compactTargetLabel)
+            if !contestedTargets.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("CONTESTED FILLER TARGETS")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(DLTheme.muted)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(contestedTargets, id: \.self) { label in
+                                MetaTagPill(text: label, tint: DLTheme.accent)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if let buckets = note.buckets,
+           (!buckets.sureStarts.isEmpty || !buckets.selective.isEmpty || !buckets.avoidOverstarting.isEmpty) {
+            DisclosureGroup(isExpanded: $showBuckets) {
+                VStack(alignment: .leading, spacing: 6) {
+                    if !buckets.sureStarts.isEmpty {
+                        bucketRow(label: "Sure starts", tint: DLTheme.positive, players: buckets.sureStarts)
+                    }
+                    if !buckets.selective.isEmpty {
+                        bucketRow(label: "Selective", tint: DLTheme.warning, players: buckets.selective)
+                    }
+                    if !buckets.avoidOverstarting.isEmpty {
+                        bucketRow(label: "Avoid overstarting", tint: DLTheme.danger, players: buckets.avoidOverstarting)
+                    }
+                }
+                .padding(.top, 4)
+            } label: {
+                Text("PLAYER BUCKETS (\(buckets.sureStarts.count) sure · \(buckets.selective.count) selective · \(buckets.avoidOverstarting.count) trim)")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(DLTheme.muted)
+            }
+            .tint(DLTheme.muted)
+        }
+
+        if let summaryText = note.summaryText, !summaryText.isEmpty {
+            HStack(spacing: 8) {
+                Button {
+                    UIPasteboard.general.string = summaryText
+                    DLHaptics.lightImpact()
+                    copiedNote = true
+                    Task {
+                        try? await Task.sleep(for: .seconds(1.8))
+                        copiedNote = false
+                    }
+                } label: {
+                    Label(copiedNote ? "Copied Weekly Note" : "Copy Weekly Note", systemImage: copiedNote ? "checkmark" : "doc.on.doc")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(copiedNote ? DLTheme.positive : DLTheme.accent)
+                }
+                .buttonStyle(.plain)
+
+                Spacer()
+
+                ShareLink(item: summaryText) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(DLTheme.muted)
+                }
+            }
+            .padding(.top, 2)
+        }
+    }
+
+    private func bucketRow(label: String, tint: Color, players: [RotoProgressionToolResponse.BucketPlayer]) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("\(label.uppercased()) (\(players.count))")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(tint)
+            Text(players.prefix(8).map(\.name).joined(separator: ", "))
+                .font(.caption2)
+                .foregroundStyle(DLTheme.ink.opacity(0.9))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 8).fill(DLTheme.surfaceElevated))
+    }
+
+    private func phaseTint(_ phase: String) -> Color {
+        switch phase.lowercased() {
+        case "over-cap": return DLTheme.actionOrange
+        case "push": return DLTheme.accent
+        case "ramp": return DLTheme.warning
+        case "patient": return DLTheme.positive
+        default: return DLTheme.muted
         }
     }
 

@@ -1663,20 +1663,25 @@ coverage contract from `docs/IN_SEASON_OPERATIONS_ROADMAP.md` (`VERIFIED_SAFE`,
     tokens only in iOS Keychain, and auto-rotates once on HTTP 401.
   - Strictly read-only toward Yahoo, Sleeper, and Fantrax; implements **Today**
     (5-minute briefing, 5-state strip, `TODAY`/`TOMORROW`/`NOW` urgency badges,
-    grouped Action Required cards, 24h Injury Watch via `/api/injury-log`,
-    30-day history, copy + `ShareLink`), **Leagues**
+    grouped Action Required cards, auto-scanned **Opinion Catalysts** with
+    1-tap deep-link into Opinions, 24h Injury Watch via `/api/injury-log`,
+    Newly Dropped watchlist with waiver-clear countdown pills, 30-day history,
+    copy + `ShareLink`), **Leagues**
     (urgency-sorted coverage with sport/status filters, `.searchable` search,
-    and 1-tap sequential **Re-check Flagged**),
+    Archive-only league muting/sorting, and 1-tap sequential **Re-check Flagged**),
     **League Detail & Tools** (live check, ack-settings, read-only Pending Yahoo
-    Trades with next-season keeper cost & eligibility badges, read-only Waiver
-    Lab latest report & active tickets with pickup/drop keeper cost badges,
-    read-only Guillotine FAAB Market history with phase/position medians,
-    contextual bids, and chop waves, Current Roster preview with 1-tap
-    Intentional Bench Holds, hydrated `lineupMode`, manual IL rules,
-    false-negative logging, deterministic Roto Progression "Normalized on Me"
-    standings & category delta summary, contextual Category Gaps / Trade
-    Partners / Auction Review, and Open-in-Web link), **Opinions** (P3 search,
-    inline version history, 1-tap update, and Catalyst Trigger Check scanning
+    Trades with next-season keeper cost & eligibility badges, read-only live
+    **Waiver Targets** via `/api/inseason/waiver-opportunities` with stuck-IR
+    drop cost & keeper-protected drop guards, Waiver Lab saved reports & active
+    tickets with pickup/drop keeper cost badges, read-only **Games-Cap Start
+    Worthiness** via `/api/inseason/roto-start-worthiness`, read-only Guillotine
+    FAAB Market history with phase/position medians, contextual bids, and chop
+    waves, Current Roster preview with 1-tap Intentional Bench Holds, hydrated
+    `lineupMode` + Archive-only toggle, manual IL rules, false-negative logging,
+    deterministic + server-enriched **Roto Progression** via `/api/roto-current`
+    & `/api/tools/roto_progression`, contextual Category Gaps / Trade Partners /
+    Auction Review, and Open-in-Web link), **Opinions** (P3 search, inline
+    version history, 1-tap update, and Catalyst Trigger Check scanning
     24h Injury Watch or custom catalysts via `/api/opinions/review-triggers`), **Alert Preferences & Dry-Run Push
     Preview** (including temporary morning email toggle & device permission
     controls), `AppDelegate` APNs/deep-link wiring, stale-while-revalidate
