@@ -1,8 +1,16 @@
 import Foundation
 import Security
 
+/// Minimal secret-storage abstraction so `AuthManager` uses iOS Keychain in production
+/// and an in-memory store in unit tests without requiring Keychain entitlements.
+protocol SecretStore: Sendable {
+    func save(_ value: String, account: String) throws
+    func read(account: String) -> String?
+    func delete(account: String)
+}
+
 /// Minimal, zero-dependency Keychain wrapper storing bearer tokens strictly on-device.
-struct KeychainStore: Sendable {
+struct KeychainStore: SecretStore, Sendable {
     let service: String
 
     init(service: String = "com.hkeseyan.aeodraftlab.auth") {

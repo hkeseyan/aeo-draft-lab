@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Observation
 import XCTest
 @testable import AEODraftLab
 
@@ -651,5 +652,51 @@ final class AEODraftLabTests: XCTestCase {
         XCTAssertEqual(decoded.count, 1)
         XCTAssertEqual(decoded.triggers.first?.wasExcluded, true)
         XCTAssertEqual(decoded.triggers.first?.catalystType, "role_change")
+    }
+
+    @MainActor
+    func testAuthManagerSignInAndSignOutNotifyObservationTracking() async throws {
+        final class MemoryStore: SecretStore, @unchecked Sendable {
+            private var storage: [String: String] = [:]
+            func save(_ value: String, account: String) throws { storage[account] = value }
+            func read(account: String) -> String? { storage[account] }
+            func delete(account: String) { storage.removeValue(forKey: account) }
+        }
+
+        let store = MemoryStore()
+        let auth = AuthManager(baseURL: URL(string: "http://127.0.0.1:1")!, keychain: store)
+        XCTAssertFalse(auth.isAuthenticated)
+
+        let signInNotified = expectation(description: "isAuthenticated change observed on sign-in")
+        withObservationTracking {
+            _ = auth.isAuthenticated
+        } onChange: {
+            signInNotified.fulfill()
+        }
+
+        let token = MobileTokenResponse(
+            accessToken: "dlm_" + String(repeating: "a", count: 64),
+            refreshToken: "dlr_" + String(repeating: "b", count: 64),
+            tokenType: "Bearer",
+            expiresIn: 604_800,
+            refreshExpiresIn: 7_776_000,
+            user: AuthUser(id: "u1", email: "admin@example.com", name: "Admin", picture: "", admin: true)
+        )
+        try auth.persist(tokenResponse: token)
+        await fulfillment(of: [signInNotified], timeout: 1.0)
+        XCTAssertTrue(auth.isAuthenticated)
+        XCTAssertEqual(auth.currentAccessToken, token.accessToken)
+
+        let signOutNotified = expectation(description: "isAuthenticated change observed on sign-out")
+        withObservationTracking {
+            _ = auth.isAuthenticated
+        } onChange: {
+            signOutNotified.fulfill()
+        }
+
+        await auth.signOut()
+        await fulfillment(of: [signOutNotified], timeout: 1.0)
+        XCTAssertFalse(auth.isAuthenticated)
+        XCTAssertNil(auth.currentAccessToken)
     }
 }
