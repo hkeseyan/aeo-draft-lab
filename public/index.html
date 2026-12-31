@@ -8036,6 +8036,12 @@ async function loadYahooPendingTrades(){
     status.textContent='✓ Live Yahoo · '+new Date(d.fetchedAt).toLocaleString()+' · '+offers.length+' pending trade'+(offers.length===1?'':'s')+' for '+(d.team?.name||'your team');
     if(!offers.length){list.textContent='No pending offers were returned for this team. This does not include trade suggestions or completed trades.';return;}
     const names=players=>players?.length?players.map(p=>faabEsc(p.name)+keeperTag(p.keeper)).join(', '):'None reported';
+    // Next season's value is the keeper tables' "Val": round or dollars saved.
+    let goes;
+    const value=(name,cost)=>{
+      if(LEAGUE.keeperCostType!=='dollar')goes=goes||keeperDraftBoard(valuationKeepers().list);
+      return keepValue(name,cost,goes);
+    };
     list.innerHTML=keeperNote(d.keeper)+offers.map(o=>{
       const time=o.proposedAt?new Date(o.proposedAt).toLocaleString():'Time unavailable';
       const caution=o.complete?'':' <span class="muted">⚠ Some players or draft picks require manual verification in Yahoo.</span>';
@@ -8045,6 +8051,7 @@ async function loadYahooPendingTrades(){
         '<p style="margin:8px 0 4px"><b>You receive:</b> '+names(o.receiving)+'</p>'+
         '<p style="margin:4px 0"><b>You send:</b> '+names(o.giving)+'</p>'+
         keeperTotals(d.keeper,o)+
+        keeperVerdictLine(d.keeper,o,value)+
         (o.note?'<p class="muted">Note: '+faabEsc(o.note)+'</p>':'')+caution+'</div>';
     }).join('');
   }catch(e){
@@ -8071,6 +8078,28 @@ function keeperTotals(info,o){
   };
   const get=side(o.receiving),give=side(o.giving);
   return get&&give?'<p class="muted" style="margin:4px 0">To keep them all next season: '+faabEsc('receive '+get+' · send '+give)+'</p>':'';
+}
+// What an offer does to next season: the keeper value of the best players I
+// could keep, before and after it. Only as good as the values behind it.
+function keeperVerdict(info,o,value,max){
+  if(!info?.roster||!o.complete)return null;
+  const worth=p=>p.keeper?.canKeep?value(p.name,p.keeper.cost):0;
+  const unknown=[...o.giving,...o.receiving].filter(p=>!p.keeper||worth(p)===null).map(p=>p.name);
+  if(unknown.length)return {unknown};
+  const best=list=>list.map(worth).filter(v=>v>0).sort((a,b)=>b-a).slice(0,max||list.length).reduce((a,b)=>a+b,0);
+  const gone=new Set(o.giving.map(p=>p.key));
+  return {before:best(info.roster),after:best([...info.roster.filter(p=>!gone.has(p.key)),...o.receiving])};
+}
+function keeperVerdictLine(info,o,value){
+  const v=keeperVerdict(info,o,value,LEAGUE.maxKeepers);
+  if(!v)return '';
+  let text;
+  if(v.unknown)text='Next season: can’t judge, no value for '+v.unknown.join(', ')+'.';
+  else{
+    const change=v.after-v.before, size=LEAGUE.keeperCostType==='dollar'?'$'+Math.abs(change):Math.abs(change)+' round'+(Math.abs(change)===1?'':'s');
+    text='Next season: '+(change>0?'better for you by '+size:change<0?'worse for you by '+size:'no change')+' of keeper value.';
+  }
+  return '<p style="margin:4px 0"><b>'+faabEsc(text)+'</b> <span class="muted">Uses preseason values; this season’s games aren’t scored.</span></p>';
 }
 async function copyYahooPendingTrades(){
   if(!YAHOO_PENDING_TRADES)return;

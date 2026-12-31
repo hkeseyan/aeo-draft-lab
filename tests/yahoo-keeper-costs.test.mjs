@@ -37,6 +37,7 @@ globalThis.fetch = async (input) => {
     0: { team: [{ team_key: mine }, { name: 'Mine' }, { is_owned_by_current_login: 1 }] },
     1: { team: [{ team_key: other }, { name: 'Rival' }] } } }] } });
   if (url.includes('types=pending_trade')) return json(transactions);
+  if (url.includes('/team/' + mine + '/roster')) return json({ fantasy_content: { team: [{ team_key: mine }, { roster: { 0: { players: collection([{ player: [[{ player_key: '461.p.3' }, { name: { full: 'Player 3' } }, { display_position: 'WR' }]] }]) } } }] } });
   if (url.includes('/metadata')) return json({ fantasy_content: { league: [{ league_key: game + '.l.55', season: '2026', draft_status: 'postdraft',
     renew: game === '461' ? '449_55' : game === '449' ? '423_55' : '' }] } });
   if (url.includes('/players;status=K')) return json({ fantasy_content: { league: [{}, { players: collection(kept[game].map((id) => ({ player: [[{ player_key: game + '.p.' + id }]] }))) }] } });
@@ -57,6 +58,7 @@ try {
   const [offer] = data.offers;
   assert.deepEqual(offer.receiving.map((p) => [p.keeper.label, p.keeper.yearsKept]), [['keep R5', 0], ["can't keep: 3 keeper seasons used", 3]]);
   assert.deepEqual(offer.giving.map((p) => p.keeper.label), ["can't keep: 1st-round pick", 'keep R10']);
+  assert.deepEqual(data.keeper.roster.map((p) => [p.name, p.keeper.label]), [['Player 3', "can't keep: 1st-round pick"]]);
   // The draft doesn't change during the season, so it is read once a day.
   const drafts = () => calls.filter((u) => u.includes('/draftresults')).length;
   const before = drafts();

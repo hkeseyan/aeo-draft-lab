@@ -371,6 +371,13 @@ whose price is unknown gets no label, and a failed read adds a note without
 failing the offers. The labels are information only: they accept or reject
 nothing.
 
+**Keeper verdict on offers (2026-12-31).** Each pending offer also says whether
+next season gets better or worse: the keeper value (the keeper tables' "Val") of
+the best players you could keep, up to the league's limit, before and after the
+trade. It uses preseason values, does not score this season, and says it can't
+judge when a traded player has no value or the offer includes draft picks. The
+MCP result carries the costs but not this verdict.
+
 **Yahoo NBA import (2026-10-17).** The Leagues tab's Yahoo card lists **NBA**
 leagues too; its sport dropdown starts on the active sport. An NBA league is
 built from its own Yahoo settings, not checked against a reference profile,

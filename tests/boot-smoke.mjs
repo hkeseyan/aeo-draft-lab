@@ -1126,6 +1126,13 @@ ok &= check('no errors in NBA auction',()=>errors.slice(0,3).join(' | '),'');
   ok &= check('Trade Lab shows next season\'s keeper price per player and per side',
     () => ev('keeperTag({label:"keep $12",canKeep:true,yearsKept:0})+keeperTotals({costType:"dollar"},{receiving:[{keeper:{canKeep:true,cost:12}}],giving:[{keeper:{canKeep:false}}]})+keeperTotals({costType:"round"},{receiving:[],giving:[]})'),
     v => /\(keep \$12\).*receive \$12 \(1 of 1 keepable\) · send \$0 \(0 of 1 keepable\)<\/p>$/.test(v));
+  ok &= check('an offer is judged by the best keepers before and after it', () => ev(`(()=>{
+    const k=(key,cost,canKeep=true)=>({key,name:key,keeper:{canKeep,cost}});
+    const value=(name)=>({a:5,b:4,c:3,d:2,in:6,odd:null})[name];
+    const info={roster:[k('a',1),k('b',1),k('c',1),k('d',1)]};
+    const run=(giving,receiving,complete=true)=>keeperVerdict(info,{complete,giving,receiving},value,3);
+    return JSON.stringify([run([k('d',1)],[k('in',1)]),run([k('a',1)],[k('in',1,false)]),run([k('a',1)],[k('odd',1)]),run([],[],false)]);
+  })()`), '[{"before":12,"after":15},{"before":12,"after":9},{"unknown":["odd"]},null]');
   // A renewed league before its draft is priced from last season's.
   const asked = [];
   w.fetch = async url => {

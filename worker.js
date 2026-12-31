@@ -1224,7 +1224,18 @@ async function yahooPendingTradesLive(env, kv, originUrl, profile) {
   if (keeper) for (const offer of offers) for (const side of [offer.giving, offer.receiving, offer.unassigned]) {
     for (const player of side) player.keeper = keeper.player({ key: player.key, pos: player.position });
   }
-  return { ...(keeper && { keeper: keeper.summary }), source: "Yahoo Fantasy Sports API", verifiedLiveYahoo: true, fetchedAt: new Date().toISOString(),
+  // My whole roster, priced too: a trade only changes next season as far as it
+  // changes which players I would keep.
+  let summary = keeper?.summary;
+  if (keeper) {
+    try {
+      const rows = yahooPlayerRows(await yahooJson(token, "team/" + mine.team_key + "/roster"), "", profile.sport);
+      summary = { ...summary, roster: rows.map(p => ({ key: p.player_key, name: p.name, pos: p.pos, keeper: keeper.player({ key: p.player_key, pos: p.pos }) })) };
+    } catch (e) {
+      summary = { ...summary, notes: [...summary.notes, "Your roster could not be read, so offers are not judged for next season."] };
+    }
+  }
+  return { ...(summary && { keeper: summary }), source: "Yahoo Fantasy Sports API", verifiedLiveYahoo: true, fetchedAt: new Date().toISOString(),
     leagueKey: key, leagueName: profile.name || "", team: { key: mine.team_key, name: mine.name || "" },
     count: offers.length, offers };
 }
