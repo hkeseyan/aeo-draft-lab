@@ -55,6 +55,53 @@ const NBA_DISPLAY_NAME_MAP = {
 
 const NBA_PER_GAME_KEYS = ['fgm', 'fga', 'ftm', 'fta', 'tpm', 'pts', 'reb', 'ast', 'stl', 'blk', 'to'];
 
+// Standard Yahoo NHL player stat_id mapping (verified against live Yahoo NHL
+// league settings + player_stats payloads).
+const DEFAULT_NHL_STAT_ID = {
+  '0': 'gp',
+  '1': 'g',
+  '2': 'a',
+  '4': 'pm',
+  '5': 'pim',
+  '8': 'ppp',
+  '14': 'sog',
+  '19': 'w',
+  '22': 'ga',
+  '23': 'gaa',
+  '24': 'sa',
+  '25': 'sv',
+  '26': 'svPct',
+  '27': 'sho',
+  '31': 'hit',
+  '32': 'blk',
+};
+
+const NHL_DISPLAY_NAME_MAP = {
+  GP: 'gp',
+  G: 'g',
+  A: 'a',
+  '+/-': 'pm',
+  PIM: 'pim',
+  PPP: 'ppp',
+  SOG: 'sog',
+  HIT: 'hit',
+  BLK: 'blk',
+  W: 'w',
+  GA: 'ga',
+  GAA: 'gaa',
+  SA: 'sa',
+  SV: 'sv',
+  'SV%': 'svPct',
+  SHO: 'sho',
+  SO: 'sho',
+  TOI: 'min',
+  MIN: 'min',
+};
+
+const NHL_SKATER_PER_GAME_KEYS = ['g', 'a', 'pm', 'pim', 'ppp', 'sog', 'hit', 'blk'];
+const NHL_GOALIE_PER_GAME_KEYS = ['w', 'ga', 'sa', 'sv', 'sho'];
+const NHL_PER_GAME_KEYS = [...NHL_SKATER_PER_GAME_KEYS, ...NHL_GOALIE_PER_GAME_KEYS];
+
 export function parseMinutesValue(raw) {
   if (raw == null) return null;
   const s = String(raw).trim();
@@ -135,14 +182,22 @@ function collectStatRows(node, out = []) {
 }
 
 function buildStatIdMap(sport, statCategories = []) {
-  const map = sport === 'nba' ? { ...DEFAULT_NBA_STAT_ID } : {};
+  const normalizedSport = String(sport || 'nba').toLowerCase();
+  const map =
+    normalizedSport === 'nba'
+      ? { ...DEFAULT_NBA_STAT_ID }
+      : normalizedSport === 'nhl'
+        ? { ...DEFAULT_NHL_STAT_ID }
+        : {};
   if (Array.isArray(statCategories)) {
     for (const sc of statCategories) {
       const id = String(sc?.statId ?? sc?.stat_id ?? '').trim();
       const disp = String(sc?.displayName ?? sc?.display_name ?? sc?.name ?? '').toUpperCase().trim();
       if (!id || !disp) continue;
-      if (sport === 'nba' && NBA_DISPLAY_NAME_MAP[disp]) {
+      if (normalizedSport === 'nba' && NBA_DISPLAY_NAME_MAP[disp]) {
         map[id] = NBA_DISPLAY_NAME_MAP[disp];
+      } else if (normalizedSport === 'nhl' && NHL_DISPLAY_NAME_MAP[disp]) {
+        map[id] = NHL_DISPLAY_NAME_MAP[disp];
       }
     }
   }
@@ -152,7 +207,8 @@ function buildStatIdMap(sport, statCategories = []) {
 // Parse Yahoo Fantasy `league/{key}/players;player_keys=.../stats;type=...` JSON
 // into compact non-PII per-player totals and per-game averages.
 export function parseYahooPlayerStatsPayload(raw, { sport = 'nba', statCategories = [] } = {}) {
-  const idMap = buildStatIdMap(sport, statCategories);
+  const normalizedSport = String(sport || 'nba').toLowerCase();
+  const idMap = buildStatIdMap(normalizedSport, statCategories);
   const playerNodes = collectPlayerNodes(raw);
   const byKey = {};
   const byName = {};
@@ -192,7 +248,7 @@ export function parseYahooPlayerStatsPayload(raw, { sport = 'nba', statCategorie
           totals.ftm = pair.m;
           totals.fta = pair.a;
         }
-      } else if (field === 'fgPct' || field === 'ftPct') {
+      } else if (field === 'fgPct' || field === 'ftPct' || field === 'gaa' || field === 'svPct') {
         const n = parseNumber(row.value);
         if (n != null) totals[field] = n;
       } else {
@@ -205,10 +261,53 @@ export function parseYahooPlayerStatsPayload(raw, { sport = 'nba', statCategorie
     // conservatively from minutes if available (null otherwise — fail-closed).
     const validGp = gp != null && gp > 0 ? gp : 0;
     const perGameStats = {};
-    if (validGp > 0 && sport === 'nba') {
+    if (validGp > 0 && normalizedSport === 'nba') {
       for (const k of NBA_PER_GAME_KEYS) {
         if (Number.isFinite(totals[k])) {
           perGameStats[k] = round3(totals[k] / validGp);
+        }
+      }
+    } else if (validGp > 0 && normalizedSport === 'nhl') {
+      for (const k of NHL_PER_GAME_KEYS) {
+        if (Number.isFinite(totals[k])) {
+          perGameStats[k] = round3(totals[k] / validGp);
+        }
+      }
+      // Emit SportConfig / CategoryFit derived goalie ratio keys when goalie
+      // stats are present so SV% (`sv / _shotsAgainst`) and GAA
+      // (`_gaaNumerator / _gaaExposure`) blend seamlessly with preseason pools.
+      const posStr = String(meta.display_position || meta.primary_position || '').toUpperCase();
+      const isExplicitSkater = posStr && !posStr.split(/[\/,]/).map((s) => s.trim()).includes('G');
+      const hasGoalieVolume =
+        (Number.isFinite(totals.sa) && totals.sa > 0) ||
+        (Number.isFinite(totals.sv) && totals.sv > 0) ||
+        (Number.isFinite(totals.ga) && totals.ga > 0) ||
+        (Number.isFinite(totals.w) && totals.w > 0) ||
+        (Number.isFinite(totals.sho) && totals.sho > 0);
+      const hasGoalieRates = Number.isFinite(totals.gaa) || Number.isFinite(totals.svPct);
+      const isGoalie = (!isExplicitSkater && (hasGoalieVolume || hasGoalieRates)) || hasGoalieVolume;
+      if (isGoalie) {
+        const shotsAgainst =
+          Number.isFinite(totals.sa) && totals.sa > 0
+            ? totals.sa
+            : (Number.isFinite(totals.sv) || Number.isFinite(totals.ga))
+              ? (totals.sv || 0) + (totals.ga || 0)
+              : 0;
+        if (shotsAgainst > 0) {
+          perGameStats._shotsAgainst = round3(shotsAgainst / validGp);
+          if (!Number.isFinite(perGameStats.sa)) {
+            perGameStats.sa = perGameStats._shotsAgainst;
+          }
+          if (!Number.isFinite(perGameStats.sv) && Number.isFinite(totals.ga)) {
+            perGameStats.sv = round3(Math.max(0, shotsAgainst - totals.ga) / validGp);
+          }
+        }
+        if (Number.isFinite(totals.gaa) && totals.gaa >= 0) {
+          perGameStats._gaaNumerator = round3(totals.gaa);
+          perGameStats._gaaExposure = 1;
+        } else if (Number.isFinite(totals.ga) && totals.ga >= 0) {
+          perGameStats._gaaNumerator = round3(totals.ga / validGp);
+          perGameStats._gaaExposure = 1;
         }
       }
     }
@@ -331,17 +430,66 @@ export function nbaNineCatPerGameIndex(pg) {
   );
 }
 
+// Simple, transparent NHL per-game composite index used strictly for
+// within-player recent-vs-baseline slump detection (not cross-player ranking).
+// Handles both skaters (g, a, ppp, sog, hit, blk, pm) and goalies (w, sv, ga, sa, sho).
+export function nhlPerGameIndex(pg) {
+  if (!pg || typeof pg !== 'object') return null;
+
+  const w = Number(pg.w) || 0;
+  const sv = Number(pg.sv) || 0;
+  const ga = Number(pg.ga) || 0;
+  const saRaw = Number(pg.sa) || Number(pg._shotsAgainst) || 0;
+  const sa = saRaw > 0 ? saRaw : sv + ga;
+  const sho = Number(pg.sho) || 0;
+  const hasGaaNum = Number.isFinite(Number(pg._gaaNumerator)) && Number(pg._gaaExposure) > 0;
+  const isGoalie = sv > 0 || sa > 0 || ga > 0 || w > 0 || sho > 0 || hasGaaNum;
+
+  if (isGoalie) {
+    const gaaVal = hasGaaNum
+      ? Number(pg._gaaNumerator) / Number(pg._gaaExposure)
+      : (Number.isFinite(Number(pg.gaa)) ? Number(pg.gaa) : ga);
+    const svPctImpact = sa > 0 ? ((sv / sa) - 0.905) * 40 : 0;
+    const gaaImpact = (2.85 - gaaVal) * 0.85;
+    return round2(w * 2.5 + sho * 3.0 + sv / 25 + svPctImpact + gaaImpact);
+  }
+
+  const g = Number(pg.g) || 0;
+  const a = Number(pg.a) || 0;
+  const ppp = Number(pg.ppp) || 0;
+  const sog = Number(pg.sog) || 0;
+  const hit = Number(pg.hit) || 0;
+  const blk = Number(pg.blk) || 0;
+  const pm = Number.isFinite(Number(pg.pm)) ? Number(pg.pm) : 0;
+  if (g + a + ppp + sog + hit + blk <= 0 && pm === 0) return null;
+
+  return round2(
+    g / 0.3 +
+      a / 0.5 +
+      ppp / 0.3 +
+      sog / 2.8 +
+      hit / 2.2 +
+      blk / 1.5 +
+      pm * 0.75
+  );
+}
+
 // Derive per-player recent-form entries (`recentValue`, `baselineValue`,
 // `recentMinutes`, `baselineMinutes`, `seasonGp`, `recentGp`) from Yahoo live
 // season + recent-window stats (plus optional preseason baseline per-game stats).
 export function deriveRecentFormFromYahooStats(
   yahooRosterStats,
-  { baselinePerGameByKey = null, baselinePerGameByName = null } = {}
+  { sport = null, baselinePerGameByKey = null, baselinePerGameByName = null } = {}
 ) {
   if (!yahooRosterStats || typeof yahooRosterStats !== 'object') return {};
   const seasonBucket = yahooRosterStats.season || null;
   const recentBucket = yahooRosterStats.recent || null;
   if (!seasonBucket && !recentBucket) return {};
+
+  const resolvedSport = String(sport || yahooRosterStats.sport || 'nba').toLowerCase();
+  const indexFn = resolvedSport === 'nhl' ? nhlPerGameIndex : nbaNineCatPerGameIndex;
+  const lowMinThreshold = resolvedSport === 'nhl' ? 14 : 24;
+  const starterMinBaseline = resolvedSport === 'nhl' ? 18 : 28;
 
   const out = {};
   const keys = new Set([
@@ -360,9 +508,9 @@ export function deriveRecentFormFromYahooStats(
       (nk && baselinePerGameByName && baselinePerGameByName[nk]) ||
       null;
 
-    const baseVal = basePg ? nbaNineCatPerGameIndex(basePg) : null;
-    const seasonVal = sRow?.gp >= 3 ? nbaNineCatPerGameIndex(sRow.perGameStats) : null;
-    const recentVal = rRow?.gp >= 2 ? nbaNineCatPerGameIndex(rRow.perGameStats) : null;
+    const baseVal = basePg ? indexFn(basePg) : null;
+    const seasonVal = sRow?.gp >= 3 ? indexFn(sRow.perGameStats) : null;
+    const recentVal = rRow?.gp >= 2 ? indexFn(rRow.perGameStats) : null;
 
     // Compare recent window against the higher-confidence baseline (blend of
     // preseason + season when both exist, or whichever is available).
@@ -374,14 +522,14 @@ export function deriveRecentFormFromYahooStats(
     const effectiveRecentValue = recentVal ?? (seasonVal != null && baseVal != null ? seasonVal : null);
 
     const recentMinutes = rRow?.mpg ?? sRow?.mpg ?? null;
-    // Use season MPG when healthy sample exists; if a player just returned from
-    // injury (low season GP <= 8 and low MPG < 24), compare against normal starter
-    // baseline (28 mpg) so minutes restrictions register as ramp-up.
+    // Use season MPG/TOI when healthy sample exists; if a player just returned from
+    // injury (low season GP <= 8 and low minutes), compare against normal starter
+    // baseline so minutes restrictions register as ramp-up.
     const lowSampleReturn = sRow?.gp > 0 && sRow.gp <= 8;
     const baselineMinutes =
       sRow?.mpg != null && !lowSampleReturn
         ? sRow.mpg
-        : (lowSampleReturn && recentMinutes != null && recentMinutes < 24 ? 28 : null);
+        : (lowSampleReturn && recentMinutes != null && recentMinutes < lowMinThreshold ? starterMinBaseline : null);
 
     if (effectiveRecentValue == null && recentMinutes == null) continue;
 

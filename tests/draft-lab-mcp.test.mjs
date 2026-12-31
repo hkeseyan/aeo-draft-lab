@@ -118,10 +118,11 @@ res = await handleDraftLabMcp(rpc("initialize"), env, new URL(origin + "/mcp"), 
 assert.equal(res.status, 200);
 const initRes = (await res.json()).result;
 assert.ok(initRes.capabilities.tools);
-assert.equal(initRes.serverInfo.version, "1.4.0");
+assert.equal(initRes.serverInfo.version, "1.5.0");
 assert.match(initRes.instructions, /start-worthiness/i);
 assert.match(initRes.instructions, /guillotine FAAB history/i);
 assert.match(initRes.instructions, /Ranker valuation calibration/i);
+assert.match(initRes.instructions, /saved player opinions/i);
 assert.match(initRes.instructions, /claim-queue validation/i);
 res = await handleDraftLabMcp(rpc("tools/list"), env, new URL(origin + "/mcp"), deps);
 const listed = (await res.json()).result.tools;
@@ -271,6 +272,29 @@ const extDeps = {
     evaluations: [{ name: "Nikola Jokic", verdict: "START", score: 94 }],
     provenance: { readOnly: true, leagueId: slug, source: "kv:roto_worthiness", generatedAt: 1700000000000 },
   }),
+  getPlayerOpinions: async (opts, subject) => ({
+    sport: opts.sport,
+    count: 1,
+    updatedAt: 1700000000000,
+    opinions: [
+      {
+        player: "Malik Willis",
+        sport: opts.sport,
+        scope: opts.scope || "dynasty",
+        stance: opts.stance || "target",
+        reasoning: "Rushing upside.",
+        excluded: opts.stance === "exclude",
+      },
+    ],
+    filters: { scope: opts.scope || null, stance: opts.stance || null, player: opts.player || null },
+    subject,
+    provenance: {
+      readOnly: true,
+      source: "kv:playerOpinions",
+      generatedAt: 1700000000000,
+      note: "Opinions are timestamped reviewable hypotheses, never immutable filters.",
+    },
+  }),
 };
 const extParams = new URLSearchParams(params);
 extParams.set("scope", "coverage:read analysis:read");
@@ -307,6 +331,7 @@ assert.deepEqual((await res.json()).result.tools.map(t => t.name),
     "get_guillotine_history",
     "get_ranker_calibration",
     "get_roto_start_worthiness",
+    "get_player_opinions",
     "validate_claim_queue"
   ]);
 // Cannot call trades tool with only coverage:read + analysis:read.
@@ -319,6 +344,7 @@ for (const blockedTool of [
   { name: "get_guillotine_history", arguments: { league: "guillotine-2025" } },
   { name: "get_ranker_calibration", arguments: { sport: "nfl" } },
   { name: "get_roto_start_worthiness", arguments: { league: "game-of-zones-2026" } },
+  { name: "get_player_opinions", arguments: { sport: "nfl" } },
   { name: "validate_claim_queue", arguments: { claims: [{ addPlayer: "Player A", dropPlayer: "Player B" }] } }
 ]) {
   res = await handleDraftLabMcp(rpc("tools/call", blockedTool, 620), env, new URL(origin + "/mcp"), extDeps);
@@ -391,6 +417,31 @@ assert.equal(worthOut.evaluations[0].verdict, "START");
 assert.equal(worthOut.provenance.source, "kv:roto_worthiness");
 for (const badWorth of [{}, { league: "" }, { league: "BAD SLUG!" }, { league: 123 }]) {
   res = await handleDraftLabMcp(extRpc("tools/call", { name: "get_roto_start_worthiness", arguments: badWorth }, 666), env, new URL(origin + "/mcp"), extDeps);
+  assert.equal((await res.json()).error.code, -32602);
+}
+
+// New analysis:read tool 5: get_player_opinions
+res = await handleDraftLabMcp(extRpc("tools/call", {
+  name: "get_player_opinions",
+  arguments: { scope: "dynasty", stance: "target", player: "Malik" }
+}, 667), env, new URL(origin + "/mcp"), extDeps);
+const opOut = (await res.json()).result.structuredContent;
+assert.equal(opOut.sport, "nfl", "get_player_opinions defaults sport to nfl");
+assert.equal(opOut.subject, "owner-id");
+assert.equal(opOut.filters.scope, "dynasty");
+assert.equal(opOut.filters.stance, "target");
+assert.equal(opOut.filters.player, "Malik");
+assert.equal(opOut.provenance.readOnly, true);
+assert.equal(opOut.provenance.source, "kv:playerOpinions");
+assert.match(opOut.provenance.note, /reviewable hypotheses/i);
+for (const badOp of [
+  { sport: "soccer" },
+  { scope: "bestball" },
+  { stance: "love" },
+  { player: 123 },
+  { player: "x".repeat(81) }
+]) {
+  res = await handleDraftLabMcp(extRpc("tools/call", { name: "get_player_opinions", arguments: badOp }, 668), env, new URL(origin + "/mcp"), extDeps);
   assert.equal((await res.json()).error.code, -32602);
 }
 
@@ -512,8 +563,9 @@ const claudeRpc = new Request(origin + "/mcp", {
   body: JSON.stringify({ jsonrpc: "2.0", method: "tools/list", id: 70 })
 });
 const claudeTools = (await (await handleDraftLabMcp(claudeRpc, env, new URL(origin + "/mcp"), extDeps)).json()).result.tools;
-assert.equal(claudeTools.length, 13, "default multi-client consent grants all 13 read-only tools");
+assert.equal(claudeTools.length, 14, "default multi-client consent grants all 14 read-only tools");
 assert.ok(claudeTools.some(t => t.name === "get_roto_start_worthiness"));
+assert.ok(claudeTools.some(t => t.name === "get_player_opinions"));
 
 // Loopback registration (Antigravity / local desktop MCP) & Gemini trusted host metadata document work too.
 const localReg = await invoke("/oauth/register", {
@@ -705,6 +757,95 @@ assert.equal(evilGoogleUserContent.status, 400, "arbitrary googleusercontent.com
   assert.equal(wWorth.provenance.leagueId, "goz-roto");
   assert.equal(wWorth.provenance.source, "kv:roto_worthiness");
   assert.equal(typeof wWorth.provenance.generatedAt, "number");
+
+  // Worker integration for get_player_opinions: empty sport + filtered seeded opinions.
+  wRes = await callWorkerMcp("get_player_opinions", { sport: "nhl" }, 98);
+  wJson = await wRes.json();
+  assert.equal(wJson.result.isError, undefined);
+  assert.equal(wJson.result.structuredContent.sport, "nhl");
+  assert.equal(wJson.result.structuredContent.count, 0);
+  assert.equal(wJson.result.structuredContent.updatedAt, null);
+  assert.deepEqual(wJson.result.structuredContent.opinions, []);
+  assert.equal(wJson.result.structuredContent.provenance.readOnly, true);
+  assert.equal(wJson.result.structuredContent.provenance.source, "kv:playerOpinions");
+  assert.match(wJson.result.structuredContent.provenance.note, /never immutable filters/i);
+
+  await wKv.put("playerOpinions:nba", JSON.stringify({
+    sport: "nba",
+    updatedAt: 1766900000000,
+    records: {
+      "nikola jokic::dynasty::contender": {
+        key: "nikola jokic::dynasty::contender",
+        player: "Nikola Jokić",
+        sport: "nba",
+        scope: "dynasty",
+        teamContext: "contender",
+        stance: "target",
+        confidence: "high",
+        reasoning: "Unrivaled 9-cat floor.",
+        excluded: false,
+        updatedAt: 1766900000000
+      },
+      "dejounte murray::dynasty::general": {
+        key: "dejounte murray::dynasty::general",
+        player: "Dejounte Murray",
+        sport: "nba",
+        scope: "dynasty",
+        teamContext: "general",
+        stance: "avoid",
+        confidence: "medium",
+        reasoning: "Wait-and-see post-injury efficiency ramp-up.",
+        excluded: false,
+        updatedAt: 1766850000000
+      },
+      "bench guard::redraft::general": {
+        key: "bench guard::redraft::general",
+        player: "Bench Guard",
+        sport: "nba",
+        scope: "redraft",
+        teamContext: "general",
+        stance: "exclude",
+        confidence: "low",
+        reasoning: "Low minutes unless injury opens a role.",
+        excluded: true,
+        updatedAt: 1766800000000
+      }
+    }
+  }));
+
+  // All NBA opinions sorted newest-first.
+  wRes = await callWorkerMcp("get_player_opinions", { sport: "nba" }, 99);
+  wJson = await wRes.json();
+  assert.equal(wJson.result.structuredContent.count, 3);
+  assert.equal(wJson.result.structuredContent.updatedAt, 1766900000000);
+  assert.deepEqual(
+    wJson.result.structuredContent.opinions.map(o => o.player),
+    ["Nikola Jokić", "Dejounte Murray", "Bench Guard"]
+  );
+
+  // Filter by scope.
+  wRes = await callWorkerMcp("get_player_opinions", { sport: "nba", scope: "dynasty" }, 100);
+  wJson = await wRes.json();
+  assert.equal(wJson.result.structuredContent.count, 2);
+
+  // Filter by stance.
+  wRes = await callWorkerMcp("get_player_opinions", { sport: "nba", stance: "exclude" }, 101);
+  wJson = await wRes.json();
+  assert.equal(wJson.result.structuredContent.count, 1);
+  assert.equal(wJson.result.structuredContent.opinions[0].player, "Bench Guard");
+  assert.equal(wJson.result.structuredContent.opinions[0].excluded, true);
+
+  // Case-insensitive + diacritic-friendly player substring filter.
+  wRes = await callWorkerMcp("get_player_opinions", { sport: "nba", player: "jokic" }, 102);
+  wJson = await wRes.json();
+  assert.equal(wJson.result.structuredContent.count, 1);
+  assert.equal(wJson.result.structuredContent.opinions[0].player, "Nikola Jokić");
+
+  // Combined scope + player filter returning 0 matches cleanly.
+  wRes = await callWorkerMcp("get_player_opinions", { sport: "nba", scope: "redraft", player: "murray" }, 103);
+  wJson = await wRes.json();
+  assert.equal(wJson.result.structuredContent.count, 0);
+  assert.deepEqual(wJson.result.structuredContent.opinions, []);
 }
 
 console.log("Draft Lab MCP OAuth, multi-client DCR (ChatGPT/Claude/Gemini/Antigravity), independent consent, read-only tool and security tests passed.");

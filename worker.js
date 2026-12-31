@@ -40,7 +40,7 @@ import './public/keeper-rules.js';
 import { PlayerPools, SportConfig, AuctionReview, CategoryGaps, RotoForecast, TradePartners, loadSportPool, buildServerRotoInput, projectServerRoto } from './roto-server.js';
 import { BRIEF_EMAIL_CONFIG_KEY, BRIEF_INDEX_KEY, MAX_SAVED_BRIEFINGS, briefContentHash, briefKey, briefingEmailHtml, buildDailyBriefing } from './daily-briefing.js';
 import { reconstructGuillotineMarket } from './guillotine-faab-history.js';
-import { detectOpinionTriggers, opinionsKey, upsertOpinion } from './player-opinions.js';
+import { detectOpinionTriggers, normPlayerKey, opinionsKey, upsertOpinion } from './player-opinions.js';
 import {
   COVERAGE_STATUS,
   DEFAULT_SETTINGS_REFRESH_MS,
@@ -3098,6 +3098,43 @@ var worker_default = {
               rosterSyncedAt: snapshot?.syncedAt || null,
               generatedAt: Date.now(),
               ...meta
+            }
+          };
+        },
+        getPlayerOpinions: async (opts = {}) => {
+          const sport = ["nfl", "nba", "nhl", "mlb"].includes(String(opts?.sport || "nfl").toLowerCase())
+            ? String(opts?.sport || "nfl").toLowerCase()
+            : "nfl";
+          const doc = (await env.MOCKS.get(opinionsKey(sport), { type: "json" })) || { sport, updatedAt: null, records: {} };
+          let opinions = Object.values(doc.records || {});
+          const scope = opts?.scope ? String(opts.scope).trim().toLowerCase() : "";
+          const stance = opts?.stance ? String(opts.stance).trim().toLowerCase() : "";
+          const playerQuery = opts?.player ? String(opts.player).trim().toLowerCase() : "";
+          const playerQueryNorm = playerQuery ? normPlayerKey(playerQuery) : "";
+          if (scope) {
+            opinions = opinions.filter((o) => String(o?.scope || "").toLowerCase() === scope);
+          }
+          if (stance) {
+            opinions = opinions.filter((o) => String(o?.stance || "").toLowerCase() === stance);
+          }
+          if (playerQuery) {
+            opinions = opinions.filter((o) => {
+              const raw = String(o?.player || "").toLowerCase();
+              if (raw.includes(playerQuery)) return true;
+              return playerQueryNorm ? normPlayerKey(o?.player).includes(playerQueryNorm) : false;
+            });
+          }
+          opinions.sort((a, b) => (Number(b?.updatedAt) || 0) - (Number(a?.updatedAt) || 0));
+          return {
+            sport,
+            count: opinions.length,
+            updatedAt: doc.updatedAt || null,
+            opinions,
+            provenance: {
+              readOnly: true,
+              source: "kv:playerOpinions",
+              generatedAt: Date.now(),
+              note: "Opinions are timestamped reviewable hypotheses, never immutable filters."
             }
           };
         }
