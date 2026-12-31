@@ -144,6 +144,19 @@ function laterSurplus(profile, name, pos, season, nextPrice, cost) {
   const rules = Rules.rulesFor(profile.id, profile.keeperRules, true);
   return Math.max(Number(profile.minBid) || 1, Math.round(nextPrice * step)) - (cost + rules.annualIncrease);
 }
+// The same for a snake league, in rounds saved. His round next season is priced
+// on the estimate's curve (worths, best first), aged a year, and turned back into
+// a round; keeping him again costs one round earlier. null when he can't be kept
+// a second time or his age isn't known.
+function laterRounds({ name, pos, season, next, keeper, rules, worths, teams, rounds }) {
+  const step = ageStep(name, pos, season), max = rules.maxKeeperSeasons;
+  if (step == null || !worths?.length || keeper.cost <= 1) return null;
+  if (max && keeper.yearsKept != null && keeper.yearsKept + 2 > max) return null;
+  const pick = Math.round((keeper.cost - next - 0.5) * teams);
+  const worth = worths[Math.max(0, Math.min(worths.length - 1, pick - 1))] * step;
+  const later = worths.filter((w) => w > worth).length + 1;
+  return keeper.cost - 1 - Math.min(rounds + 1, Math.ceil(later / teams));
+}
 const position = (pos) => String(pos || '').split(/[ ,/]+/)[0].toUpperCase();
 // {value, next, later} from next season's price; value is what bids and
 // verdicts use.
@@ -204,12 +217,13 @@ export async function keeperValuer({ kv, profile, advice, ranks, teamRosters, no
   }
   // A snake league is ordered by the early estimate too, ahead of pasted ranks,
   // and my own round calls beat it.
-  let calls = null, callsAt = '';
+  let calls = null, callsAt = '', worths = null;
   if (profile?.keeperCostType === 'round' && (profile.sport || 'nfl') === 'nfl') {
     const data = globalThis.NextSeasonPrices;
     const table = Rules.priceTable(data, Rules.estimateLeague(profile.superflex), new Date(now).toISOString().slice(0, 10));
     const names = table && estimatedOrder(profile, table);
     if (names) {
+      if ((profile.sport || 'nfl') === 'nfl') worths = Object.values(table).map((r) => (r[0] + r[1]) / 2).sort((a, b) => b - a);
       ranks = { names, updatedAt: data.asOf, source: `the early ${data.season} draft estimate` };
       const mine = await kv?.get(myPricesKey(profile.id), { type: 'json' });
       calls = mine?.prices || null;
@@ -241,10 +255,28 @@ export async function keeperValuer({ kv, profile, advice, ranks, teamRosters, no
   const price = (name, keeper, pos) => {
     if (!keeper?.canKeep || Rules.neverKept(rules, pos)) return parts(0, null);
     const next = value({ name, cost: keeper.cost });
-    return parts(next, auction && next != null ? laterSurplus(profile, name, position(pos), upcoming + 1, next + keeper.cost, keeper.cost) : null);
+    if (next == null) return parts(null, null);
+    return parts(next, auction
+      ? laterSurplus(profile, name, position(pos), upcoming + 1, next + keeper.cost, keeper.cost)
+      : laterRounds({ name, pos: position(pos), season: upcoming + 1, next, keeper, rules, worths, teams, rounds }));
   };
   return { from: { source: ranks.source + (Object.keys(calls || {}).length ? ', with your round calls' : ''), date: String(ranks.updatedAt || '').slice(0, 10) },
     parts: price, value: (name, keeper, pos) => price(name, keeper, pos).value };
+}
+
+// A player saving this much is worth keeping, where there is no keeper limit.
+const HOLD_FLOOR = { dollar: 3, round: 1 };
+// The players on my roster worth keeping, so waiver advice never offers them as
+// the drop: the best of them up to the league's keeper limit.
+export function keeperHolds(roster, advice, valuer) {
+  const floor = HOLD_FLOOR[advice.profile.keeperCostType === 'dollar' ? 'dollar' : 'round'];
+  const worth = (roster || []).flatMap((p) => {
+    const key = p.provider_player_id || p.player_key;
+    const keeper = playerId(key) && advice.player({ key, pos: p.pos });
+    const value = keeper?.canKeep ? valuer.value(p.name, keeper, p.pos) : null;
+    return value >= floor ? [{ name: p.name, value }] : [];
+  }).sort((a, b) => b.value - a.value);
+  return worth.slice(0, advice.profile.maxKeepers || worth.length).map((p) => p.name);
 }
 
 // Moves waiver bids (and, where there are none, the order) by what each pickup
@@ -260,7 +292,10 @@ export function weighKeepers(report, profile, mine) {
       if (p.keeper?.canKeep) p.reasons = [...(p.reasons || []), 'no next-season value: not weighed for keeper value'];
       continue;
     }
-    const after = [...mine.filter((m) => m.name !== p.suggestedDrop).map((m) => known(m.value)), known(p.keeper.value)];
+    // Where every possible drop is worth keeping, the cheapest of them is still
+    // what the pickup would cost.
+    const out = p.suggestedDrop || p.heldDrop;
+    const after = [...mine.filter((m) => m.name !== out).map((m) => known(m.value)), known(p.keeper.value)];
     p.keeperGain = Rules.best(after, max) - before;
     if (typeof p.recommendedBid !== 'number' || p.bidFixed || !p.keeperGain) continue;
     const bid = Math.max(0, Math.min(report.remainingBudget, p.recommendedBid + Rules.bidChange(p.keeperGain, auction, report.startingBudget)));

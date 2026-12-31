@@ -166,6 +166,9 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
 
 ## Entries
 
+- ✅ 2026-12-31 — **Two keeper follow-ups** (the user: "Build both fixes"): count
+  the season after for the AEO snake league, and never suggest a player worth
+  keeping as a waiver drop. See SPECS.md → "Next-season keeper value".
 - ✅ 2026-12-31 — **AEO: no one ever keeps a kicker or a defence** (the user). The app had still assumed some teams would. **Fixed** (see SPECS.md).
 - 🔧 2026-12-31 — **Build early 2027 round estimates for the snake league** ("Build round estimates"), for the user to correct. Same source as the auction price estimates. **Built the same day** (SPECS.md); 🔧 until the user has checked the rounds.
 - ✅ 2026-12-31 — **"Gone by end of" looks worse after the Re-read, and next season's "Goes" has head-scratchers** (the user).
