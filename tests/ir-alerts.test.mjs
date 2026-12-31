@@ -99,6 +99,25 @@ for (const [label, roster, available] of [
   assert.ok(notCheckedReason({ ...snapshot, roster: [{ name: 'A', roster_slot: '' }] }, readAt));
 }
 
+// Direct checks of the pure functions.
+{
+  const readAt = 1e12;
+  const mk = (roster, yahoo = { ok: true, syncedAt: readAt }) => ({ roster, available: [], coverage: { roster: 'yahoo' }, freshness: { roster: { current: true, source: 'yahoo' } }, sourceStatus: { yahoo } });
+  // Already open and now unverified: stays open, is not resolved.
+  const was = { playerKey: 'p.1', name: 'A', slot: 'IR', firstSeenAt: 5 };
+  const unverifiedSnap = mk([{ player_key: 'p.1', name: 'A', roster_slot: 'IR', injury_status: 'IR' }]);
+  const kept = nextIrState({ open: { 'p.1': was } }, { id: 'x' }, unverifiedSnap, readAt);
+  assert.equal(kept.result, 'stuck'); assert.deepEqual(kept.open['p.1'], was); assert.equal(kept.resolved.length, 0); assert.equal(kept.unverified.length, 1);
+  // Resolved history is capped at 20.
+  const old = Array.from({ length: 25 }, (_, i) => ({ playerKey: `old.${i}`, name: `Old ${i}` }));
+  const capped = nextIrState({ resolved: old }, { id: 'x' }, mk([{ player_key: 'p.2', name: 'B', roster_slot: 'BN' }]), readAt);
+  assert.equal(capped.resolved.length, 20);
+  // notCheckedReason: Yahoo off, and failed with no error text.
+  assert.match(notCheckedReason({ ...mk([]), sourceStatus: {} }, readAt), /turned off/);
+  assert.equal(notCheckedReason(mk([], { ok: false }), readAt), 'The Yahoo read failed.');
+}
+// playerAvailability is not exported from ir-alerts.js, so it is not tested.
+
 // Existing position output is unchanged; the new facts are separate.
 for (const [sport, pos] of [['nfl', 'WR/RB'], ['nhl', 'C/LW'], ['nba', 'C/LW']]) {
   const { world, run, kv } = setup({ sport });
