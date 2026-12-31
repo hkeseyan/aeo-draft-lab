@@ -227,6 +227,20 @@
   .ranker-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
   .ranker-actions button{min-height:54px;font-size:14px}
   .ranker-board{margin-top:12px}
+  .ranker-calibration{margin-top:12px}
+  .ranker-cal-details summary{cursor:pointer;display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--muted);font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.6px}
+  .ranker-cal-details summary .tag{text-transform:none;letter-spacing:0;font-weight:500}
+  .ranker-cal-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px;margin:8px 0 12px}
+  .ranker-cal-stat{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px}
+  .ranker-cal-stat .k{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.35px;margin-bottom:4px}
+  .ranker-cal-stat .v{font-size:14px;font-weight:700}
+  .cal-badge{display:inline-block;padding:2px 8px;border-radius:20px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.35px;border:1px solid var(--line);vertical-align:middle}
+  .cal-badge.high{background:rgba(34,197,94,.16);border-color:var(--accent2);color:#86efac}
+  .cal-badge.medium{background:rgba(79,140,255,.16);border-color:var(--accent);color:#a8c7ff}
+  .cal-badge.low{background:rgba(245,158,11,.15);border-color:var(--warn);color:#ffd98a}
+  .cal-badge.insufficient{background:rgba(147,161,189,.12);border-color:var(--line);color:var(--muted)}
+  .ranker-cal-list{display:grid;gap:8px;margin:6px 0 12px}
+  .ranker-cal-item{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:9px 11px;font-size:12px}
   @media(max-width:560px){
     header{padding:10px 12px;gap:8px} header h1{width:100%} nav{margin-left:0;overflow:auto;max-width:100%;padding-bottom:2px;flex-wrap:nowrap} nav button{white-space:nowrap;padding:7px 10px}
     main{padding:12px}.ranker-player{min-height:245px;padding:16px 78px 16px 16px}.ranker-headshot{width:56px;height:56px;right:10px;top:12px}.ranker-player .ranker-name{font-size:22px}.ranker-duel{gap:8px}.ranker-actions{gap:8px}
@@ -388,6 +402,17 @@
       <div class="card ranker-board">
         <div class="row"><h2 style="margin:0">Your board</h2><span class="muted small" id="rankerSummary"></span><button class="btn ghost" id="rankerUndo" type="button" style="margin-left:auto">Undo last</button></div>
         <div class="scroll"><table><thead><tr><th>#</th><th>Player</th><th>Rating</th><th>Choices</th></tr></thead><tbody id="rankerBoard"></tbody></table></div>
+      </div>
+      <div class="card ranker-calibration">
+        <details class="ranker-cal-details" id="rankerCalibrateDetails" open>
+          <summary><span>Valuation calibration (read-only)</span><span class="tag">Advisory only · never mutates defaults</span></summary>
+          <p class="small muted" style="margin:8px 0">Compares your saved Player Ranker choices against the Valuation Engine&rsquo;s default 50% / 30% / 20% V/E/P weights for the currently selected scenario filters. Strictly read-only &mdash; default weights and overrides are never modified.</p>
+          <div class="row" style="margin-bottom:10px">
+            <button class="btn ghost" id="rankerCalibrateBtn" type="button">Run calibration</button>
+            <span class="small muted" id="rankerCalibrateStatus">Select scenario filters above and click Run calibration.</span>
+          </div>
+          <div id="rankerCalibrateResults"></div>
+        </details>
       </div>
     </div>
   </section>
@@ -8488,10 +8513,91 @@ async function undoRanker(){
   catch(e){status.textContent='Removed locally; cloud history may still contain it.';}
   RANKER_EVENTS.pop();rankerSaveFallback();RANKER_MATCHUP=null;renderRanker();
 }
+function renderRankerCalibration(d){
+  const out=el('rankerCalibrateResults');if(!out)return;
+  const esc=faabEsc;
+  const confRaw=String(d?.confidence||'insufficient').toLowerCase();
+  const conf=['insufficient','low','medium','high'].includes(confRaw)?confRaw:'insufficient';
+  const pct=w=>`${((Number(w)||0)*100).toFixed(1)}%`;
+  const prior=d?.priorWeights||{volume:0.5,efficiency:0.3,profile:0.2};
+  const sug=d?.suggestedWeights||prior;
+  const pairCount=Number(d?.pairCount)||0;
+  const totalComp=Number(d?.totalComparisons)||0;
+  const totalStored=Number(d?.totalStoredComparisons)||0;
+  const agreeBefore=d?.agreementBeforePct!=null?Number(d.agreementBeforePct):null;
+  const agreeAfter=d?.agreementAfterPct!=null?Number(d.agreementAfterPct):null;
+  let agreeHtml='—';
+  let agreeSub='Needs feature-matched pairs';
+  if(agreeBefore!=null&&agreeAfter!=null){
+    const delta=agreeAfter-agreeBefore;
+    const sign=delta>=0?'+':'';
+    agreeHtml=`${agreeBefore.toFixed(1)}% &rarr; ${agreeAfter.toFixed(1)}%`;
+    agreeSub=`Delta: ${sign}${delta.toFixed(1)} pp`;
+  }
+  const disagreements=Array.isArray(d?.biggestDisagreements)?d.biggestDisagreements.slice(0,5):[];
+  const disHtml=disagreements.length
+    ? `<div class="ranker-cal-list">${disagreements.map(item=>{
+        const wName=esc(item?.winner?.name||'Winner');
+        const lName=esc(item?.loser?.name||'Loser');
+        const badge=item?.resolvedByCalibration?' <span class="cal-badge high">Resolved</span>':'';
+        return `<div class="ranker-cal-item"><div><strong>${wName}</strong> over <strong>${lName}</strong>${badge}</div><div class="small muted" style="margin-top:3px">${esc(item?.explanation||'')}</div></div>`;
+      }).join('')}</div>`
+    : `<p class="small muted" style="margin:4px 0 10px">${pairCount?'No model disagreements in this filtered slice.':'No feature-matched pairs yet for this filter slice.'}</p>`;
+
+  const hintEntries=Object.entries(d?.windowAdjustHints||{});
+  const hintsHtml=hintEntries.length
+    ? `<div class="ranker-cal-list">${hintEntries.map(([win,h])=>{
+        const yb=h?.youthBoost||{};
+        const vd=h?.veteranDiscount||{};
+        const fmtMult=v=>v==null?'—':`${Number(v).toFixed(2)}×`;
+        const ybText=`youthBoost: default ${fmtMult(yb.defaultValue)} &rarr; suggested ${fmtMult(yb.suggestedValue)} (${esc(yb.confidence||'insufficient')}, ${Number(yb.taggedPairCount)||0} tagged pairs)`;
+        const vdText=`veteranDiscount: default ${fmtMult(vd.defaultValue)} &rarr; suggested ${fmtMult(vd.suggestedValue)} (${esc(vd.confidence||'insufficient')}, ${Number(vd.taggedPairCount)||0} tagged pairs)`;
+        return `<div class="ranker-cal-item"><div><strong>${esc(win)}</strong> <span class="small muted">(${Number(h?.totalWindowEvents)||0} comparison${Number(h?.totalWindowEvents)===1?'':'s'})</span></div><div class="small muted" style="margin-top:3px">${ybText}</div><div class="small muted">${vdText}</div></div>`;
+      }).join('')}</div>`
+    : `<p class="small muted" style="margin:4px 0 0">No tagged competitive-window comparisons in this slice yet.</p>`;
+
+  out.innerHTML=
+    `<div class="ranker-cal-grid">`+
+      `<div class="ranker-cal-stat"><div class="k">Matched pairs &amp; confidence</div><div class="v">${pairCount} <span class="cal-badge ${esc(conf)}">${esc(conf)}</span></div><div class="small muted">${totalComp} filtered · ${totalStored} total saved</div></div>`+
+      `<div class="ranker-cal-stat"><div class="k">Inferred V / E / P weights</div><div class="v">${esc(pct(sug.volume))} / ${esc(pct(sug.efficiency))} / ${esc(pct(sug.profile))}</div><div class="small muted">Default: ${Math.round((prior.volume??0.5)*100)}% / ${Math.round((prior.efficiency??0.3)*100)}% / ${Math.round((prior.profile??0.2)*100)}%</div></div>`+
+      `<div class="ranker-cal-stat"><div class="k">Pairwise agreement</div><div class="v">${agreeHtml}</div><div class="small muted">${esc(agreeSub)}</div></div>`+
+    `</div>`+
+    `<div class="small" style="font-weight:700;margin-top:4px">Biggest model disagreements (up to 5)</div>${disHtml}`+
+    `<div class="small" style="font-weight:700;margin-top:4px">Advisory Layer C window hints <span class="muted" style="font-weight:400">(read-only — never mutates defaults)</span></div>${hintsHtml}`;
+}
+async function runRankerCalibration(){
+  const btn=el('rankerCalibrateBtn'),status=el('rankerCalibrateStatus'),out=el('rankerCalibrateResults');
+  if(!btn||!status)return;
+  const s=rankerSettings();
+  const qs=new URLSearchParams({
+    sport:RANKER_SPORT,
+    format:el('rankerFormat')?.value||'generic',
+    window:el('rankerWindow')?.value||'neutral',
+    decision:el('rankerDecision')?.value||'overall',
+    timeframe:el('rankerTimeframe')?.value||'season',
+    superflex:s.superflex?'true':'false',
+    tePremium:s.tePremium?'true':'false'
+  });
+  btn.disabled=true;
+  status.textContent='Running read-only calibration…';
+  try{
+    const r=await fetch('/api/valuation/calibrate-ranker?'+qs.toString(),{headers:tokenHdr()});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(d.error||'HTTP '+r.status);
+    renderRankerCalibration(d);
+    status.textContent=`Read-only report ready (${Number(d.pairCount)||0} matched pair${Number(d.pairCount)===1?'':'s'} · ${String(d.confidence||'insufficient')} confidence). Defaults unchanged.`;
+  }catch(e){
+    status.textContent='⚠ Could not run calibration: '+(e?.message||'request failed');
+    if(out)out.innerHTML='';
+  }finally{
+    btn.disabled=false;
+  }
+}
 function wireRanker(){
   const left=el('rankerLeft'),right=el('rankerRight');if(!left||!right)return;
   el('rankerSuperflex').onchange=()=>rankerSavePreferences();el('rankerTePremium').onchange=()=>rankerSavePreferences();
   el('rankerChooseLeft').onclick=()=>rankerChoose('left');el('rankerChooseRight').onclick=()=>rankerChoose('right');
+  const calBtn=el('rankerCalibrateBtn');if(calBtn)calBtn.onclick=runRankerCalibration;
   const tap=(card,side)=>{if(card.dataset.swiped==='1'||card.dataset.suppressClick==='1'){card.dataset.swiped='';card.dataset.suppressClick='';return;}rankerChoose(side);};
   left.onclick=()=>tap(left,'left');right.onclick=()=>tap(right,'right');el('rankerSkip').onclick=()=>{RANKER_MATCHUP=null;nextRankerMatchup();renderRanker();};el('rankerUndo').onclick=undoRanker;
   // Outward swipes are intentional selection gestures: left card to the left,

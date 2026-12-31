@@ -1015,6 +1015,57 @@ ok &= check('ranker persists a comparison event with scenario context', () => JS
 ok &= check('ranker derives a one-dimensional board', () => w.document.querySelectorAll('#rankerBoard tr').length, v => v >= 2);
 await ev('undoRanker()');
 ok &= check('ranker can undo its latest comparison', () => ev('RANKER_EVENTS.length'), 0);
+{
+  const prevFetch = w.fetch;
+  let calUrl = '';
+  w.fetch = async (url, opts) => {
+    const u = String(url);
+    if (u.startsWith('/api/valuation/calibrate-ranker')) {
+      calUrl = u;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          pairCount: 16,
+          totalComparisons: 18,
+          totalStoredComparisons: 25,
+          confidence: 'medium',
+          priorWeights: { volume: 0.5, efficiency: 0.3, profile: 0.2 },
+          suggestedWeights: { volume: 0.56, efficiency: 0.27, profile: 0.17 },
+          agreementBeforePct: 68.8,
+          agreementAfterPct: 81.3,
+          biggestDisagreements: [
+            {
+              winner: { name: 'Rookie <WR>' },
+              loser: { name: 'Vet WR' },
+              resolvedByCalibration: true,
+              explanation: 'Chose Rookie <WR> over Vet WR due to youth upside.'
+            }
+          ],
+          windowAdjustHints: {
+            rebuilding: {
+              totalWindowEvents: 8,
+              youthBoost: { defaultValue: 1.15, suggestedValue: 1.21, confidence: 'medium', taggedPairCount: 6 },
+              veteranDiscount: { defaultValue: 0.85, suggestedValue: 0.82, confidence: 'low', taggedPairCount: 4 }
+            }
+          }
+        })
+      };
+    }
+    return prevFetch(url, opts);
+  };
+  await ev('runRankerCalibration()');
+  w.fetch = prevFetch;
+  const calText = w.document.getElementById('rankerCalibrateResults').textContent;
+  const calHtml = w.document.getElementById('rankerCalibrateResults').innerHTML;
+  ok &= check('ranker calibration passes active scenario filters', () => calUrl, u =>
+    u.includes('sport=nfl') && u.includes('format=dynasty') && u.includes('window=rebuilding') &&
+    u.includes('decision=trade') && u.includes('timeframe=long_term') && u.includes('superflex=true') && u.includes('tePremium=true'));
+  ok &= check('ranker calibration renders weights, agreement, disagreements, and Layer C hints safely', () =>
+    calText.includes('16') && calText.includes('medium') && calText.includes('56.0% / 27.0% / 17.0%') &&
+    calText.includes('50% / 30% / 20%') && calText.includes('68.8%') && calText.includes('81.3%') &&
+    calText.includes('Rookie <WR>') && calHtml.includes('Rookie &lt;WR&gt;') && calText.includes('rebuilding') && calText.includes('1.21×'), true);
+}
 ok &= check('no errors after all the switching', () => errors.slice(0, 3).join(' | '), v => v === '');
 
 ev(`renderScheduleWaiverReport({planner:'schedule',plannerVersion:2,sport:'nhl',window:{start:'2026-10-12',end:'2026-10-18'},lineupPeriod:'daily',scheduleSource:'fixture',rosterDays:[{date:'2026-10-12',started:1,assignments:[{slot:'RW',player:'Josh Doan'}],benched:[],openSlots:['C']}],rosterOpportunity:[{name:'Josh Doan',pos:'RW/LW',dropClass:'replaceable',scheduledDates:['2026-10-12','2026-10-13'],scheduledGames:2,usableGames:1,usableDates:['2026-10-12'],contingentDates:['2026-10-13'],contingentGames:1,contingentCredit:0.1,firstUsableDate:'2026-10-12',lastUsableDate:'2026-10-12'}],dropCandidates:[],recommendations:[{name:'Sidney Crosby',pos:'C',team:'PIT',lane:'core_add',targetClass:'core_add',scheduledGames:0,usableGames:0,usableDates:[],netGames:null,dropResolved:false,reasons:['Long-term priority'],claimAction:'pass'},{name:'Igor Shesterkin',pos:'G',team:'NYR',lane:'excluded',targetClass:'streamer',scheduledGames:3,usableGames:0,usableDates:[],netGames:null,reasons:['Season-ending absence'],claimAction:'pass',injurySource:'https://www.nhl.com/news/new-york-rangers-goalie-igor-shesterkin-out-for-season'}]})`);

@@ -3,6 +3,9 @@
 // and never contain Yahoo credentials. Supports ChatGPT, Claude, Gemini, and
 // localhost desktop MCP clients (e.g. Antigravity) via RFC 7591 dynamic client
 // registration restricted to an explicit allowlist of trusted callback hosts.
+import { validateClaimQueue, effectiveUsableDates } from "./claim-queue.js";
+import { RANKER_FORMATS, RANKER_WINDOWS, RANKER_DECISIONS, RANKER_TIMEFRAMES } from "./ranker-calibration.js";
+
 const CLIENT = "https://chatgpt.com/oauth/client.json";
 const REDIRECT = "https://chatgpt.com/connector_platform_oauth_redirect";
 const STATIC_CLIENTS = new Map([
@@ -249,7 +252,7 @@ async function oauthAuthorize(req, env, kv, origin, deps) {
       scopeAllowed(params.scope, SCOPE) ? "pending Yahoo fantasy trade offers" : "",
       scopeAllowed(params.scope, ROSTER_SCOPE) ? "Yahoo NHL rosters, scoring settings and available players" : "",
       scopeAllowed(params.scope, COVERAGE_SCOPE) ? "in-season coverage status and 5-minute briefings" : "",
-      scopeAllowed(params.scope, ANALYSIS_SCOPE) ? "league snapshots, category gaps, trade partners and auction reviews" : ""
+      scopeAllowed(params.scope, ANALYSIS_SCOPE) ? "league snapshots, category gaps, trade partners, auction reviews, guillotine FAAB history, Ranker calibration and claim-queue validation" : ""
     ].filter(Boolean).join(", ");
     const clientLabel = escapeHtml(params.clientName || "MCP client");
     const redirectOrigin = new URL(params.redirectUri).origin;
@@ -343,8 +346,55 @@ const TOOLS = [
       league: { type: "string", description: "Draft Lab league slug." },
       topN: { type: "integer", minimum: 1, maximum: 20, description: "Max bargains/overpays; defaults to 5." }
     }, required: ["league"], additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
+  { name: "get_guillotine_history", description: "Reconstruct guillotine FAAB historical market liquidity, surviving team counts, eliminated dead budget, and contextualized bids from archived Yahoo transactions. Read only.",
+    inputSchema: { type: "object", properties: {
+      league: { type: "string", description: "Draft Lab league slug." },
+      season: { type: "string", description: "Optional 4-digit season year (YYYY) for a prior archived season." },
+      startingBudget: { type: "integer", minimum: 1, maximum: 100000, description: "Optional starting FAAB budget per team." },
+      teams: { type: "integer", minimum: 2, maximum: 32, description: "Optional initial team count." }
+    }, required: ["league"], additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
+  { name: "get_ranker_calibration", description: "Run read-only empirical Valuation Engine calibration from saved Player Ranker comparisons (inferred V/E/P weights, pairwise agreement, Bradley-Terry ratings, biggest disagreements, and advisory Layer C window hints). Never mutates defaults.",
+    inputSchema: { type: "object", properties: {
+      sport: { type: "string", enum: ["nfl", "nba", "nhl", "mlb"], description: "Sport key; defaults to nfl." },
+      format: { type: "string", enum: ["all", ...RANKER_FORMATS], description: "Optional format filter." },
+      window: { type: "string", enum: ["all", ...RANKER_WINDOWS], description: "Optional competitive window filter." },
+      decision: { type: "string", enum: ["all", ...RANKER_DECISIONS], description: "Optional decision filter." },
+      timeframe: { type: "string", enum: ["all", ...RANKER_TIMEFRAMES], description: "Optional timeframe filter." },
+      superflex: { type: "boolean", description: "Optional Superflex filter." },
+      tePremium: { type: "boolean", description: "Optional TE Premium filter." }
+    }, additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
+  { name: "validate_claim_queue", description: "Validate an ordered waiver claim queue locally (groups shared-drop fallback alternatives into one acquisition, checks pickup caps, duplicate adds, and protected drops, and optionally filters scheduled game dates against clearDate/windowEnd). Read only.",
+    inputSchema: { type: "object", properties: {
+      claims: { type: "array", maxItems: 50, description: "Ordered waiver claims to validate (max 50).",
+        items: { type: "object", properties: {
+          priority: { type: "integer", minimum: 1 },
+          addPlayer: { type: "string" },
+          dropPlayer: { type: "string" },
+          bid: { type: "number", minimum: 0 }
+        }, required: ["addPlayer"], additionalProperties: false } },
+      remainingPickups: { type: "integer", minimum: 0, maximum: 50, description: "Optional remaining weekly acquisition cap (0..50)." },
+      protectedPlayers: { type: "array", maxItems: 100, items: { type: "string" }, description: "Optional list of protected player names (max 100)." },
+      hasEmptySlot: { type: "boolean", description: "Whether an open roster slot is available for claims without dropPlayer." },
+      scheduledDates: { type: "array", maxItems: 100, items: { type: "string" }, description: "Optional candidate scheduled game dates (YYYY-MM-DD)." },
+      clearDate: { type: "string", description: "Optional waiver clear/effective date (YYYY-MM-DD)." },
+      windowEnd: { type: "string", description: "Optional scoring window end date (YYYY-MM-DD)." }
+    }, required: ["claims"], additionalProperties: false },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } }
 ];
+const ANALYSIS_TOOLS = new Set([
+  "get_league_snapshot",
+  "get_category_gaps",
+  "get_trade_partners",
+  "get_auction_review",
+  "get_guillotine_history",
+  "get_ranker_calibration",
+  "validate_claim_queue"
+]);
+const RANKER_SPORTS = new Set(["nfl", "nba", "nhl", "mlb"]);
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 async function mcpPost(req, deps, access) {
   if (req.method === "GET") return response({ error: "SSE streaming not implemented; use POST" }, 405, { Allow: "POST" });
   if (req.method !== "POST") return response({ error: "method not allowed" }, 405, { Allow: "POST" });
@@ -357,7 +407,7 @@ async function mcpPost(req, deps, access) {
   const fail = (code, message) => response({ jsonrpc: "2.0", id: rpc.id, error: { code, message } });
   if (rpc.method === "initialize") {
     return send({ protocolVersion: "2025-11-25", capabilities: { tools: { listChanged: false } },
-      serverInfo: { name: "aeo-draft-lab", version: "1.2.0" }, instructions: "Read-only Yahoo fantasy trades, NHL rosters/waivers, in-season coverage/briefings, and roto/auction analysis tools. No roster or transaction writes are available." });
+      serverInfo: { name: "aeo-draft-lab", version: "1.3.0" }, instructions: "Read-only Yahoo fantasy trades, NHL rosters/waivers, in-season coverage/briefings, roto/auction analysis, guillotine FAAB history, Ranker valuation calibration, and claim-queue validation tools. No roster or transaction writes are available." });
   }
   if (rpc.method === "ping") return send({});
   if (rpc.method === "tools/list") return send({ tools: TOOLS.filter(t =>
@@ -365,7 +415,7 @@ async function mcpPost(req, deps, access) {
     (t.name === "get_pending_trades" && scopeAllowed(access.scope, SCOPE)) ||
     (t.name === "get_yahoo_hockey_snapshot" && scopeAllowed(access.scope, ROSTER_SCOPE)) ||
     ((t.name === "get_coverage_summary" || t.name === "get_daily_briefing") && scopeAllowed(access.scope, COVERAGE_SCOPE)) ||
-    ((t.name === "get_league_snapshot" || t.name === "get_category_gaps" || t.name === "get_trade_partners" || t.name === "get_auction_review") && scopeAllowed(access.scope, ANALYSIS_SCOPE))) });
+    (ANALYSIS_TOOLS.has(t.name) && scopeAllowed(access.scope, ANALYSIS_SCOPE))) });
   if (rpc.method !== "tools/call") return fail(-32601, "Method not found");
   const toolName = rpc.params?.name;
   const args = rpc.params?.arguments || {};
@@ -411,6 +461,50 @@ async function mcpPost(req, deps, access) {
       const topN = args.topN == null ? 5 : args.topN;
       if (!Number.isInteger(topN) || topN < 1 || topN > 20) return fail(-32602, "Invalid topN");
       data = await deps.getAuctionReview(args.league, topN, access.subject);
+    } else if (toolName === "get_guillotine_history" && scopeAllowed(access.scope, ANALYSIS_SCOPE)) {
+      if (typeof args.league !== "string" || !/^[a-z0-9-]{1,40}$/.test(args.league)) return fail(-32602, "A valid league slug is required");
+      if (args.season != null && (typeof args.season !== "string" || !/^\d{4}$/.test(args.season))) return fail(-32602, "Invalid season (expected YYYY)");
+      if (args.startingBudget != null && (!Number.isInteger(args.startingBudget) || args.startingBudget < 1 || args.startingBudget > 100000)) return fail(-32602, "Invalid startingBudget");
+      if (args.teams != null && (!Number.isInteger(args.teams) || args.teams < 2 || args.teams > 32)) return fail(-32602, "Invalid teams");
+      data = await deps.getGuillotineHistory(args.league, {
+        ...(args.season != null ? { season: args.season } : {}),
+        ...(args.startingBudget != null ? { startingBudget: args.startingBudget } : {}),
+        ...(args.teams != null ? { teams: args.teams } : {})
+      }, access.subject);
+    } else if (toolName === "get_ranker_calibration" && scopeAllowed(access.scope, ANALYSIS_SCOPE)) {
+      const sport = args.sport == null ? "nfl" : args.sport;
+      if (typeof sport !== "string" || !RANKER_SPORTS.has(sport)) return fail(-32602, "Invalid sport");
+      if (args.format != null && (typeof args.format !== "string" || (args.format !== "all" && !RANKER_FORMATS.includes(args.format)))) return fail(-32602, "Invalid format");
+      if (args.window != null && (typeof args.window !== "string" || (args.window !== "all" && !RANKER_WINDOWS.includes(args.window)))) return fail(-32602, "Invalid window");
+      if (args.decision != null && (typeof args.decision !== "string" || (args.decision !== "all" && !RANKER_DECISIONS.includes(args.decision)))) return fail(-32602, "Invalid decision");
+      if (args.timeframe != null && (typeof args.timeframe !== "string" || (args.timeframe !== "all" && !RANKER_TIMEFRAMES.includes(args.timeframe)))) return fail(-32602, "Invalid timeframe");
+      if (args.superflex != null && typeof args.superflex !== "boolean") return fail(-32602, "Invalid superflex");
+      if (args.tePremium != null && typeof args.tePremium !== "boolean") return fail(-32602, "Invalid tePremium");
+      data = await deps.getRankerCalibration({ ...args, sport }, access.subject);
+    } else if (toolName === "validate_claim_queue" && scopeAllowed(access.scope, ANALYSIS_SCOPE)) {
+      if (!Array.isArray(args.claims) || args.claims.length > 50) return fail(-32602, "claims must be an array of at most 50 items");
+      for (const c of args.claims) {
+        if (!c || typeof c !== "object" || Array.isArray(c)) return fail(-32602, "Each claim must be an object");
+        if (typeof c.addPlayer !== "string") return fail(-32602, "Each claim requires a string addPlayer");
+        if (c.dropPlayer != null && typeof c.dropPlayer !== "string") return fail(-32602, "Invalid dropPlayer");
+        if (c.priority != null && (!Number.isInteger(c.priority) || c.priority < 1)) return fail(-32602, "Invalid claim priority");
+        if (c.bid != null && (typeof c.bid !== "number" || !Number.isFinite(c.bid) || c.bid < 0)) return fail(-32602, "Invalid claim bid");
+      }
+      if (args.remainingPickups != null && (!Number.isInteger(args.remainingPickups) || args.remainingPickups < 0 || args.remainingPickups > 50)) return fail(-32602, "Invalid remainingPickups");
+      if (args.protectedPlayers != null && (!Array.isArray(args.protectedPlayers) || args.protectedPlayers.length > 100 || args.protectedPlayers.some(p => typeof p !== "string"))) return fail(-32602, "Invalid protectedPlayers");
+      if (args.hasEmptySlot != null && typeof args.hasEmptySlot !== "boolean") return fail(-32602, "Invalid hasEmptySlot");
+      if (args.scheduledDates != null && (!Array.isArray(args.scheduledDates) || args.scheduledDates.length > 100 || args.scheduledDates.some(d => typeof d !== "string" || !ISO_DATE_RE.test(d)))) return fail(-32602, "Invalid scheduledDates");
+      if (args.clearDate != null && (typeof args.clearDate !== "string" || !ISO_DATE_RE.test(args.clearDate))) return fail(-32602, "Invalid clearDate");
+      if (args.windowEnd != null && (typeof args.windowEnd !== "string" || !ISO_DATE_RE.test(args.windowEnd))) return fail(-32602, "Invalid windowEnd");
+      const validation = validateClaimQueue(args.claims, {
+        ...(args.remainingPickups != null ? { remainingPickups: args.remainingPickups } : {}),
+        ...(args.protectedPlayers != null ? { protectedPlayers: args.protectedPlayers } : {}),
+        ...(args.hasEmptySlot != null ? { hasEmptySlot: args.hasEmptySlot } : {})
+      });
+      data = {
+        validation,
+        ...(args.scheduledDates != null ? { usableDates: effectiveUsableDates(args.scheduledDates, args.clearDate || null, args.windowEnd || null) } : {})
+      };
     } else return fail(-32602, "Unknown or unauthorized tool");
     return send({ content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data });
   } catch (err) {
