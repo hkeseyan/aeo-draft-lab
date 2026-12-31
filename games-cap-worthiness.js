@@ -14,6 +14,11 @@ import {
   loadSportPool,
 } from './roto-server.js';
 import { normPlayerKey } from './player-opinions.js';
+import {
+  blendLivePerGameStats,
+  deriveRecentFormFromYahooStats,
+  lookupYahooStatRow,
+} from './yahoo-player-stats.js';
 
 const EPS = 1e-9;
 const RESERVE_SLOT_RE = /^(IR|IL|LTIR|NA|TAXI)\+?$/i;
@@ -137,6 +142,28 @@ function buildContestedCategories(rotoCurrent, categories, teamId = null) {
       weight: (prev?.weight || 0) + 1,
       opportunity: Boolean(prev?.opportunity),
       atRisk: true,
+      gapToAhead: g.gapToAhead,
+      cushionToBehind: g.cushionToBehind,
+    });
+  }
+  // Include any remaining ratio/negative category (FG%, FT%, TO, SV%, GAA) within
+  // <= 0.70 league SD of gaining or losing a standings point with partial weight
+  // (0.5): unlike counting stats, a bad-efficiency or high-turnover bench start
+  // actively hurts those categories even when 3+ counting races are tighter.
+  const catByKey = new Map(categories.map((c) => [c.key, c]));
+  for (const g of gapsResult.gaps || []) {
+    if (map.has(g.key)) continue;
+    const catDef = catByKey.get(g.key);
+    if (!catDef || (!catDef.ratio && !catDef.lowerBetter)) continue;
+    const nearOpp = g.normalizedGapToAhead != null && g.normalizedGapToAhead <= 0.7;
+    const nearRisk = g.normalizedCushionToBehind != null && g.normalizedCushionToBehind <= 0.7;
+    if (!nearOpp && !nearRisk) continue;
+    map.set(g.key, {
+      key: g.key,
+      label: g.label,
+      weight: nearOpp && nearRisk ? 0.75 : 0.5,
+      opportunity: nearOpp,
+      atRisk: nearRisk,
       gapToAhead: g.gapToAhead,
       cushionToBehind: g.cushionToBehind,
     });
@@ -447,6 +474,7 @@ export function evaluateRotoRosterWorthiness({
   schedulesByTeam = null,
   playerPool = null,
   recentFormByPlayer = null,
+  yahooRosterStats = null,
   opinionsDoc = null,
   now = Date.now(),
 } = {}) {
@@ -545,16 +573,48 @@ export function evaluateRotoRosterWorthiness({
     });
   }
 
+  // 0. If live Yahoo season/recent per-player stats are supplied, blend them via
+  // empirical-Bayes shrinkage into each matched player's perGameStats BEFORE
+  // CategoryFit runs, and derive live slump/ramp-up form signals automatically.
+  const baselinePerGameByKey = {};
+  const baselinePerGameByName = {};
+  if (yahooRosterStats && (yahooRosterStats.season || yahooRosterStats.recent)) {
+    for (const p of matchedPlayers) {
+      const pk = String(p.id || '').trim();
+      const nk = normPlayerKey(p.name);
+      if (pk) baselinePerGameByKey[pk] = p.perGameStats;
+      if (nk) baselinePerGameByName[nk] = p.perGameStats;
+      const sRow = lookupYahooStatRow(yahooRosterStats.season, pk, p.name);
+      const rRow = lookupYahooStatRow(yahooRosterStats.recent, pk, p.name);
+      if (sRow || rRow) {
+        const blended = blendLivePerGameStats(p.perGameStats, sRow, rRow);
+        p.perGameStats = blended.perGameStats;
+        p._liveStatsMeta = { liveWeight: blended.liveWeight, seasonGp: blended.seasonGp, recentGp: blended.recentGp };
+      }
+    }
+  }
+  const yahooFormMap = yahooRosterStats
+    ? deriveRecentFormFromYahooStats(yahooRosterStats, { baselinePerGameByKey, baselinePerGameByName })
+    : {};
+
   // 1. CategoryFit scores + per-category signed z-scores across contested categories.
   const fitList = CategoryFit.fitScores(team, categories, contested);
   const fitById = new Map(fitList.map((f) => [f.playerId, f]));
 
+  // Log-priority z-score avoids superstar outlier compression (e.g. Jokic/SGA at
+  // priority 100 pushing #2-#10 core starters negative under linear priority).
+  const robustValueZById = new Map();
   const perPlayerCatZ = new Map(matchedPlayers.map((p) => [p.id, {}]));
   const byGroup = new Map();
   for (const p of matchedPlayers) {
     const g = p.group || 'player';
     if (!byGroup.has(g)) byGroup.set(g, []);
     byGroup.get(g).push(p);
+  }
+  for (const grp of byGroup.values()) {
+    const logVals = grp.map((p) => Math.log(Math.max(1, Number(p.priority) || 1)));
+    const zs = zScores(logVals);
+    grp.forEach((p, idx) => robustValueZById.set(p.id, round2(zs[idx])));
   }
   const contestedByKey = new Map(contested.map((c) => [c.key, c]));
   for (const c of categories) {
@@ -724,8 +784,13 @@ export function evaluateRotoRosterWorthiness({
     const ratioHurtCount = hurtsEntries.filter((e) => e.ratioOrNegative).length;
     const ratioHurtPenalty = ratioHurtCount > 0 ? -Math.min(0.45, 0.18 * ratioHurtCount) : 0;
 
-    const form = lookupRecentForm(recentFormByPlayer, playerKey, rowName || matched.name);
+    const explicitForm = lookupRecentForm(recentFormByPlayer, playerKey, rowName || matched.name);
+    const liveForm = lookupRecentForm(yahooFormMap, playerKey, rowName || matched.name);
+    const form = explicitForm || liveForm;
     const slumpSignal = computeSlumpSignal(form);
+    const robustValZ = robustValueZById.has(matched.id)
+      ? robustValueZById.get(matched.id)
+      : (Number(fit.overallValueZ) || 0);
 
     const opinion = lookupOpinion(opinionsDoc, rowName || matched.name, preferredScope);
     const stashSignal = computeStashSignal({
@@ -739,7 +804,7 @@ export function evaluateRotoRosterWorthiness({
 
     const score = round2(
       normFit +
-        0.45 * (Number(fit.overallValueZ) || 0) +
+        0.45 * robustValZ +
         ratioHurtPenalty +
         slumpSignal.score +
         stashSignal.score
@@ -782,7 +847,8 @@ export function evaluateRotoRosterWorthiness({
       tier: fit.tier,
       capPressure,
       categoryFitZ: fit.categoryFitZ,
-      overallValueZ: fit.overallValueZ,
+      overallValueZ: robustValZ,
+      liveStats: matched._liveStatsMeta || null,
       hurtsCategories,
       helpsCategories,
       slumpSignal,

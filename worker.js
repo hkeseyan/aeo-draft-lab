@@ -57,6 +57,7 @@ import {
 import { diffTransactions, txnScanContentHash, txnScanKey } from './transaction-diff.js';
 import { auditMultiDayLineups, falseNegativesKey, lineupAuditContentHash, lineupAuditKey, normalizeIntentionalBench, starterCountsFromSettings } from './lineup-audit.js';
 import { deriveRecentFormFromHashtag, evaluateRotoRosterWorthiness } from './games-cap-worthiness.js';
+import { parseYahooPlayerStatsPayload, rosterStatsKey } from './yahoo-player-stats.js';
 import { FinanceLedger } from './finance-store.js';
 import { HASHTAG_MODES, hashtagRosKey, parseNbaHashtag, validateHashtagSnapshot } from './hashtag-parser.js';
 import {
@@ -1941,15 +1942,63 @@ async function yahooRosterForDate(token, teamKey, dateStr, sport = "nba") {
   return yahooPlayerRows(raw, "", sport);
 }
 __name(yahooRosterForDate, "yahooRosterForDate");
-async function computeRotoStartWorthinessForLeague(kv, profile, roster, { settingsRecord = null, now = Date.now() } = {}) {
+async function refreshYahooRosterStats(env, kv, originUrl, profile, snapshot, settingsRecord, { maxAgeMs = 6 * 60 * 60 * 1000, now = Date.now() } = {}) {
   const sport = profile?.sport || "nba";
-  const [rotoCurrent, opinionsDoc, nbaSeasonSnap, hashtagRos, hashtagStream14, hashtagBlend14] = await Promise.all([
+  const key = rosterStatsKey(profile.id);
+  const existing = await kv.get(key, { type: "json" });
+  if (existing && existing.fetchedAt && now - existing.fetchedAt < maxAgeMs) {
+    return { stats: existing, written: false };
+  }
+  const leagueKey = snapshot?.sourceStatus?.yahoo?.yahooLeagueKey || profile?.yahooLeagueKey || "";
+  if (!/^\d+\.l\.\d+$/.test(leagueKey)) return { stats: existing || null, written: false };
+  const playerKeys = [...new Set(
+    (Array.isArray(snapshot?.roster) ? snapshot.roster : [])
+      .map((p) => String(p?.player_key || "").trim())
+      .filter((k) => /^\d+\.p\.\d+$/.test(k))
+  )].slice(0, 25);
+  if (!playerKeys.length) return { stats: existing || null, written: false };
+
+  const token = await getYahooAccessToken(env, kv, originUrl);
+  if (!token) return { stats: existing || null, written: false };
+
+  const statCategories = settingsRecord?.summary?.statCategories || [];
+  const joined = playerKeys.join(",");
+  let seasonRaw = null;
+  let recentRaw = null;
+  try {
+    seasonRaw = await yahooJson(token, `league/${leagueKey}/players;player_keys=${joined}/stats;type=season`);
+  } catch (e) {
+    console.error({ event: "yahoo_roster_stats_season_failed", leagueId: profile.id, error: e.message });
+  }
+  try {
+    recentRaw = await yahooJson(token, `league/${leagueKey}/players;player_keys=${joined}/stats;type=lastmonth`);
+  } catch (e) {
+    console.error({ event: "yahoo_roster_stats_recent_failed", leagueId: profile.id, error: e.message });
+  }
+  if (!seasonRaw && !recentRaw) return { stats: existing || null, written: false };
+
+  const season = seasonRaw ? parseYahooPlayerStatsPayload(seasonRaw, { sport, statCategories }) : (existing?.season || null);
+  const recent = recentRaw ? parseYahooPlayerStatsPayload(recentRaw, { sport, statCategories }) : (existing?.recent || null);
+  const payload = { leagueId: profile.id, leagueKey, sport, season, recent };
+  const contentHash = await sha256Hex(payload);
+  if (existing && existing.contentHash === contentHash) {
+    return { stats: existing, written: false };
+  }
+  const stored = { ...payload, fetchedAt: now, contentHash };
+  await kv.put(key, JSON.stringify(stored));
+  return { stats: stored, written: true };
+}
+__name(refreshYahooRosterStats, "refreshYahooRosterStats");
+async function computeRotoStartWorthinessForLeague(kv, profile, roster, { settingsRecord = null, yahooRosterStats = undefined, now = Date.now() } = {}) {
+  const sport = profile?.sport || "nba";
+  const [rotoCurrent, opinionsDoc, nbaSeasonSnap, hashtagRos, hashtagStream14, hashtagBlend14, cachedYahooStats] = await Promise.all([
     kv.get(rotoCurrentKey(profile.id), { type: "json" }),
     kv.get(opinionsKey(sport), { type: "json" }),
     sport === "nba" ? kv.get(nbaSeasonKey(currentNbaSeason(new Date(now))), { type: "json" }) : Promise.resolve(null),
     sport === "nba" ? kv.get(hashtagRosKey("ros"), { type: "json" }) : Promise.resolve(null),
     sport === "nba" ? kv.get(hashtagRosKey("stream14"), { type: "json" }) : Promise.resolve(null),
-    sport === "nba" ? kv.get(hashtagRosKey("blend14"), { type: "json" }) : Promise.resolve(null)
+    sport === "nba" ? kv.get(hashtagRosKey("blend14"), { type: "json" }) : Promise.resolve(null),
+    yahooRosterStats !== undefined ? Promise.resolve(yahooRosterStats) : kv.get(rosterStatsKey(profile.id), { type: "json" })
   ]);
   const liveStarters = (!profile?.starters || !Object.keys(profile.starters).length)
     ? starterCountsFromSettings(settingsRecord?.summary?.rosterPositions, sport)
@@ -1974,6 +2023,7 @@ async function computeRotoStartWorthinessForLeague(kv, profile, roster, { settin
     schedulesByTeam,
     playerPool,
     recentFormByPlayer,
+    yahooRosterStats: cachedYahooStats || null,
     opinionsDoc,
     now
   });
@@ -1983,7 +2033,9 @@ async function computeRotoStartWorthinessForLeague(kv, profile, roster, { settin
       hasRotoCurrent: Boolean(rotoCurrent?.teams?.length),
       rotoCurrentFetchedAt: rotoCurrent?.fetchedAt || null,
       hasSchedule: Boolean(schedulesByTeam),
-      hasRecentForm: Boolean(recentFormByPlayer && Object.keys(recentFormByPlayer).length),
+      hasRecentForm: Boolean((recentFormByPlayer && Object.keys(recentFormByPlayer).length) || cachedYahooStats?.recent?.count || cachedYahooStats?.season?.count),
+      hasLiveYahooStats: Boolean(cachedYahooStats?.season?.count || cachedYahooStats?.recent?.count),
+      yahooStatsFetchedAt: cachedYahooStats?.fetchedAt || null,
       hasOpinions: Boolean(opinionsDoc && Object.keys(opinionsDoc.records || {}).length)
     }
   };
@@ -2079,7 +2131,14 @@ async function runLineupAudit(env, kv, originUrl, profile, snapshot, txnScanStat
         ? rostersByDate[today]
         : (Array.isArray(snapshot.roster) ? snapshot.roster : []);
       if (worthinessRoster.length) {
-        const { result } = await computeRotoStartWorthinessForLeague(kv, profile, worthinessRoster, { settingsRecord, now });
+        let yahooStats = undefined;
+        try {
+          const statsRes = await refreshYahooRosterStats(env, kv, originUrl, profile, { ...snapshot, roster: worthinessRoster }, settingsRecord, { now });
+          yahooStats = statsRes?.stats || null;
+        } catch (e) {
+          console.error({ event: "yahoo_roster_stats_refresh_failed", leagueId: profile.id, error: e.message });
+        }
+        const { result } = await computeRotoStartWorthinessForLeague(kv, profile, worthinessRoster, { settingsRecord, yahooRosterStats: yahooStats, now });
         startWorthiness = result;
       }
     } catch (e) {
