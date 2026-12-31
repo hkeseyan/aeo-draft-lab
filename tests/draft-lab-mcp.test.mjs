@@ -118,7 +118,7 @@ res = await handleDraftLabMcp(rpc("initialize"), env, new URL(origin + "/mcp"), 
 assert.equal(res.status, 200);
 const initRes = (await res.json()).result;
 assert.ok(initRes.capabilities.tools);
-assert.equal(initRes.serverInfo.version, "1.5.0");
+assert.equal(initRes.serverInfo.version, "1.6.0");
 assert.match(initRes.instructions, /start-worthiness/i);
 assert.match(initRes.instructions, /guillotine FAAB history/i);
 assert.match(initRes.instructions, /Ranker valuation calibration/i);
@@ -332,6 +332,7 @@ assert.deepEqual((await res.json()).result.tools.map(t => t.name),
     "get_ranker_calibration",
     "get_roto_start_worthiness",
     "get_player_opinions",
+    "get_waiver_opportunities",
     "validate_claim_queue"
   ]);
 // Cannot call trades tool with only coverage:read + analysis:read.
@@ -342,6 +343,7 @@ res = await handleDraftLabMcp(rpc("tools/call", { name: "get_daily_briefing", ar
 assert.equal((await res.json()).error.code, -32602);
 for (const blockedTool of [
   { name: "get_guillotine_history", arguments: { league: "guillotine-2025" } },
+  { name: "get_waiver_opportunities", arguments: { league: "yahoo-exhibit-10" } },
   { name: "get_ranker_calibration", arguments: { sport: "nfl" } },
   { name: "get_roto_start_worthiness", arguments: { league: "game-of-zones-2026" } },
   { name: "get_player_opinions", arguments: { sport: "nfl" } },
@@ -563,7 +565,7 @@ const claudeRpc = new Request(origin + "/mcp", {
   body: JSON.stringify({ jsonrpc: "2.0", method: "tools/list", id: 70 })
 });
 const claudeTools = (await (await handleDraftLabMcp(claudeRpc, env, new URL(origin + "/mcp"), extDeps)).json()).result.tools;
-assert.equal(claudeTools.length, 14, "default multi-client consent grants all 14 read-only tools");
+assert.equal(claudeTools.length, 15, "default multi-client consent grants all 15 read-only tools");
 assert.ok(claudeTools.some(t => t.name === "get_roto_start_worthiness"));
 assert.ok(claudeTools.some(t => t.name === "get_player_opinions"));
 
@@ -846,6 +848,35 @@ assert.equal(evilGoogleUserContent.status, 400, "arbitrary googleusercontent.com
   wJson = await wRes.json();
   assert.equal(wJson.result.structuredContent.count, 0);
   assert.deepEqual(wJson.result.structuredContent.opinions, []);
+
+  // Worker integration for get_waiver_opportunities (validation, missing profile, and live cached NHL/NBA results).
+  wRes = await callWorkerMcp("get_waiver_opportunities", { league: "BAD SLUG" }, 104);
+  assert.equal((await wRes.json()).error.code, -32602);
+  wRes = await callWorkerMcp("get_waiver_opportunities", { league: "goz-roto", limit: 99 }, 105);
+  assert.equal((await wRes.json()).error.code, -32602);
+
+  await wKv.put("leagueSnapshot:goz-roto", JSON.stringify({
+    leagueId: "goz-roto",
+    syncedAt: Date.now() - 60_000,
+    roster: [
+      { player_key: "478.p.1", name: "Nikola Jokic", pos: "C", team: "DEN", roster_slot: "C" },
+      { player_key: "478.p.99", name: "Deep Bench Guy", pos: "SG", team: "WAS", roster_slot: "BN" }
+    ],
+    available: [
+      { player_key: "478.p.20", name: "Alex Caruso", pos: "PG/SG", team: "OKC", roster_pct: 55, roster_trend: 7, availability_status: "FA" }
+    ]
+  }));
+  await wKv.put("leagueSettingsSnapshot:goz-roto", JSON.stringify({ summary: { rules: { waiver_time: "2" } } }));
+  wRes = await callWorkerMcp("get_waiver_opportunities", { league: "goz-roto", limit: 5 }, 106);
+  wJson = await wRes.json();
+  assert.equal(wJson.result.isError, undefined);
+  const wWaiv = wJson.result.structuredContent;
+  assert.equal(wWaiv.leagueId, "goz-roto");
+  assert.equal(wWaiv.provenance.readOnly, true);
+  assert.equal(wWaiv.candidates[0].name, "Alex Caruso");
+  assert.equal(wWaiv.suggestedDrops[0].name, "Deep Bench Guy");
+  assert.equal(wWaiv.pairings[0].addPlayer, "Alex Caruso");
+  assert.deepEqual(wWaiv.pairings[0].suggestedDrops, ["Deep Bench Guy"]);
 }
 
 console.log("Draft Lab MCP OAuth, multi-client DCR (ChatGPT/Claude/Gemini/Antigravity), independent consent, read-only tool and security tests passed.");

@@ -456,6 +456,117 @@ export function evaluateWaiverOpportunities({
   const topCandidates = scored.slice(0, Math.max(1, Math.min(50, Number(limit) || 15)));
   const bestHealthy = topCandidates.find((c) => !c.injuredLongTerm) || null;
 
+  // 5b. Rank own-roster drop candidates (Story 2/3 rules: K/DST replaceable by
+  //     default; stuck IR players evaluated on equal footing with active roster;
+  //     saved like/target opinions & top-75 core starters marked protected).
+  const stuckIrKeys = new Set(Object.keys(irState?.open || {}).map((k) => String(k).trim()));
+  const stuckIrNames = new Set(stuckIrPlayers.map((p) => normPlayerKey(p.name)).filter(Boolean));
+  const dropRanked = [];
+  for (const r of roster) {
+    const name = String(r?.name || '').trim();
+    if (!name) continue;
+    const pk = String(r?.player_key || r?.provider_player_id || '').trim();
+    const nk = normPlayerKey(name);
+    const slot = String(r?.roster_slot || '').trim().toUpperCase();
+    const isStuckIr = (pk && stuckIrKeys.has(pk)) || (nk && stuckIrNames.has(nk));
+    // Validly injured IR players stay in IR — never suggest dropping them unless stuck.
+    if (RESERVE_SLOT_RE.test(slot) && !isStuckIr) continue;
+
+    const posTokens = String(r?.pos || '').toUpperCase().split(/[\s/|,]+/).filter(Boolean);
+    const isKickerOrDst = sport === 'nfl' && posTokens.length > 0 && posTokens.every((t) => ['K', 'DEF', 'DST'].includes(t));
+    const poolPlayer = pool.length ? SportConfig.findPlayer(pool, name, r.pos, platform, PlayerPools) : null;
+    const poolRank = poolPlayer ? Number(poolPlayer.myRank || poolPlayer.ecr || poolPlayer.adp) || null : null;
+    const opinion = lookupOpinion(opinionsDoc, name, preferredScope);
+    const sched = teamScheduleDates(schedulesByTeam, r.team || poolPlayer?.team, sport);
+    const usableGames7d = sched ? effectiveUsableDates(sched, todayPt, windowEnd).length : null;
+    const isBench = slot === 'BN';
+
+    let dropScore = 0;
+    const reasons = [];
+    let tier = 'conditional';
+
+    if (isKickerOrDst) {
+      dropScore += 45;
+      tier = 'replaceable';
+      reasons.push('K/DST replaceable by default');
+    } else if (poolRank != null && poolRank <= 75) {
+      dropScore -= 45;
+      tier = 'protected';
+      reasons.push(`core starter rank (#${Math.round(poolRank)})`);
+    } else if (poolRank != null && poolRank <= 140) {
+      dropScore -= 10;
+      reasons.push(`mid-tier rank (#${Math.round(poolRank)})`);
+    } else if (poolRank != null) {
+      dropScore += 22;
+      tier = 'replaceable';
+      reasons.push(`deep roster rank (#${Math.round(poolRank)})`);
+    } else if (isBench || isStuckIr) {
+      dropScore += 18;
+      tier = 'replaceable';
+      reasons.push(isStuckIr ? 'unranked stuck-IR depth' : 'bench depth');
+    }
+
+    if (isBench) {
+      dropScore += 12;
+      if (!reasons.includes('bench depth')) reasons.push('currently on BN');
+    }
+    if (isStuckIr) {
+      dropScore += 10;
+      reasons.push('stuck in IR/IL (blocks adds until resolved)');
+    }
+    if (usableGames7d != null && usableGames7d <= 2) {
+      dropScore += 5;
+      reasons.push(`light 7d schedule (${usableGames7d}g)`);
+    }
+    if (opinion) {
+      if (['target', 'like'].includes(opinion.stance)) {
+        dropScore -= 35;
+        tier = 'protected';
+        reasons.push(`saved opinion: ${opinion.stance}`);
+      } else if (opinion.excluded || ['avoid', 'dislike', 'exclude'].includes(opinion.stance)) {
+        dropScore += 20;
+        if (tier !== 'protected') tier = 'replaceable';
+        reasons.push(`reviewable opinion: ${opinion.stance}`);
+      }
+    }
+
+    dropRanked.push({
+      player_key: pk,
+      name,
+      pos: r.pos || '',
+      team: r.team || poolPlayer?.team || '',
+      rosterSlot: slot || 'BN',
+      tier,
+      stuckIr: isStuckIr,
+      poolRank,
+      usableGames7d,
+      opinion: opinion ? { stance: opinion.stance, confidence: opinion.confidence, reasoning: opinion.reasoning } : null,
+      dropScore: round1(dropScore),
+      reasons,
+    });
+  }
+  dropRanked.sort((a, b) => b.dropScore - a.dropScore || a.name.localeCompare(b.name));
+  const suggestedDrops = dropRanked.slice(0, 6);
+
+  const nonProtectedDrops = suggestedDrops.filter((d) => d.tier !== 'protected');
+  const pairingDropNames = (requiredDropsForOneAdd > 0
+    ? (nonProtectedDrops.length >= requiredDropsForOneAdd ? nonProtectedDrops : suggestedDrops).slice(0, requiredDropsForOneAdd)
+    : []
+  ).map((d) => d.name);
+
+  const pairings = topCandidates
+    .filter((c) => !c.injuredLongTerm)
+    .slice(0, 5)
+    .map((c) => ({
+      addPlayer: c.name,
+      clearDate: c.clearDate,
+      clearLabel: c.clearLabel,
+      requiredDrops: requiredDropsForOneAdd,
+      suggestedDrops: pairingDropNames,
+      usableGames7d: c.usableGames7d,
+      helpsCategories: c.helpsCategories,
+    }));
+
   // 6. Honest "No move" determination.
   let recommendation = 'CANDIDATES_FOUND';
   let recommendationReason = '';
@@ -495,6 +606,8 @@ export function evaluateWaiverOpportunities({
       waiverType: rules.waiver_type || null,
     },
     dropCost,
+    suggestedDrops,
+    pairings,
     contestedCategories,
     newlyDroppedWatchlist: newlyDroppedWatchlist.slice(0, 20),
     candidates: topCandidates,

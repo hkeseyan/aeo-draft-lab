@@ -169,4 +169,38 @@ const NOW = Date.parse('2026-12-30T20:00:00-08:00'); // 2026-12-30 PT
   assert.equal(data.candidates[0].name, 'Alex Caruso');
 }
 
-console.log('Waiver opportunity intelligence: clear dates, stuck-IR drop cost, REQ-30 usable games, briefing enrichment, and worker route passed.');
+// 6. Drop-candidate ordering (K/DST replaceable, saved like/target protected, stuck-IR assessed) + pairings.
+{
+  const report = evaluateWaiverOpportunities({
+    leagueId: 'fantastic-auction',
+    profile: { id: 'fantastic-auction', name: 'Fantastic Auction', sport: 'nfl', rosterSize: 4 },
+    snapshot: {
+      roster: [
+        { player_key: '461.p.1', name: 'Jonathan Taylor', pos: 'RB', roster_slot: 'RB' },
+        { player_key: '461.p.2', name: 'Bills', pos: 'DEF', roster_slot: 'DEF' },
+        { player_key: '461.p.3', name: 'Tyrone Tracy', pos: 'RB', roster_slot: 'BN' },
+        { player_key: '461.p.4', name: 'Christian Watson', pos: 'WR', roster_slot: 'WR' },
+        { player_key: '461.p.5', name: 'Valid IR Player', pos: 'WR', roster_slot: 'IR', injury_status: 'IR' },
+      ],
+      available: [
+        { player_key: '461.p.88', name: 'Breakout RB', pos: 'RB', team: 'DET', roster_pct: 60, roster_trend: 15, availability_status: 'FA' },
+      ],
+    },
+    opinionsDoc: {
+      records: {
+        'christian watson::redraft::general': { player: 'Christian Watson', stance: 'like', confidence: 'high', reasoning: 'Great keeper value', scope: 'redraft' },
+      },
+    },
+    now: NOW,
+  });
+
+  assert.equal(report.suggestedDrops[0].name, 'Bills', 'DST/K ranked replaceable first by default');
+  assert.equal(report.suggestedDrops[0].tier, 'replaceable');
+  assert.ok(!report.suggestedDrops.some((d) => d.name === 'Valid IR Player'), 'validly injured IR player never suggested as a drop');
+  const watsonDrop = report.suggestedDrops.find((d) => d.name === 'Christian Watson');
+  assert.equal(watsonDrop.tier, 'protected', 'saved like opinion marks player protected');
+  assert.equal(report.pairings[0].addPlayer, 'Breakout RB');
+  assert.deepEqual(report.pairings[0].suggestedDrops, ['Bills']);
+}
+
+console.log('Waiver opportunity intelligence: clear dates, stuck-IR drop cost, drop pairings, REQ-30 usable games, briefing enrichment, and worker route passed.');

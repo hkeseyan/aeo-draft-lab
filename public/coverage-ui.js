@@ -545,6 +545,13 @@
     const dropsHtml = drops.length
       ? `<details class="small" style="margin-top:6px"><summary class="muted">Newly dropped watchlist (${drops.length})</summary><ul style="margin:4px 0 0 18px">${drops.map((d) => `<li><b>${esc(d.name)}</b>${d.pos ? ` (${esc(d.pos)})` : ''}${d.team ? ` ${esc(d.team)}` : ''} — ${esc(d.clearLabel || '')}${d.usableGames7d != null ? ` · ${esc(d.usableGames7d)}g in 7d` : ''}</li>`).join('')}</ul></details>`
       : '';
+    const dropsOrder = (Array.isArray(data?.suggestedDrops) ? data.suggestedDrops : [])
+      .slice(0, 4)
+      .map((d) => `${d.name} [${d.tier}${d.stuckIr ? ', stuck IR' : ''}]`)
+      .join(', ');
+    const dropsOrderHtml = dropsOrder
+      ? `<div class="small muted" style="margin-top:4px"><b>Suggested drop order:</b> ${esc(dropsOrder)}</div>`
+      : '';
     return `<div style="padding:10px 12px;border:1px solid var(--line,#263044);border-radius:8px;background:rgba(15,23,42,.45)">
       <div class="row" style="justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap">
         <b class="small">Waiver opportunity intelligence (read-only)</b>
@@ -552,6 +559,7 @@
       </div>
       <div class="small muted" style="margin-top:4px">${esc(data?.recommendationReason || '')}</div>
       ${warnHtml}
+      ${dropsOrderHtml}
       ${rows ? `<table class="small" style="width:100%;margin-top:8px;border-collapse:collapse"><thead><tr><th align="left">Player</th><th align="left">Unlock / Status</th><th align="left">Own%</th><th align="left">7d GP</th><th align="left">Signals</th></tr></thead><tbody>${rows}</tbody></table>` : ''}
       ${dropsHtml}
     </div>`;

@@ -1980,6 +1980,56 @@ async function refreshYahooRosterStats(env, kv, originUrl, profile, snapshot, se
   return { stats: stored, written: true };
 }
 __name(refreshYahooRosterStats, "refreshYahooRosterStats");
+async function computeWaiverOpportunitiesForLeague(kv, targetId, { limit = 15, now = Date.now(), requireProfile = false } = {}) {
+  const profile = await kv.get(leagueProfileKey(targetId), { type: "json" });
+  if (requireProfile && !profile) {
+    throw new Error(`Draft Lab league profile not found for ${targetId}.`);
+  }
+  const resolvedProfile = profile || { id: targetId, name: targetId, sport: "nfl", platform: "yahoo" };
+  const sport = resolvedProfile.sport || "nfl";
+  const today = localDate(new Date(now));
+  const [snapshot, settingsRecord, txnScan, irState, rotoCurrent, opinionsDoc, nbaSeasonSnap, nhlSched7d, nhlSched3d] = await Promise.all([
+    kv.get(leagueSnapshotKey(targetId), { type: "json" }),
+    kv.get(settingsSnapshotKey(targetId), { type: "json" }),
+    kv.get(txnScanKey(targetId), { type: "json" }),
+    kv.get(irCheckKey(targetId), { type: "json" }),
+    sport === "nba" || sport === "nhl" ? kv.get(rotoCurrentKey(targetId), { type: "json" }) : Promise.resolve(null),
+    kv.get(opinionsKey(sport), { type: "json" }),
+    sport === "nba" ? kv.get(nbaSeasonKey(currentNbaSeason(new Date(now))), { type: "json" }) : Promise.resolve(null),
+    sport === "nhl" ? kv.get(`waiver:schedule:nhl:${today}:${shiftDate(today, 6)}`, { type: "json" }) : Promise.resolve(null),
+    sport === "nhl" ? kv.get(`waiver:schedule:nhl:${today}:${shiftDate(today, 2)}`, { type: "json" }) : Promise.resolve(null)
+  ]);
+  if (!snapshot && !txnScan) return null;
+  const schedulesByTeam = sport === "nba"
+    ? (nbaSeasonSnap?.teams || null)
+    : (sport === "nhl" ? (nhlSched7d?.teams || nhlSched3d?.teams || null) : null);
+  const report = evaluateWaiverOpportunities({
+    leagueId: targetId,
+    profile: resolvedProfile,
+    snapshot,
+    settingsRecord,
+    txnScan,
+    irState,
+    rotoCurrent,
+    schedulesByTeam,
+    opinionsDoc,
+    now,
+    limit
+  });
+  return {
+    ...report,
+    provenance: {
+      readOnly: true,
+      source: "kv:inseason_waiver_opportunities",
+      rosterSyncedAt: snapshot?.syncedAt || null,
+      txnScannedAt: txnScan?.scannedAt || null,
+      hasRotoCurrent: Boolean(rotoCurrent?.teams?.length),
+      hasSchedule: Boolean(schedulesByTeam),
+      generatedAt: now
+    }
+  };
+}
+__name(computeWaiverOpportunitiesForLeague, "computeWaiverOpportunitiesForLeague");
 async function computeRotoStartWorthinessForLeague(kv, profile, roster, { settingsRecord = null, yahooRosterStats = undefined, now = Date.now() } = {}) {
   const sport = profile?.sport || "nba";
   const [rotoCurrent, opinionsDoc, nbaSeasonSnap, hashtagRos, hashtagStream14, hashtagBlend14, cachedYahooStats] = await Promise.all([
@@ -3137,6 +3187,13 @@ var worker_default = {
               note: "Opinions are timestamped reviewable hypotheses, never immutable filters."
             }
           };
+        },
+        getWaiverOpportunities: async (slug, limit = 10) => {
+          const report = await computeWaiverOpportunitiesForLeague(env.MOCKS, slug, { limit, requireProfile: true });
+          if (!report) {
+            throw new Error(`No cached league snapshot or transaction scan found for ${slug}.`);
+          }
+          return report;
         }
       });
     }
@@ -4659,47 +4716,11 @@ var worker_default = {
         if (request.method !== "GET") return J({ error: "method" }, 405);
         const targetId = leagueId(url);
         const limitParam = Math.min(50, Math.max(1, Number(url.searchParams.get("limit")) || 15));
-        const profile = await kv.get(leagueProfileKey(targetId), { type: "json" });
-        const resolvedProfile = profile || { id: targetId, name: targetId, sport: "nfl", platform: "yahoo" };
-        const sport = resolvedProfile.sport || "nfl";
-        const now = Date.now();
-        const [snapshot, settingsRecord, txnScan, irState, rotoCurrent, opinionsDoc, nbaSeasonSnap] = await Promise.all([
-          kv.get(leagueSnapshotKey(targetId), { type: "json" }),
-          kv.get(settingsSnapshotKey(targetId), { type: "json" }),
-          kv.get(txnScanKey(targetId), { type: "json" }),
-          kv.get(irCheckKey(targetId), { type: "json" }),
-          sport === "nba" || sport === "nhl" ? kv.get(rotoCurrentKey(targetId), { type: "json" }) : Promise.resolve(null),
-          kv.get(opinionsKey(sport), { type: "json" }),
-          sport === "nba" ? kv.get(nbaSeasonKey(currentNbaSeason(new Date(now))), { type: "json" }) : Promise.resolve(null)
-        ]);
-        if (!snapshot && !txnScan) {
+        const report = await computeWaiverOpportunitiesForLeague(kv, targetId, { limit: limitParam });
+        if (!report) {
           return J({ error: "No league snapshot or transaction scan cached for this league yet." }, 404);
         }
-        const report = evaluateWaiverOpportunities({
-          leagueId: targetId,
-          profile: resolvedProfile,
-          snapshot,
-          settingsRecord,
-          txnScan,
-          irState,
-          rotoCurrent,
-          schedulesByTeam: nbaSeasonSnap?.teams || null,
-          opinionsDoc,
-          now,
-          limit: limitParam
-        });
-        return J({
-          ...report,
-          provenance: {
-            readOnly: true,
-            source: "kv:inseason_waiver_opportunities",
-            rosterSyncedAt: snapshot?.syncedAt || null,
-            txnScannedAt: txnScan?.scannedAt || null,
-            hasRotoCurrent: Boolean(rotoCurrent?.teams?.length),
-            hasSchedule: Boolean(nbaSeasonSnap?.teams),
-            generatedAt: now
-          }
-        });
+        return J(report);
       }
       if (path === "/api/inseason/roto-start-worthiness") {
         const denied = requireAdmin();

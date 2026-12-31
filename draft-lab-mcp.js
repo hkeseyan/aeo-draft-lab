@@ -271,7 +271,7 @@ async function oauthAuthorize(req, env, kv, origin, deps) {
       scopeAllowed(params.scope, SCOPE) ? "pending Yahoo fantasy trade offers" : "",
       scopeAllowed(params.scope, ROSTER_SCOPE) ? "Yahoo NHL rosters, scoring settings and available players" : "",
       scopeAllowed(params.scope, COVERAGE_SCOPE) ? "in-season coverage status and 5-minute briefings" : "",
-      scopeAllowed(params.scope, ANALYSIS_SCOPE) ? "league snapshots, category gaps, trade partners, roto games-cap start-worthiness, auction reviews, guillotine FAAB history, Ranker calibration, saved player opinions and claim-queue validation" : ""
+      scopeAllowed(params.scope, ANALYSIS_SCOPE) ? "league snapshots, category gaps, trade partners, roto games-cap start-worthiness, waiver opportunities, auction reviews, guillotine FAAB history, Ranker calibration, saved player opinions and claim-queue validation" : ""
     ].filter(Boolean).join(", ");
     const clientLabel = escapeHtml(params.clientName || "MCP client");
     const redirectOrigin = new URL(params.redirectUri).origin;
@@ -398,6 +398,12 @@ const TOOLS = [
       player: { type: "string", maxLength: 80, description: "Optional case-insensitive player name substring filter (max 80 chars)." }
     }, additionalProperties: false },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
+  { name: "get_waiver_opportunities", description: "Rank waiver and free-agent opportunities for a league with exact Pacific-time waiver clear dates, stuck-IR N+1 drop cost, suggested own-roster drops, REQ-30 usable games after unlock, contested category fit, and honest NO_MOVE_RECOMMENDED gating. Read only.",
+    inputSchema: { type: "object", properties: {
+      league: { type: "string", description: "Draft Lab league slug." },
+      limit: { type: "integer", minimum: 1, maximum: 25, description: "Max ranked candidates to return (1..25); defaults to 10." }
+    }, required: ["league"], additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
   { name: "validate_claim_queue", description: "Validate an ordered waiver claim queue locally (groups shared-drop fallback alternatives into one acquisition, checks pickup caps, duplicate adds, and protected drops, and optionally filters scheduled game dates against clearDate/windowEnd). Read only.",
     inputSchema: { type: "object", properties: {
       claims: { type: "array", maxItems: 50, description: "Ordered waiver claims to validate (max 50).",
@@ -425,6 +431,7 @@ const ANALYSIS_TOOLS = new Set([
   "get_ranker_calibration",
   "get_roto_start_worthiness",
   "get_player_opinions",
+  "get_waiver_opportunities",
   "validate_claim_queue"
 ]);
 const RANKER_SPORTS = new Set(["nfl", "nba", "nhl", "mlb"]);
@@ -441,7 +448,7 @@ async function mcpPost(req, deps, access) {
   const fail = (code, message) => response({ jsonrpc: "2.0", id: rpc.id, error: { code, message } });
   if (rpc.method === "initialize") {
     return send({ protocolVersion: "2025-11-25", capabilities: { tools: { listChanged: false } },
-      serverInfo: { name: "aeo-draft-lab", version: "1.5.0" }, instructions: "Read-only Yahoo fantasy trades, NHL rosters/waivers, in-season coverage/briefings, roto/auction analysis, roto games-cap start-worthiness, guillotine FAAB history, Ranker valuation calibration, saved player opinions, and claim-queue validation tools. No roster or transaction writes are available." });
+      serverInfo: { name: "aeo-draft-lab", version: "1.6.0" }, instructions: "Read-only Yahoo fantasy trades, NHL rosters/waivers, in-season coverage/briefings, roto/auction analysis, roto games-cap start-worthiness, waiver opportunities with drop pairings and unlock dates, guillotine FAAB history, Ranker valuation calibration, saved player opinions, and claim-queue validation tools. No roster or transaction writes are available." });
   }
   if (rpc.method === "ping") return send({});
   if (rpc.method === "tools/list") return send({ tools: TOOLS.filter(t =>
@@ -530,6 +537,11 @@ async function mcpPost(req, deps, access) {
         ...(args.stance != null ? { stance: args.stance } : {}),
         ...(args.player != null && args.player.trim() ? { player: args.player.trim() } : {})
       }, access.subject);
+    } else if (toolName === "get_waiver_opportunities" && scopeAllowed(access.scope, ANALYSIS_SCOPE)) {
+      if (typeof args.league !== "string" || !/^[a-z0-9-]{1,40}$/.test(args.league)) return fail(-32602, "A valid league slug is required");
+      const limit = args.limit == null ? 10 : args.limit;
+      if (!Number.isInteger(limit) || limit < 1 || limit > 25) return fail(-32602, "Invalid limit");
+      data = await deps.getWaiverOpportunities(args.league, limit, access.subject);
     } else if (toolName === "validate_claim_queue" && scopeAllowed(access.scope, ANALYSIS_SCOPE)) {
       if (!Array.isArray(args.claims) || args.claims.length > 50) return fail(-32602, "claims must be an array of at most 50 items");
       for (const c of args.claims) {
