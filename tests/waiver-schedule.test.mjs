@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import worker, { analyzeFaab, parseCsvObjects } from '../worker.js';
 import { analyzeScheduleWaivers, fitLineup, planningWindow } from '../waiver-planner.js';
-import { manualGameSchedule, normalizeNbaSchedule, fetchGameSchedule } from '../waiver-schedules.js';
+import { manualGameSchedule, normalizeNbaSchedule, fetchGameSchedule, windowScheduleFromGames, buildNbaSeasonSnapshot, currentNbaSeason } from '../waiver-schedules.js';
 
 const days=['2026-10-12','2026-10-13','2026-10-14','2026-10-15','2026-10-16','2026-10-17','2026-10-18'];
 const profile={id:'hockey',name:'Hockey',sport:'nhl',scoringMode:'points',lineupPeriod:'daily',starters:{LW:1,RW:1},maxAcquisitionsPerWeek:4,waiverRules:{mode:'continuous'}};
@@ -100,6 +100,30 @@ assert.throws(()=>normalizeNbaSchedule({leagueSchedule:{gameDates:[{games:[{game
 assert.equal(analyzeFaab(input,profile).planner,'schedule','Worker dispatch uses sport');
 const rescored=run({roster:[],openRosterSpots:1,available:[{name:'Scorer',pos:'LW',team:'COL',gp:10,g:5,a:5}]},{...profile,scoring:{g:4,a:3}});
 assert.equal(rescored.recommendations[0].adjustedWeekProjection,10.5,'Projection uses this league’s raw-stat scoring');
+
+assert.throws(()=>planningWindow({planStart:'2026-10-01',planEnd:'2026-10-22'}),/at most 21 days/,'22-day window rejected');
+assert.equal(planningWindow({planStart:'2026-10-01',planEnd:'2026-10-21'}).days.length,21,'21-day window allowed');
+assert.throws(()=>planningWindow({planStart:days[3],planEnd:days[1]}),/valid planning window/);
+assert.throws(()=>normalizeNbaSchedule({leagueSchedule:{gameDates:[]}},window),/shape is unavailable/);
+assert.throws(()=>normalizeNbaSchedule({leagueSchedule:{gameDates:[{games:[{gameId:'0022600001'}]}]}},window),/date is missing/);
+assert.throws(()=>normalizeNbaSchedule({leagueSchedule:{gameDates:[{games:[{gameId:'0022600001',gameCode:'20261013/BOSNYK'}]}]}},window),/abbreviations are missing/);
+const bdl=(id,away,home,tipoff)=>({provider:'balldontlie',id,season:2026,away,home,tipoff,status:'scheduled',dateHint:null});
+const nbaGames=[bdl('1','NOR','BOS','2026-10-13T23:00:00.000Z'),bdl('2','PHO','UTH','2026-10-13T23:00:00.000Z')];
+const nbaWindow=windowScheduleFromGames(nbaGames,window);
+assert.deepEqual(nbaWindow.teams.NOP,[days[1]]);assert.deepEqual(nbaWindow.teams.PHX,[days[1]]);assert.deepEqual(nbaWindow.teams.UTA,[days[1]]);
+assert.equal(nbaWindow.teams.NOR,undefined);assert.equal(nbaWindow.teams.PHO,undefined);assert.equal(nbaWindow.teams.UTH,undefined);
+assert.equal(nbaWindow.dayCounts[days[1]],2);assert.equal(nbaWindow.dayCounts[days[0]],0);
+assert.throws(()=>buildNbaSeasonSnapshot([],{season:2026}),/no countable/);
+assert.equal(currentNbaSeason(new Date('2026-07-31T12:00:00Z')),2025);
+assert.equal(currentNbaSeason(new Date('2026-08-01T12:00:00Z')),2026,'Season rolls over in August');
+assert.throws(()=>manualGameSchedule([['a','b']],window),/date,team headers/);
+const dupManual=manualGameSchedule([['date','team'],...days.map(d=>[d,'']),[days[0],'BOS'],[days[0],'BOS'],['2026-11-01','ZZZ']],window);
+assert.deepEqual(dupManual.teams.BOS,[days[0]],'Duplicate team/date row counts once');
+assert.equal(dupManual.teams.ZZZ,undefined,'Row outside window ignored');
+assert.throws(()=>run({}, {...profile,lineupPeriod:'lock_in'}),/Lock-In/);
+assert.throws(()=>run({}, {...profile,starters:{}}),/starting lineup slots/);
+const nbaO=run({roster:[],openRosterSpots:1,available:[{name:'Resting guard',pos:'PG',team:'COL',fppg:5,status:'O'}]},{...profile,sport:'nba',starters:{UTIL:1}});
+assert.equal(nbaO.recommendations[0].usableGames,3,'NBA O still counts games');
 
 const native=globalThis.fetch;
 globalThis.fetch=async()=>Response.json({gameWeek:days.map(date=>({date,games:date===days[2]?[{gameType:2,awayTeam:{abbrev:'BOS'},homeTeam:{abbrev:'COL'}}]:[]}))});
