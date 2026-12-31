@@ -5,6 +5,7 @@
 // registration restricted to an explicit allowlist of trusted callback hosts.
 import { validateClaimQueue, effectiveUsableDates } from "./claim-queue.js";
 import { RANKER_FORMATS, RANKER_WINDOWS, RANKER_DECISIONS, RANKER_TIMEFRAMES } from "./ranker-calibration.js";
+import { OPINION_SCOPES, OPINION_STANCES } from "./player-opinions.js";
 
 const CLIENT = "https://chatgpt.com/oauth/client.json";
 const REDIRECT = "https://chatgpt.com/connector_platform_oauth_redirect";
@@ -270,7 +271,7 @@ async function oauthAuthorize(req, env, kv, origin, deps) {
       scopeAllowed(params.scope, SCOPE) ? "pending Yahoo fantasy trade offers" : "",
       scopeAllowed(params.scope, ROSTER_SCOPE) ? "Yahoo NHL rosters, scoring settings and available players" : "",
       scopeAllowed(params.scope, COVERAGE_SCOPE) ? "in-season coverage status and 5-minute briefings" : "",
-      scopeAllowed(params.scope, ANALYSIS_SCOPE) ? "league snapshots, category gaps, trade partners, roto games-cap start-worthiness, auction reviews, guillotine FAAB history, Ranker calibration and claim-queue validation" : ""
+      scopeAllowed(params.scope, ANALYSIS_SCOPE) ? "league snapshots, category gaps, trade partners, roto games-cap start-worthiness, auction reviews, guillotine FAAB history, Ranker calibration, saved player opinions and claim-queue validation" : ""
     ].filter(Boolean).join(", ");
     const clientLabel = escapeHtml(params.clientName || "MCP client");
     const redirectOrigin = new URL(params.redirectUri).origin;
@@ -389,6 +390,14 @@ const TOOLS = [
       league: { type: "string", description: "Draft Lab league slug." }
     }, required: ["league"], additionalProperties: false },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
+  { name: "get_player_opinions", description: "Read your saved timestamped player opinions, stances, reasoning, and exclusions for a sport (remember: strong dislikes and exclusions are reviewable hypotheses, never immutable filters). Read only.",
+    inputSchema: { type: "object", properties: {
+      sport: { type: "string", enum: ["nfl", "nba", "nhl", "mlb"], description: "Sport key; defaults to nfl." },
+      scope: { type: "string", enum: [...OPINION_SCOPES], description: "Optional league scope filter (redraft, dynasty, keeper)." },
+      stance: { type: "string", enum: [...OPINION_STANCES], description: "Optional stance filter (like, neutral, dislike, exclude, target, avoid)." },
+      player: { type: "string", maxLength: 80, description: "Optional case-insensitive player name substring filter (max 80 chars)." }
+    }, additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
   { name: "validate_claim_queue", description: "Validate an ordered waiver claim queue locally (groups shared-drop fallback alternatives into one acquisition, checks pickup caps, duplicate adds, and protected drops, and optionally filters scheduled game dates against clearDate/windowEnd). Read only.",
     inputSchema: { type: "object", properties: {
       claims: { type: "array", maxItems: 50, description: "Ordered waiver claims to validate (max 50).",
@@ -415,6 +424,7 @@ const ANALYSIS_TOOLS = new Set([
   "get_guillotine_history",
   "get_ranker_calibration",
   "get_roto_start_worthiness",
+  "get_player_opinions",
   "validate_claim_queue"
 ]);
 const RANKER_SPORTS = new Set(["nfl", "nba", "nhl", "mlb"]);
@@ -431,7 +441,7 @@ async function mcpPost(req, deps, access) {
   const fail = (code, message) => response({ jsonrpc: "2.0", id: rpc.id, error: { code, message } });
   if (rpc.method === "initialize") {
     return send({ protocolVersion: "2025-11-25", capabilities: { tools: { listChanged: false } },
-      serverInfo: { name: "aeo-draft-lab", version: "1.4.0" }, instructions: "Read-only Yahoo fantasy trades, NHL rosters/waivers, in-season coverage/briefings, roto/auction analysis, roto games-cap start-worthiness, guillotine FAAB history, Ranker valuation calibration, and claim-queue validation tools. No roster or transaction writes are available." });
+      serverInfo: { name: "aeo-draft-lab", version: "1.5.0" }, instructions: "Read-only Yahoo fantasy trades, NHL rosters/waivers, in-season coverage/briefings, roto/auction analysis, roto games-cap start-worthiness, guillotine FAAB history, Ranker valuation calibration, saved player opinions, and claim-queue validation tools. No roster or transaction writes are available." });
   }
   if (rpc.method === "ping") return send({});
   if (rpc.method === "tools/list") return send({ tools: TOOLS.filter(t =>
@@ -508,6 +518,18 @@ async function mcpPost(req, deps, access) {
     } else if (toolName === "get_roto_start_worthiness" && scopeAllowed(access.scope, ANALYSIS_SCOPE)) {
       if (typeof args.league !== "string" || !/^[a-z0-9-]{1,40}$/.test(args.league)) return fail(-32602, "A valid league slug is required");
       data = await deps.getRotoStartWorthiness(args.league, access.subject);
+    } else if (toolName === "get_player_opinions" && scopeAllowed(access.scope, ANALYSIS_SCOPE)) {
+      const sport = args.sport == null ? "nfl" : args.sport;
+      if (typeof sport !== "string" || !RANKER_SPORTS.has(sport)) return fail(-32602, "Invalid sport");
+      if (args.scope != null && (typeof args.scope !== "string" || !OPINION_SCOPES.includes(args.scope))) return fail(-32602, "Invalid scope");
+      if (args.stance != null && (typeof args.stance !== "string" || !OPINION_STANCES.includes(args.stance))) return fail(-32602, "Invalid stance");
+      if (args.player != null && (typeof args.player !== "string" || args.player.length > 80)) return fail(-32602, "Invalid player filter");
+      data = await deps.getPlayerOpinions({
+        sport,
+        ...(args.scope != null ? { scope: args.scope } : {}),
+        ...(args.stance != null ? { stance: args.stance } : {}),
+        ...(args.player != null && args.player.trim() ? { player: args.player.trim() } : {})
+      }, access.subject);
     } else if (toolName === "validate_claim_queue" && scopeAllowed(access.scope, ANALYSIS_SCOPE)) {
       if (!Array.isArray(args.claims) || args.claims.length > 50) return fail(-32602, "claims must be an array of at most 50 items");
       for (const c of args.claims) {

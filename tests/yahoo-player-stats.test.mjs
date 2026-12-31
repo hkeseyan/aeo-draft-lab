@@ -4,6 +4,7 @@ import {
   blendLivePerGameStats,
   deriveRecentFormFromYahooStats,
   nbaNineCatPerGameIndex,
+  nhlPerGameIndex,
   parseMinutesValue,
   parseYahooPlayerStatsPayload,
   rosterStatsKey,
@@ -195,4 +196,271 @@ assert.equal(murrayEval.slumpSignal.isRampUp, true);
   assert.equal(body.evaluationsByKey['478.p.5660'].verdict, 'SKIP_CAP_PRESERVE');
 }
 
-console.log('Yahoo live player stats parser, empirical-Bayes live blend, slump/ramp-up detection, log-priority z-score, and worker integration passed.');
+// 7. NHL skater & goalie Yahoo batched player_stats payload parsing (stat_ids + statCategories display names).
+const sampleNhlSeasonPayload = {
+  fantasy_content: {
+    league: [
+      { league_key: '476.l.141304' },
+      {
+        players: {
+          '0': {
+            player: [
+              [{ player_key: '476.p.6743' }, { name: { full: 'Connor McDavid' } }, { display_position: 'C' }],
+              {
+                player_stats: {
+                  stats: [
+                    { stat: { stat_id: '0', value: '30' } },
+                    { stat: { stat_id: '1', value: '18' } },
+                    { stat: { stat_id: '2', value: '30' } },
+                    { stat: { stat_id: '4', value: '12' } },
+                    { stat: { stat_id: '5', value: '10' } },
+                    { stat: { stat_id: '8', value: '18' } },
+                    { stat: { stat_id: '14', value: '120' } },
+                    { stat: { stat_id: '31', value: '24' } },
+                    { stat: { stat_id: '32', value: '15' } },
+                    { stat: { stat_id: '19', value: '-' } },
+                    { stat: { stat_id: '25', value: '-' } },
+                    { stat: { stat_id: '99', value: '660' } }, // custom TOI mapped via statCategories
+                  ],
+                },
+              },
+            ],
+          },
+          '1': {
+            player: [
+              [{ player_key: '476.p.7521' }, { name: { full: 'Cold Skater' } }, { display_position: 'LW/RW' }],
+              {
+                player_stats: {
+                  stats: [
+                    { stat: { stat_id: '0', value: '6' } },
+                    { stat: { stat_id: '1', value: '0' } },
+                    { stat: { stat_id: '2', value: '1' } },
+                    { stat: { stat_id: '4', value: '-5' } },
+                    { stat: { stat_id: '5', value: '2' } },
+                    { stat: { stat_id: '8', value: '0' } },
+                    { stat: { stat_id: '14', value: '8' } },
+                    { stat: { stat_id: '31', value: '4' } },
+                    { stat: { stat_id: '32', value: '2' } },
+                    { stat: { stat_id: '99', value: '72:00' } }, // 12 min/game ramp-up TOI
+                  ],
+                },
+              },
+            ],
+          },
+          '2': {
+            player: [
+              [{ player_key: '476.p.5999' }, { name: { full: 'Igor Shesterkin' } }, { display_position: 'G' }],
+              {
+                player_stats: {
+                  stats: [
+                    { stat: { stat_id: '0', value: '25' } },
+                    { stat: { stat_id: '19', value: '16' } },
+                    { stat: { stat_id: '22', value: '55' } },
+                    { stat: { stat_id: '23', value: '2.20' } },
+                    { stat: { stat_id: '24', value: '725' } },
+                    { stat: { stat_id: '25', value: '670' } },
+                    { stat: { stat_id: '26', value: '.924' } },
+                    { stat: { stat_id: '27', value: '3' } },
+                  ],
+                },
+              },
+            ],
+          },
+          '3': {
+            player: [
+              [{ player_key: '476.p.6888' }, { name: { full: 'Slumping Goalie' } }, { display_position: 'G' }],
+              {
+                player_stats: {
+                  stats: [
+                    { stat: { stat_id: '0', value: '8' } },
+                    { stat: { stat_id: '19', value: '2' } },
+                    { stat: { stat_id: '22', value: '32' } },
+                    { stat: { stat_id: '23', value: '4.00' } },
+                    { stat: { stat_id: '24', value: '216' } },
+                    { stat: { stat_id: '25', value: '184' } },
+                    { stat: { stat_id: '26', value: '.852' } },
+                    { stat: { stat_id: '27', value: '0' } },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      },
+    ],
+  },
+};
+
+const nhlStatCategories = [{ statId: '99', displayName: 'TOI' }];
+const parsedNhl = parseYahooPlayerStatsPayload(sampleNhlSeasonPayload, {
+  sport: 'nhl',
+  statCategories: nhlStatCategories,
+});
+assert.equal(parsedNhl.count, 4);
+
+const mcdavid = parsedNhl.byKey['476.p.6743'];
+assert.equal(mcdavid.gp, 30);
+assert.equal(mcdavid.mpg, 22);
+assert.equal(mcdavid.perGameStats.g, 0.6);
+assert.equal(mcdavid.perGameStats.a, 1);
+assert.equal(mcdavid.perGameStats.pm, 0.4);
+assert.equal(mcdavid.perGameStats.pim, 0.333);
+assert.equal(mcdavid.perGameStats.ppp, 0.6);
+assert.equal(mcdavid.perGameStats.sog, 4);
+assert.equal(mcdavid.perGameStats.hit, 0.8);
+assert.equal(mcdavid.perGameStats.blk, 0.5);
+assert.equal(mcdavid.perGameStats._shotsAgainst, undefined, 'skater must not emit goalie ratio fields');
+assert.equal(mcdavid.perGameStats._gaaNumerator, undefined, 'skater must not emit goalie GAA fields');
+
+const shesterkin = parsedNhl.byKey['476.p.5999'];
+assert.equal(shesterkin.gp, 25);
+assert.equal(shesterkin.totals.gaa, 2.2);
+assert.equal(shesterkin.totals.svPct, 0.924);
+assert.equal(shesterkin.perGameStats.w, 0.64);
+assert.equal(shesterkin.perGameStats.ga, 2.2);
+assert.equal(shesterkin.perGameStats.sa, 29);
+assert.equal(shesterkin.perGameStats.sv, 26.8);
+assert.equal(shesterkin.perGameStats.sho, 0.12);
+assert.equal(shesterkin.perGameStats._shotsAgainst, 29, 'goalie emits SportConfig/CategoryFit _shotsAgainst');
+assert.equal(shesterkin.perGameStats._gaaNumerator, 2.2, 'goalie emits SportConfig/CategoryFit _gaaNumerator');
+assert.equal(shesterkin.perGameStats._gaaExposure, 1, 'goalie emits SportConfig/CategoryFit _gaaExposure');
+
+// 8. NHL empirical-Bayes live stat blending for skaters & goalies.
+const baselineColdSkater = { g: 0.38, a: 0.52, pm: 0.15, ppp: 0.30, sog: 2.9, hit: 1.0, blk: 0.6 };
+const coldSkaterRow = parsedNhl.byKey['476.p.7521'];
+const blendedSkater = blendLivePerGameStats(baselineColdSkater, coldSkaterRow, coldSkaterRow);
+assert.ok(blendedSkater.perGameStats.g < baselineColdSkater.g - 0.15, 'cold NHL skater live stats pull goals/game down');
+assert.ok(blendedSkater.perGameStats.sog < baselineColdSkater.sog - 0.6, 'cold NHL skater live stats pull SOG/game down');
+
+const baselineGoalie = { w: 0.58, ga: 2.4, sa: 28.5, sv: 26.1, sho: 0.08, _shotsAgainst: 28.5, _gaaNumerator: 2.4, _gaaExposure: 1 };
+const slumpingGoalieRow = parsedNhl.byKey['476.p.6888'];
+const blendedGoalie = blendLivePerGameStats(baselineGoalie, slumpingGoalieRow, slumpingGoalieRow);
+assert.ok(blendedGoalie.perGameStats._gaaNumerator > 3.1, 'slumping NHL goalie pulls blended GAA up');
+assert.ok(
+  blendedGoalie.perGameStats.sv / blendedGoalie.perGameStats._shotsAgainst < 0.89,
+  'slumping NHL goalie pulls blended SV% down'
+);
+assert.equal(blendedGoalie.perGameStats._gaaExposure, 1);
+
+// 9. NHL composite index & auto-detected NHL recent-vs-baseline slump detection.
+assert.ok(
+  nhlPerGameIndex(mcdavid.perGameStats) > nhlPerGameIndex(coldSkaterRow.perGameStats) + 5,
+  'McDavid skater index far exceeds cold skater index'
+);
+assert.ok(
+  nhlPerGameIndex(shesterkin.perGameStats) > nhlPerGameIndex(slumpingGoalieRow.perGameStats) + 4,
+  'Shesterkin goalie index far exceeds slumping goalie index'
+);
+
+// Auto-detects `sport: 'nhl'` from yahooRosterStats.sport without passing explicit option.
+const nhlFormAuto = deriveRecentFormFromYahooStats(
+  { sport: 'nhl', season: parsedNhl, recent: parsedNhl },
+  {
+    baselinePerGameByKey: {
+      '476.p.7521': baselineColdSkater,
+      '476.p.6888': baselineGoalie,
+    },
+  }
+);
+const coldSkaterForm = nhlFormAuto['476.p.7521'];
+assert.ok(coldSkaterForm, 'derived NHL skater form entry');
+assert.equal(coldSkaterForm.lowSampleReturn, true, '6 GP skater flagged as low-sample return');
+assert.equal(coldSkaterForm.recentMinutes, 12);
+assert.equal(coldSkaterForm.baselineMinutes, 18, 'NHL low-sample TOI compares against 18-min starter baseline');
+assert.ok(coldSkaterForm.recentValue < coldSkaterForm.baselineValue - 1.5, 'cold NHL skater composite index dropped sharply');
+
+const slumpingGoalieForm = nhlFormAuto['476.p.6888'];
+assert.ok(slumpingGoalieForm, 'derived NHL goalie form entry');
+assert.ok(slumpingGoalieForm.recentValue < slumpingGoalieForm.baselineValue - 1.5, 'slumping NHL goalie composite index dropped sharply');
+
+// Explicit sport: 'nhl' works even when yahooRosterStats omits `sport`.
+const nhlFormExplicit = deriveRecentFormFromYahooStats(
+  { season: parsedNhl, recent: parsedNhl },
+  { sport: 'nhl', baselinePerGameByKey: { '476.p.6888': baselineGoalie } }
+);
+assert.equal(nhlFormExplicit['476.p.6888'].recentValue, slumpingGoalieForm.recentValue);
+
+// 10. End-to-end NHL roto start-worthiness with live Yahoo NHL stats (skaters + goalies).
+{
+  const nhlPool = loadSportPool('nhl');
+  const nhlProfile = {
+    id: 'nhl-roto-test',
+    sport: 'nhl',
+    scoringMode: 'roto',
+    maxGamesPlayed: 82,
+    starters: { C: 2, LW: 2, RW: 2, D: 2, G: 2 },
+  };
+  const nhlRoto = {
+    fetchedAt: new Date().toISOString(),
+    teams: [
+      { id: 't1', name: 'Me', mine: true, values: { G: 110, A: 185, '+/-': 12, PPP: 95, SOG: 980, BLK: 420, W: 28, GAA: 2.65, 'SV%': 0.908, SHO: 3 } },
+      { id: 't2', name: 'T2', values: { G: 115, A: 192, '+/-': 18, PPP: 100, SOG: 1020, BLK: 430, W: 30, GAA: 2.55, 'SV%': 0.912, SHO: 4 } },
+      { id: 't3', name: 'T3', values: { G: 106, A: 179, '+/-': 6, PPP: 90, SOG: 950, BLK: 410, W: 26, GAA: 2.75, 'SV%': 0.904, SHO: 2 } },
+      { id: 't4', name: 'T4', values: { G: 95, A: 160, '+/-': -5, PPP: 78, SOG: 880, BLK: 380, W: 22, GAA: 2.95, 'SV%': 0.896, SHO: 1 } },
+    ],
+  };
+  const topSkaters = nhlPool.filter((p) => p.pos !== 'G').slice(0, 9);
+  const topGoalies = nhlPool.filter((p) => p.pos === 'G').slice(0, 3);
+  const nhlRoster = [
+    ...topSkaters.map((p, i) => ({
+      player_key: `476.p.${100 + i}`,
+      name: p.name,
+      pos: p.pos,
+      team: p.team,
+      roster_slot: i < 8 ? p.pos : 'BN',
+    })),
+    ...topGoalies.map((p, i) => ({
+      player_key: `476.p.${200 + i}`,
+      name: p.name,
+      pos: 'G',
+      team: p.team,
+      roster_slot: i < 2 ? 'G' : 'BN',
+    })),
+  ];
+  // Put the 3rd bench goalie (476.p.202) into a live Yahoo NHL slump.
+  const benchGoalieName = topGoalies[2].name;
+  const benchGoaliePayload = {
+    fantasy_content: {
+      league: [
+        { league_key: '476.l.141304' },
+        {
+          players: {
+            '0': {
+              player: [
+                [{ player_key: '476.p.202' }, { name: { full: benchGoalieName } }, { display_position: 'G' }],
+                {
+                  player_stats: {
+                    stats: [
+                      { stat: { stat_id: '0', value: '8' } },
+                      { stat: { stat_id: '19', value: '1' } },
+                      { stat: { stat_id: '22', value: '34' } },
+                      { stat: { stat_id: '23', value: '4.25' } },
+                      { stat: { stat_id: '24', value: '210' } },
+                      { stat: { stat_id: '25', value: '176' } },
+                      { stat: { stat_id: '26', value: '.838' } },
+                      { stat: { stat_id: '27', value: '0' } },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        },
+      ],
+    },
+  };
+  const benchGoalieParsed = parseYahooPlayerStatsPayload(benchGoaliePayload, { sport: 'nhl' });
+  const nhlWorth = evaluateRotoRosterWorthiness({
+    roster: nhlRoster,
+    profile: nhlProfile,
+    rotoCurrent: nhlRoto,
+    playerPool: nhlPool,
+    yahooRosterStats: { sport: 'nhl', season: benchGoalieParsed, recent: benchGoalieParsed },
+  });
+  const bgEval = nhlWorth.evaluationsByKey['476.p.202'];
+  assert.ok(bgEval, 'NHL bench goalie evaluated');
+  assert.equal(bgEval.slumpSignal.isSlumping, true, 'live NHL goalie slump detected end-to-end');
+  assert.equal(bgEval.verdict, 'SKIP_CAP_PRESERVE', `slumping NHL bench goalie should skip cap (got ${bgEval.verdict}, score=${bgEval.score}/${bgEval.threshold})`);
+}
+
+console.log('Yahoo live player stats parser (NBA & NHL), empirical-Bayes live blend, slump/ramp-up detection, log-priority z-score, and worker integration passed.');
