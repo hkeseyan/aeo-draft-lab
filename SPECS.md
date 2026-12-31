@@ -325,6 +325,14 @@ league from its own Yahoo settings. Two real redraft leagues imported fine
   keepers. Each league uses its own `keeperRules`. Dynasty and redraft leagues
   get none. A known keeper **basketball** league (Game of Zones) gets rosters and
   costs the same way.
+  - **Next season's auction prices (2026-12-31):** the import of a known auction
+    keeper league copies how that league prices (`auctionDecay`, `auctionShape`,
+    `auctionMaxPriceShare`, `keeperHorizon`, `auctionCompetitiveness`, category
+    weights, scoring rules, and Game of Zones' category price model when the
+    league is still roto). Last season's dollar columns, injury review and keeper
+    lists are not copied, so NFL prices start from the fallback curve until new
+    market and expert values are added. The built-in 2026 Game of Zones rosters
+    and keepers are never applied to a later season's Yahoo league.
   - **Auction:** price + $1, unchanged by adds, drops or trades; undrafted $2
     (AEOK: undrafted QB $6). No limit on seasons or count beyond the non-IR
     roster and $200, with $1 held per empty non-IR spot.
@@ -348,6 +356,17 @@ league from its own Yahoo settings. Two real redraft leagues imported fine
   Superflex leagues also get the AEOK superflex ADP overrides.
 - **Built-in profiles** that know only a Yahoo league id offer **Open** and
   **Import a fresh copy**. The copy is a new profile.
+
+**Keeper costs in advice (2026-12-31).** The rules live in
+`public/keeper-rules.js`, loaded by the app and the Worker.
+`yahoo-keeper-costs.js` reads a keeper league's draft (last season's while a
+renewed league has not drafted) and any keeper history, cached a day in KV
+(`keeperBasis:<league>`). Trade Lab's pending offers, and the MCP
+`get_pending_trades` result, give each player's cost to keep next season, years
+kept, or why he can't be kept; auction offers also total each side. A player
+whose price is unknown gets no label, and a failed read adds a note without
+failing the offers. The labels are information only: they accept or reject
+nothing.
 
 **Yahoo NBA import (2026-10-17).** The Leagues tab's Yahoo card lists **NBA**
 leagues too; its sport dropdown starts on the active sport. An NBA league is

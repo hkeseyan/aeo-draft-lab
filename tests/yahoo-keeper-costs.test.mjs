@@ -1,0 +1,87 @@
+// Server-side keeper costs, with made-up Yahoo responses.
+import assert from 'node:assert/strict';
+import worker from '../worker.js';
+import { isKeeperLeague, keeperAdvice, playerKeeper } from '../yahoo-keeper-costs.js';
+
+class MemoryKv {
+  constructor(entries = {}) { this.data = new Map(Object.entries(entries).map(([k, v]) => [k, JSON.stringify(v)])); }
+  async get(key, opts) { const v = this.data.get(key); return v == null ? null : opts?.type === 'json' ? JSON.parse(v) : v; }
+  async put(key, v) { this.data.set(key, String(v)); }
+  async delete(key) { this.data.delete(key); }
+}
+
+assert.equal(isKeeperLeague({ id: 'aeo-keepers', sport: 'nfl', leagueType: 'keeper' }), true);
+assert.equal(isKeeperLeague({ id: 'x', sport: 'nba', leagueType: 'dynasty', maxKeepers: 3 }), false);
+assert.equal(isKeeperLeague({ id: 'x', sport: 'nfl' }), false, 'no keeper signal at all');
+assert.equal(isKeeperLeague({ id: 'x', sport: 'nhl', leagueType: 'keeper' }), false);
+
+// The pending-trades route attaches costs: AEO snake, 3-season limit.
+const league = '461.l.55', mine = league + '.t.1', other = league + '.t.2';
+const movement = (from, to) => ({ transaction_data: { type: 'pending_trade', source_team_key: from, destination_team_key: to } });
+const traded = (id, pos, from, to) => ({ player: [[{ player_key: '461.p.' + id }, { name: { full: 'Player ' + id } }, { display_position: pos }], movement(from, to)] });
+const transactions = { fantasy_content: { league: [{}, { transactions: { 0: { transaction: [
+  { transaction_key: league + '.pt.1', type: 'pending_trade', status: 'proposed', trader_team_key: other, tradee_team_key: mine },
+  { players: { 0: traded(1, 'WR', other, mine), 1: traded(2, 'RB', other, mine), 2: traded(3, 'WR', mine, other), 3: traded(4, 'TE', mine, other), count: 4 } }
+] }, count: 1 } }] } };
+const result = (id, round, keeper = '0', extra = {}) => ({ draft_result: { pick: round * 2, round, team_key: mine, player_key: '461.p.' + id, is_keeper: keeper, ...extra } });
+const collection = (rows) => ({ ...Object.fromEntries(rows.map((r, i) => [i, r])), count: rows.length });
+const kept = { 461: [2], 449: [2], 423: [2] };
+const calls = [];
+const oldFetch = globalThis.fetch;
+globalThis.fetch = async (input) => {
+  const url = String(input);
+  calls.push(url);
+  const json = (body) => new Response(JSON.stringify(body));
+  const game = (/\/league\/(\d+)\.l\./.exec(url) || [])[1];
+  if (url.includes('/teams')) return json({ fantasy_content: { league: [{}, { teams: { count: 2,
+    0: { team: [{ team_key: mine }, { name: 'Mine' }, { is_owned_by_current_login: 1 }] },
+    1: { team: [{ team_key: other }, { name: 'Rival' }] } } }] } });
+  if (url.includes('types=pending_trade')) return json(transactions);
+  if (url.includes('/metadata')) return json({ fantasy_content: { league: [{ league_key: game + '.l.55', season: '2026', draft_status: 'postdraft',
+    renew: game === '461' ? '449_55' : game === '449' ? '423_55' : '' }] } });
+  if (url.includes('/players;status=K')) return json({ fantasy_content: { league: [{}, { players: collection(kept[game].map((id) => ({ player: [[{ player_key: game + '.p.' + id }]] }))) }] } });
+  if (url.includes('/draftresults')) return json({ fantasy_content: { league: [{}, { draft_results: collection(
+    game === '461' ? [result(1, 6), result(2, 8, '1'), result(3, 1)] : [result(2, 9)]) }] } });
+  return new Response('unexpected ' + url, { status: 404 });
+};
+const kv = new MemoryKv({
+  'league:aeo-keepers': { id: 'aeo-keepers', name: 'AEO', sport: 'nfl', leagueType: 'keeper', keeperCostType: 'round', maxKeepers: 3, yahooLeagueKey: league },
+  'yahooAuth:default': { access_token: 't', expires_at: Date.now() + 600000 }
+});
+const env = { AUTH_TOKEN: 'secret', MOCKS: kv };
+const read = async () => (await worker.fetch(new Request('https://draft.test/api/yahoo/pending-trades?league=aeo-keepers', { headers: { 'x-auth-token': 'secret' } }), env, {})).json();
+try {
+  const data = await read();
+  assert.equal(data.keeper.maxKeepers, 3);
+  assert.deepEqual(data.keeper.notes, []);
+  const [offer] = data.offers;
+  assert.deepEqual(offer.receiving.map((p) => [p.keeper.label, p.keeper.yearsKept]), [['keep R5', 0], ["can't keep: 3 keeper seasons used", 3]]);
+  assert.deepEqual(offer.giving.map((p) => p.keeper.label), ["can't keep: 1st-round pick", 'keep R10']);
+  // The draft doesn't change during the season, so it is read once a day.
+  const drafts = () => calls.filter((u) => u.includes('/draftresults')).length;
+  const before = drafts();
+  assert.equal((await read()).offers[0].receiving[0].keeper.cost, 5);
+  assert.equal(drafts(), before);
+
+  // An auction league that renewed but hasn't drafted is priced from last season.
+  const rows = { fantasy_content: { league: [{}, { draft_results: collection([result(1, 1, '0', { cost: '30' })]) }] } };
+  const paths = [];
+  const advice = await keeperAdvice({
+    kv: new MemoryKv(), key: '470.l.9',
+    profile: { id: 'aeok-auction', sport: 'nfl', keeperCostType: 'dollar' },
+    read: async (path) => { paths.push(path); return path.includes('metadata') ? { meta: { draft_status: 'predraft', renew: '461_8' } } : rows; },
+    collect: (raw, type) => type === 'league' ? [raw.meta] : raw.fantasy_content.league[1].draft_results[0] ? [raw.fantasy_content.league[1].draft_results[0].draft_result] : [],
+    playerRows: () => []
+  });
+  assert.ok(paths.includes('league/461.l.8/draftresults'));
+  assert.deepEqual([{ key: '470.p.1', pos: 'RB' }, { key: '470.p.2', pos: 'QB' }, { key: '470.p.3', pos: 'WR' }].map((p) => advice.player(p).cost), [31, 6, 2]);
+  assert.equal(advice.player({ key: '470.p.2', pos: '' }), null, 'unknown position could be a QB');
+  assert.equal(playerKeeper({ picks: {} }, { id: 'aeok-auction' }, { key: '470.p.1' }), null);
+
+  // A failed Yahoo read leaves a note and no costs.
+  const failed = await keeperAdvice({ kv: new MemoryKv(), key: league, profile: { id: 'fantastic-auction', keeperCostType: 'dollar' },
+    read: async () => { throw new Error('Yahoo API 500'); }, collect: () => [], playerRows: () => [] });
+  assert.match(failed.summary.notes[0], /could not be read/);
+  assert.equal(failed.player({ key: '461.p.1' }), null);
+} finally { globalThis.fetch = oldFetch; }
+console.log('yahoo keeper costs: ok');
