@@ -118,7 +118,8 @@ res = await handleDraftLabMcp(rpc("initialize"), env, new URL(origin + "/mcp"), 
 assert.equal(res.status, 200);
 const initRes = (await res.json()).result;
 assert.ok(initRes.capabilities.tools);
-assert.equal(initRes.serverInfo.version, "1.6.0");
+assert.equal(initRes.serverInfo.version, "1.7.0");
+assert.match(initRes.instructions, /roto progression/i);
 assert.match(initRes.instructions, /start-worthiness/i);
 assert.match(initRes.instructions, /guillotine FAAB history/i);
 assert.match(initRes.instructions, /Ranker valuation calibration/i);
@@ -295,6 +296,17 @@ const extDeps = {
       note: "Opinions are timestamped reviewable hypotheses, never immutable filters.",
     },
   }),
+  getRotoProgression: async (slug, teamId, subject) => ({
+    tool: "roto_progression",
+    leagueId: slug,
+    teamId: teamId || "t1",
+    subject,
+    provenance: { snapshotAt: "2026-12-27T08:00:00Z", source: "yahoo_roto_current", readOnly: true },
+    data: {
+      team: { id: teamId || "t1", name: "My Team", rank: 1, points: 14, totalTeams: 2 },
+      summaryText: "My Team — Rank 1/2, 14.0 pts"
+    }
+  }),
 };
 const extParams = new URLSearchParams(params);
 extParams.set("scope", "coverage:read analysis:read");
@@ -333,6 +345,7 @@ assert.deepEqual((await res.json()).result.tools.map(t => t.name),
     "get_roto_start_worthiness",
     "get_player_opinions",
     "get_waiver_opportunities",
+    "get_roto_progression",
     "validate_claim_queue"
   ]);
 // Cannot call trades tool with only coverage:read + analysis:read.
@@ -346,6 +359,7 @@ for (const blockedTool of [
   { name: "get_waiver_opportunities", arguments: { league: "yahoo-exhibit-10" } },
   { name: "get_ranker_calibration", arguments: { sport: "nfl" } },
   { name: "get_roto_start_worthiness", arguments: { league: "game-of-zones-2026" } },
+  { name: "get_roto_progression", arguments: { league: "game-of-zones-2026" } },
   { name: "get_player_opinions", arguments: { sport: "nfl" } },
   { name: "validate_claim_queue", arguments: { claims: [{ addPlayer: "Player A", dropPlayer: "Player B" }] } }
 ]) {
@@ -444,6 +458,31 @@ for (const badOp of [
   { player: "x".repeat(81) }
 ]) {
   res = await handleDraftLabMcp(extRpc("tools/call", { name: "get_player_opinions", arguments: badOp }, 668), env, new URL(origin + "/mcp"), extDeps);
+  assert.equal((await res.json()).error.code, -32602);
+}
+
+// New analysis:read tool 16: get_roto_progression
+res = await handleDraftLabMcp(extRpc("tools/call", {
+  name: "get_roto_progression",
+  arguments: { league: "game-of-zones-2026", teamId: "t2" }
+}, 669), env, new URL(origin + "/mcp"), extDeps);
+const progOut = (await res.json()).result.structuredContent;
+assert.equal(progOut.tool, "roto_progression");
+assert.equal(progOut.leagueId, "game-of-zones-2026");
+assert.equal(progOut.teamId, "t2");
+assert.equal(progOut.subject, "owner-id");
+assert.equal(progOut.provenance.source, "yahoo_roto_current");
+assert.equal(progOut.provenance.readOnly, true);
+assert.match(progOut.data.summaryText, /My Team/);
+for (const badProg of [
+  {},
+  { league: "" },
+  { league: "BAD SLUG!" },
+  { league: "game-of-zones-2026", teamId: 123 },
+  { league: "game-of-zones-2026", teamId: "" },
+  { league: "game-of-zones-2026", teamId: "x".repeat(81) }
+]) {
+  res = await handleDraftLabMcp(extRpc("tools/call", { name: "get_roto_progression", arguments: badProg }, 670), env, new URL(origin + "/mcp"), extDeps);
   assert.equal((await res.json()).error.code, -32602);
 }
 
@@ -565,8 +604,9 @@ const claudeRpc = new Request(origin + "/mcp", {
   body: JSON.stringify({ jsonrpc: "2.0", method: "tools/list", id: 70 })
 });
 const claudeTools = (await (await handleDraftLabMcp(claudeRpc, env, new URL(origin + "/mcp"), extDeps)).json()).result.tools;
-assert.equal(claudeTools.length, 15, "default multi-client consent grants all 15 read-only tools");
+assert.equal(claudeTools.length, 16, "default multi-client consent grants all 16 read-only tools");
 assert.ok(claudeTools.some(t => t.name === "get_roto_start_worthiness"));
+assert.ok(claudeTools.some(t => t.name === "get_roto_progression"));
 assert.ok(claudeTools.some(t => t.name === "get_player_opinions"));
 
 // Loopback registration (Antigravity / local desktop MCP) & Gemini trusted host metadata document work too.
@@ -877,6 +917,54 @@ assert.equal(evilGoogleUserContent.status, 400, "arbitrary googleusercontent.com
   assert.equal(wWaiv.suggestedDrops[0].name, "Deep Bench Guy");
   assert.equal(wWaiv.pairings[0].addPlayer, "Alex Caruso");
   assert.deepEqual(wWaiv.pairings[0].suggestedDrops, ["Deep Bench Guy"]);
+
+  // Worker integration for get_roto_progression (MCP tool #16) and GET /api/tools/roto_progression.
+  wRes = await callWorkerMcp("get_roto_progression", { league: "missing-league" }, 107);
+  wJson = await wRes.json();
+  assert.equal(wJson.result.isError, true);
+  assert.match(wJson.result.content[0].text, /League profile not found/i);
+
+  wRes = await callWorkerMcp("get_roto_progression", { league: "nfl-league" }, 108);
+  wJson = await wRes.json();
+  assert.equal(wJson.result.isError, true);
+  assert.match(wJson.result.content[0].text, /supports NBA and NHL roto leagues/i);
+
+  wRes = await callWorkerMcp("get_roto_progression", { league: "goz-roto" }, 109);
+  wJson = await wRes.json();
+  assert.equal(wJson.result.isError, undefined);
+  const wProg = wJson.result.structuredContent;
+  assert.equal(wProg.tool, "roto_progression");
+  assert.equal(wProg.leagueId, "goz-roto");
+  assert.equal(wProg.provenance.source, "yahoo_roto_current");
+  assert.equal(wProg.provenance.readOnly, true);
+  assert.equal(wProg.provenance.snapshotAt, "2026-12-27T08:00:00Z");
+  assert.equal(wProg.data.team.id, "t1");
+  assert.equal(wProg.data.team.totalTeams, 2);
+  assert.equal(wProg.data.normalized.categories.length, 9);
+  assert.ok(wProg.data.opportunities.length > 0);
+  assert.ok(wProg.data.risks.length > 0);
+  assert.match(wProg.data.summaryText, /My Team — Rank/);
+
+  // Explicit teamId targeting Rival works too.
+  wRes = await callWorkerMcp("get_roto_progression", { league: "goz-roto", teamId: "t2" }, 110);
+  wJson = await wRes.json();
+  assert.equal(wJson.result.isError, undefined);
+  assert.equal(wJson.result.structuredContent.data.team.id, "t2");
+
+  // HTTP endpoint GET /api/tools/roto_progression works with admin auth.
+  const wHttpEnv = { MOCKS: wKv, AUTH_TOKEN: "secret" };
+  const httpProgRes = await worker.fetch(
+    new Request("https://example.test/api/tools/roto_progression?league=goz-roto&teamId=t1", {
+      headers: { "x-auth-token": "secret" }
+    }),
+    wHttpEnv
+  );
+  assert.equal(httpProgRes.status, 200);
+  const httpProg = await httpProgRes.json();
+  assert.equal(httpProg.tool, "roto_progression");
+  assert.equal(httpProg.leagueId, "goz-roto");
+  assert.equal(httpProg.provenance.source, "yahoo_roto_current");
+  assert.equal(httpProg.data.team.id, "t1");
 }
 
 console.log("Draft Lab MCP OAuth, multi-client DCR (ChatGPT/Claude/Gemini/Antigravity), independent consent, read-only tool and security tests passed.");

@@ -5,6 +5,7 @@
 // Never sends notifications by itself and never hides stale/unknown reads.
 
 import { sha256Hex } from './coverage-ledger.js';
+import { detectOpinionTriggers, normPlayerKey } from './player-opinions.js';
 import { computeWaiverClearInfo } from './waiver-opportunities.js';
 
 export const BRIEF_INDEX_KEY = 'briefIndex';
@@ -67,6 +68,10 @@ export function briefingEmailHtml(briefing, dashboardUrl = 'https://aeo-draft-la
     return `${w.leagueName}${w.mine ? ' [YOU]' : ''}: +${adds}${bid}${drops ? ` / -${drops}` : ''}`;
   });
   const drops = (briefing?.newlyDropped || []).slice(0, 12).map((d) => `${d.leagueName}: ${d.name}${d.pos ? ` (${d.pos})` : ''}${d.team ? ` ${d.team}` : ''}${d.clearLabel ? ` — ${d.clearLabel}` : ''}`);
+  const catalysts = (briefing?.opinionCatalysts || []).slice(0, 15).map((item) => {
+    const tag = item.excluded ? ' [EXCLUDED — review]' : (item.stance ? ` [${item.stance}]` : '');
+    return `${item.player}${tag}: ${item.summary}`;
+  });
   const advs = (briefing?.advisories || []).slice(0, 10).map((a) => `${a.leagueName}: ${a.message}`);
   const gaps = (briefing?.uncertainty || []).slice(0, 8).map((u) => `${u.leagueName} [${u.status}]: ${(u.reasons || [])[0] || 'Check coverage details.'}`);
   return `<div style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;max-width:680px;color:#111;line-height:1.45">
@@ -75,6 +80,7 @@ export function briefingEmailHtml(briefing, dashboardUrl = 'https://aeo-draft-la
     ${actionsHtml}
     ${listSection('Recent waiver outcomes', waivers)}
     ${listSection('Newly dropped watchlist', drops)}
+    ${listSection('Opinion catalysts / review queue', catalysts)}
     ${listSection('Advisories', advs)}
     ${listSection('Coverage gaps / uncertainty', gaps)}
     <p style="margin-top:16px;font-size:12px"><a href="${esc(dashboardUrl)}">Open Safety &amp; Coverage in AEO Draft Lab</a></p>
@@ -106,10 +112,233 @@ function isArchiveOnlyEntry(entry) {
   return Boolean(entry && (entry.archiveOnly === true || entry.monitoringMode === 'archive_only'));
 }
 
+const INJURY_STATUS_CODE_RE = /^(O|OUT|INJ|IR|IL|IL\+|IR\+|IR-LT|LTIR|OFS|NA)$/;
+const INJURY_ISSUE_TEXT_RE = /\((?:O|OUT|INJ|IR|IR\+|IL|IL\+|IR-LT|LTIR|OFS)\)|\b(?:INJ|IR|IR\+|IL\+|IR-LT|LTIR|OFS|injured)\b/i;
+
+function detectRosterStatCatalyst(seasonRow, recentRow, leagueName) {
+  if (!seasonRow || !recentRow) return null;
+  const sGp = Number(seasonRow.gp) || 0;
+  const rGp = Number(recentRow.gp) || 0;
+  if (sGp < 5 || rGp < 3) return null;
+
+  const sMpg = Number(seasonRow.mpg);
+  const rMpg = Number(recentRow.mpg);
+  if (Number.isFinite(sMpg) && sMpg >= 10 && Number.isFinite(rMpg) && rMpg > 0) {
+    const ratio = rMpg / sMpg;
+    if (ratio >= 1.25) {
+      return {
+        type: 'usage_trend',
+        summary: `Usage/minutes breakout in ${leagueName} (${rMpg.toFixed(1)} vs ${sMpg.toFixed(1)} mpg)`,
+      };
+    }
+    if (ratio <= 0.75) {
+      return {
+        type: 'usage_trend',
+        summary: `Usage/minutes slump in ${leagueName} (${rMpg.toFixed(1)} vs ${sMpg.toFixed(1)} mpg)`,
+      };
+    }
+  }
+
+  const sPts = Number(seasonRow.perGameStats?.pts);
+  const rPts = Number(recentRow.perGameStats?.pts);
+  if (Number.isFinite(sPts) && sPts >= 8 && Number.isFinite(rPts)) {
+    const ratio = rPts / sPts;
+    if (ratio >= 1.3) {
+      return {
+        type: 'usage_trend',
+        summary: `Scoring breakout in ${leagueName} (${rPts.toFixed(1)} vs ${sPts.toFixed(1)} pts/g)`,
+      };
+    }
+    if (ratio <= 0.7) {
+      return {
+        type: 'usage_trend',
+        summary: `Scoring slump in ${leagueName} (${rPts.toFixed(1)} vs ${sPts.toFixed(1)} pts/g)`,
+      };
+    }
+  }
+
+  return null;
+}
+
+// Scan saved playerOpinions:<sport> against live transaction scans (drops,
+// waiver/FAAB claims), active coverage injury flags, and optional live Yahoo
+// roster stats (slumps/breakouts) so material catalysts surface automatically
+// in the 5-minute daily briefing — even for excluded players, as reviewable
+// hypotheses. Never mutates stored opinions.
+export function collectOpinionCatalysts({
+  opinionsBySport = {},
+  activeLeagues = [],
+  txnScansByLeague = {},
+  rosterStatsByLeague = {},
+  now = Date.now(),
+} = {}) {
+  const sportIndex = new Map();
+  for (const [sportKey, doc] of Object.entries(opinionsBySport || {})) {
+    if (!doc || !doc.records) continue;
+    const records = Object.values(doc.records).filter((r) => r && r.player);
+    if (!records.length) continue;
+    const sport = String(sportKey || doc.sport || '').trim().toLowerCase();
+    if (!sport) continue;
+    const playerNamesByKey = new Map();
+    for (const r of records) {
+      const pk = normPlayerKey(r.player);
+      if (pk && !playerNamesByKey.has(pk)) playerNamesByKey.set(pk, r.player);
+    }
+    sportIndex.set(sport, { doc, playerNamesByKey, catalysts: [] });
+  }
+  if (!sportIndex.size) return [];
+
+  for (const entry of activeLeagues || []) {
+    if (!entry || isArchiveOnlyEntry(entry)) continue;
+    const sport = String(entry.sport || 'nfl').trim().toLowerCase();
+    const bucket = sportIndex.get(sport);
+    if (!bucket) continue;
+
+    const leagueId = entry.leagueId;
+    const leagueName = entry.leagueName || leagueId || 'Unknown league';
+    const { playerNamesByKey, catalysts } = bucket;
+
+    const scan = leagueId ? txnScansByLeague?.[leagueId] : null;
+    if (scan) {
+      for (const d of scan.recentDrops || []) {
+        const name = String(d?.name || '').trim();
+        const pk = normPlayerKey(name);
+        if (!pk || !playerNamesByKey.has(pk)) continue;
+        catalysts.push({
+          player: name,
+          type: 'market_move',
+          summary: `Dropped in ${leagueName}`,
+          source: leagueName,
+          observedAt: d?.timestamp ? Number(d.timestamp) * 1000 : (scan.scannedAt || now),
+        });
+      }
+
+      for (const w of scan.recentWaiverOutcomes || []) {
+        const hasBid = w?.faab_bid != null && w.faab_bid !== '' && Number.isFinite(Number(w.faab_bid));
+        const bidNum = hasBid ? Number(w.faab_bid) : null;
+        const addedList = Array.isArray(w?.added) ? w.added : [];
+        if (!addedList.length) continue;
+        if (bidNum != null && bidNum < 5) continue;
+        const summary = bidNum != null
+          ? `Claimed on waivers in ${leagueName} ($${bidNum})`
+          : `Claimed on waivers in ${leagueName}`;
+        for (const p of addedList) {
+          const name = String(p?.name || '').trim();
+          const pk = normPlayerKey(name);
+          if (!pk || !playerNamesByKey.has(pk)) continue;
+          catalysts.push({
+            player: name,
+            type: 'market_move',
+            summary,
+            source: leagueName,
+            observedAt: w?.timestamp ? Number(w.timestamp) * 1000 : (scan.scannedAt || now),
+          });
+        }
+      }
+    }
+
+    for (const issue of entry.issues || []) {
+      if (!issue) continue;
+      const matchedInIssue = new Set();
+      const starter = issue?.detail?.starter || issue?.starter || null;
+      if (starter?.name) {
+        const status = String(starter.status || '').trim().toUpperCase();
+        const isInj = INJURY_STATUS_CODE_RE.test(status) || /injur/i.test(String(issue.code || ''));
+        const pk = normPlayerKey(starter.name);
+        if (isInj && pk && playerNamesByKey.has(pk)) {
+          matchedInIssue.add(pk);
+          catalysts.push({
+            player: starter.name,
+            type: 'injury',
+            summary: `Flagged injured in ${leagueName}`,
+            source: leagueName,
+            observedAt: entry.checkedAt || now,
+          });
+        }
+      }
+
+      const msg = String(issue.message || '');
+      const isInjuryIssue = /injur/i.test(String(issue.code || '')) || INJURY_ISSUE_TEXT_RE.test(msg);
+      if (isInjuryIssue && msg) {
+        const paddedMsg = ` ${normPlayerKey(msg)} `;
+        for (const [pk, opPlayerName] of playerNamesByKey.entries()) {
+          if (matchedInIssue.has(pk)) continue;
+          if (paddedMsg.includes(` ${pk} `)) {
+            matchedInIssue.add(pk);
+            catalysts.push({
+              player: opPlayerName,
+              type: 'injury',
+              summary: `Flagged injured in ${leagueName}`,
+              source: leagueName,
+              observedAt: entry.checkedAt || now,
+            });
+          }
+        }
+      }
+    }
+
+    const rosterStats = leagueId ? rosterStatsByLeague?.[leagueId] : null;
+    if (rosterStats?.season?.byKey && rosterStats?.recent?.byKey) {
+      const seasonByKey = rosterStats.season.byKey;
+      const recentByKey = rosterStats.recent.byKey;
+      for (const [playerKey, recentRow] of Object.entries(recentByKey)) {
+        const seasonRow = seasonByKey[playerKey];
+        const name = String(recentRow?.name || seasonRow?.name || '').trim();
+        const pk = normPlayerKey(name);
+        if (!pk || !playerNamesByKey.has(pk)) continue;
+        const shift = detectRosterStatCatalyst(seasonRow, recentRow, leagueName);
+        if (!shift) continue;
+        catalysts.push({
+          player: name,
+          type: shift.type,
+          summary: shift.summary,
+          source: leagueName,
+          observedAt: rosterStats.fetchedAt || now,
+        });
+      }
+    }
+  }
+
+  const deduped = new Map();
+  for (const [sport, { doc, catalysts }] of sportIndex.entries()) {
+    if (!catalysts.length) continue;
+    const detected = detectOpinionTriggers(doc, catalysts, { now });
+    for (const t of detected.triggers || []) {
+      const leagueName = t.source || '';
+      const dedupeKey = `${sport}::${normPlayerKey(t.player)}::${t.catalystType}::${t.whatChanged}::${leagueName}`;
+      const existing = deduped.get(dedupeKey);
+      const item = {
+        sport,
+        player: t.player,
+        stance: t.currentStance,
+        excluded: Boolean(t.wasExcluded),
+        catalystType: t.catalystType,
+        summary: t.whatChanged,
+        proposedAction: t.proposedAction,
+        leagueName,
+      };
+      if (!existing || (item.excluded && !existing.excluded)) {
+        deduped.set(dedupeKey, item);
+      }
+    }
+  }
+
+  const typeOrder = { injury: 0, market_move: 1, usage_trend: 2 };
+  return [...deduped.values()].sort(
+    (a, b) =>
+      Number(b.excluded) - Number(a.excluded) ||
+      (typeOrder[a.catalystType] ?? 9) - (typeOrder[b.catalystType] ?? 9) ||
+      String(a.player).localeCompare(String(b.player)) ||
+      String(a.leagueName).localeCompare(String(b.leagueName))
+  );
+}
+
 export function buildDailyBriefing({
   coverageSummary,
   coverageEntries,
   txnScansByLeague = {},
+  opinionsBySport = {},
+  rosterStatsByLeague = {},
   now = Date.now(),
 }) {
   const rawLeagues = Array.isArray(coverageEntries)
@@ -224,6 +453,14 @@ export function buildDailyBriefing({
   waiverOutcomes.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
   newlyDropped.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
 
+  const opinionCatalysts = collectOpinionCatalysts({
+    opinionsBySport,
+    activeLeagues,
+    txnScansByLeague,
+    rosterStatsByLeague,
+    now,
+  }).slice(0, 15);
+
   const lines = [];
   lines.push(`Fantasy briefing — ${fmtPt(now)}`);
   const archivedNote = archivedLeagues.length ? `, ${archivedLeagues.length} archive-only` : '';
@@ -262,6 +499,15 @@ export function buildDailyBriefing({
     }
   }
 
+  if (opinionCatalysts.length) {
+    lines.push('');
+    lines.push(`Opinion catalysts / review queue (${opinionCatalysts.length}):`);
+    for (const c of opinionCatalysts) {
+      const tag = c.excluded ? ' [EXCLUDED — review]' : (c.stance ? ` [${c.stance}]` : '');
+      lines.push(`- ${c.player}${tag}: ${c.summary}`);
+    }
+  }
+
   if (advisories.length) {
     lines.push('');
     lines.push(`Advisories (${advisories.length}):`);
@@ -290,6 +536,7 @@ export function buildDailyBriefing({
     newlyDropped: newlyDropped.slice(0, 30),
     actionItems,
     advisories,
+    opinionCatalysts,
     uncertainty,
     textSummary: lines.join('\n'),
   };

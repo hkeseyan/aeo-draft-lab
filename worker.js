@@ -37,7 +37,7 @@ import {
   sendApnsNotification
 } from './mobile-push.js';
 import './public/keeper-rules.js';
-import { PlayerPools, SportConfig, AuctionReview, CategoryGaps, RotoForecast, TradePartners, loadSportPool, buildServerRotoInput, projectServerRoto } from './roto-server.js';
+import { PlayerPools, SportConfig, AuctionReview, CategoryFit, CategoryGaps, RotoForecast, RotoProgression, TradePartners, loadSportPool, buildServerRotoInput, projectServerRoto } from './roto-server.js';
 import { BRIEF_EMAIL_CONFIG_KEY, BRIEF_INDEX_KEY, MAX_SAVED_BRIEFINGS, briefContentHash, briefKey, briefingEmailHtml, buildDailyBriefing } from './daily-briefing.js';
 import { reconstructGuillotineMarket } from './guillotine-faab-history.js';
 import { detectOpinionTriggers, normPlayerKey, opinionsKey, upsertOpinion } from './player-opinions.js';
@@ -2481,14 +2481,32 @@ async function loadCoverageOverview(kv) {
 }
 __name(loadCoverageOverview, "loadCoverageOverview");
 async function buildCurrentDailyBriefing(kv) {
-  const coverageSummary = await loadCoverageOverview(kv);
+  const [coverageSummary, nflOpinions, nbaOpinions, nhlOpinions] = await Promise.all([
+    loadCoverageOverview(kv),
+    kv.get(opinionsKey("nfl"), { type: "json" }),
+    kv.get(opinionsKey("nba"), { type: "json" }),
+    kv.get(opinionsKey("nhl"), { type: "json" })
+  ]);
+  const opinionsBySport = {
+    ...(nflOpinions ? { nfl: nflOpinions } : {}),
+    ...(nbaOpinions ? { nba: nbaOpinions } : {}),
+    ...(nhlOpinions ? { nhl: nhlOpinions } : {})
+  };
   const txnScansByLeague = {};
-  for (const entry of coverageSummary.leagues) {
-    if (entry.archiveOnly || entry.monitoringMode === "archive_only") continue;
-    const scan = await kv.get(txnScanKey(entry.leagueId), { type: "json" });
+  const rosterStatsByLeague = {};
+  const activeEntries = coverageSummary.leagues.filter(
+    (entry) => !(entry.archiveOnly || entry.monitoringMode === "archive_only")
+  );
+  await Promise.all(activeEntries.map(async (entry) => {
+    const sport = String(entry.sport || "nfl").toLowerCase();
+    const [scan, stats] = await Promise.all([
+      kv.get(txnScanKey(entry.leagueId), { type: "json" }),
+      sport === "nba" || sport === "nhl" ? kv.get(rosterStatsKey(entry.leagueId), { type: "json" }) : Promise.resolve(null)
+    ]);
     if (scan) txnScansByLeague[entry.leagueId] = scan;
-  }
-  return buildDailyBriefing({ coverageSummary, txnScansByLeague });
+    if (stats) rosterStatsByLeague[entry.leagueId] = stats;
+  }));
+  return buildDailyBriefing({ coverageSummary, txnScansByLeague, opinionsBySport, rosterStatsByLeague });
 }
 __name(buildCurrentDailyBriefing, "buildCurrentDailyBriefing");
 async function persistDailyBriefing(kv, now = Date.now()) {
@@ -2581,6 +2599,110 @@ async function toolCategoryGapsFromCache(kv, lg, teamId) {
   };
 }
 __name(toolCategoryGapsFromCache, "toolCategoryGapsFromCache");
+async function toolRotoProgressionFromCache(kv, lg, teamId) {
+  const profile = await kv.get(leagueProfileKey(lg), { type: "json" });
+  if (!profile) throw new Error("League profile not found.");
+  if (!["nba", "nhl"].includes(profile.sport || "")) throw new Error("roto_progression supports NBA and NHL roto leagues.");
+  const now = Date.now();
+  const asOfDate = localDate(new Date(now));
+  const [current, snapshot, nbaSeasonSnap] = await Promise.all([
+    kv.get(rotoCurrentKey(lg), { type: "json" }),
+    kv.get(leagueSnapshotKey(lg), { type: "json" }),
+    profile.sport === "nba" ? kv.get(nbaSeasonKey(currentNbaSeason(new Date(now))), { type: "json" }) : Promise.resolve(null)
+  ]);
+  if (!current?.teams?.length) throw new Error("No live Yahoo roto standings cached yet for this league (rotoCurrent).");
+  const categories = SportConfig.rotoCategories(profile.sport, profile);
+  const standings = RotoForecast.standings(current.teams, categories);
+  const gapsResult = CategoryGaps.categoryGaps(standings, categories, teamId);
+  if (!gapsResult) throw new Error("Target team not found in standings.");
+
+  const resolvedTeamId = gapsResult.teamId || teamId;
+  const targetStanding = standings.find((t) => resolvedTeamId ? t.id === resolvedTeamId : t.mine) || standings[0];
+  const schedulesByTeam = nbaSeasonSnap?.teams && typeof nbaSeasonSnap.teams === "object" ? nbaSeasonSnap.teams : null;
+  let enrichedStandings = standings;
+  let fitScores = [];
+  let hasProjectedRoster = false;
+
+  try {
+    const rawTeamsWithPlayers = current.teams.some((t) => Array.isArray(t.players) && t.players.length)
+      ? current.teams
+      : (Array.isArray(snapshot?.roster) && snapshot.roster.length && targetStanding?.mine
+        ? [{
+          id: targetStanding.id,
+          name: targetStanding.name,
+          mine: true,
+          players: snapshot.roster.map((p) => ({
+            name: p.name,
+            pos: p.pos,
+            team: p.team,
+            status: p.injury_status || p.status || ""
+          }))
+        }]
+        : null);
+    if (rawTeamsWithPlayers) {
+      const projected = projectServerRoto({
+        league: profile,
+        sportId: profile.sport,
+        rawTeams: rawTeamsWithPlayers,
+        schedulesByTeam,
+        today: asOfDate
+      });
+      const projById = new Map((projected.teams || []).map((t) => [t.id, t]));
+      enrichedStandings = standings.map((row) => {
+        const proj = projById.get(row.id);
+        return proj ? { ...row, usage: proj.usage || [], players: proj.players || [] } : row;
+      });
+      const enrichedTarget = enrichedStandings.find((t) => t.id === resolvedTeamId) || null;
+      if (enrichedTarget?.players?.length) {
+        hasProjectedRoster = true;
+        const opps = CategoryGaps.closestOpportunities(gapsResult, 3);
+        const risks = CategoryGaps.mostAtRisk(gapsResult, 3);
+        const weights = new Map();
+        opps.concat(risks).forEach((g) => weights.set(g.key, (weights.get(g.key) || 0) + 1));
+        const contested = [...weights.entries()].map(([key, weight]) => ({ key, weight }));
+        fitScores = CategoryFit.fitScores(enrichedTarget, categories, contested) || [];
+      }
+    }
+  } catch {
+    enrichedStandings = standings;
+    fitScores = [];
+    hasProjectedRoster = false;
+  }
+
+  const model = {
+    teams: enrichedStandings,
+    standings: enrichedStandings,
+    categories,
+    weekly: profile.lineupPeriod === "weekly",
+    seasonEndDate: profile.seasonEndDate || null
+  };
+  const note = RotoProgression.buildWeeklyNote({
+    model,
+    teamId: resolvedTeamId,
+    fitScores,
+    gapsResult,
+    asOfDate,
+    seasonEndDate: profile.seasonEndDate || null
+  });
+  if (!note) throw new Error("Could not build roto progression note.");
+
+  return {
+    tool: "roto_progression",
+    leagueId: lg,
+    provenance: {
+      snapshotAt: current.fetchedAt || null,
+      source: "yahoo_roto_current",
+      readOnly: true,
+      assumptions: [
+        hasProjectedRoster
+          ? "Standings and gaps computed from cached Yahoo season-to-date totals; cap pacing, player buckets, and filler targets enriched via server roto projection."
+          : "Computed directly from cached Yahoo season-to-date category totals."
+      ]
+    },
+    data: note
+  };
+}
+__name(toolRotoProgressionFromCache, "toolRotoProgressionFromCache");
 async function toolTradePartnersFromCache(kv, lg, teamId, topN = 5) {
   const profile = await kv.get(leagueProfileKey(lg), { type: "json" });
   if (!profile) throw new Error("League profile not found.");
@@ -3194,7 +3316,8 @@ var worker_default = {
             throw new Error(`No cached league snapshot or transaction scan found for ${slug}.`);
           }
           return report;
-        }
+        },
+        getRotoProgression: (slug, teamId) => toolRotoProgressionFromCache(env.MOCKS, slug, teamId)
       });
     }
     if (path.startsWith("/auth/mobile/")) {
@@ -4683,6 +4806,17 @@ var worker_default = {
             provenance: { snapshotAt, source: provenanceSource, readOnly: true, assumptions },
             data: partners
           });
+        }
+        if (tool === "roto_progression") {
+          if (request.method !== "GET") return J({ error: "method" }, 405);
+          const teamId = url.searchParams.get("teamId") || undefined;
+          try {
+            return J(await toolRotoProgressionFromCache(kv, lg, teamId));
+          } catch (err) {
+            const msg = String(err?.message || "Failed to compute roto progression.");
+            const status = /not found|No live Yahoo roto standings/i.test(msg) ? 404 : 400;
+            return J({ error: msg }, status);
+          }
         }
         if (tool === "auction_review") {
           if (request.method !== "GET" && request.method !== "POST") return J({ error: "method" }, 405);
