@@ -755,7 +755,10 @@ Each player has two values, built this way:
 
 **Gap** is market rank minus Mine rank among rostered players. **Trade check**
 totals Market and Mine for each side, under that side's outlook; picks count at
-market value. They are plain sums with no package (2-for-1) adjustment. Picks
+market value. When one side has more pieces (2-for-1), its extra, smallest ones
+count only above 800, for the roster spot each takes; the plain sum is shown
+beside it. 800 was fitted on 39 uneven 2026 trades in the user's superflex
+leagues, using values from 2026-12-31: a rough check, not a model. Picks
 (next three drafts, after Sleeper's trades) carry market value only.
 
 ## App shape
