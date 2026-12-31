@@ -231,6 +231,28 @@ final class DraftLabAPI {
         )
     }
 
+    func fetchDynastyBoard(leagueId: String) async throws -> DynastyBoardResponse {
+        try await get(
+            path: "/api/dynasty/board",
+            query: [URLQueryItem(name: "league", value: leagueId)]
+        )
+    }
+
+    func saveDynastyAdjustment(playerId: String, pct: Int) async throws -> [String: Int] {
+        struct Payload: Encodable {
+            let id: String
+            let pct: Int
+        }
+        let res: DynastyAdjustResponse = try await send(
+            method: "PUT",
+            path: "/api/dynasty/adjust",
+            query: [],
+            bodyData: try encoder.encode(Payload(id: playerId, pct: pct)),
+            allowRefreshRetry: true
+        )
+        return res.adjust
+    }
+
     // MARK: - Mobile Push Preferences, Dry-Run Preview & APNs Devices
 
     func fetchPushPrefs() async throws -> MobilePushPrefsResponse {

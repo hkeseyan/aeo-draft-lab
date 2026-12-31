@@ -916,4 +916,73 @@ final class AEODraftLabTests: XCTestCase {
         XCTAssertEqual(sorted.first?.name, "Clingan")
         XCTAssertEqual(sorted.first?.verdict, "SKIP_CAP_PRESERVE")
     }
+
+    func testDynastyBoardDecodingAndMineGapAdjustments() throws {
+        let json = """
+        {
+          "league": {
+            "name": "Peak D23",
+            "season": "2026",
+            "dynasty": true,
+            "settings": { "qbs": 2, "teams": 12, "ppr": 1, "tep": "te+" },
+            "passTd": 6,
+            "tePremium": 0.5
+          },
+          "market": { "source": "FantasyCalc", "url": "https://fantasycalc.com", "key": "q2-t12-p1-te+", "fetchedAt": 1798650000000, "error": "" },
+          "production": { "season": 2025, "maxGames": 17 },
+          "uncounted": ["pass_cmp"],
+          "marketShare": 0.7,
+          "adjust": { "4046": 10 },
+          "teams": [
+            {
+              "rosterId": 1,
+              "name": "kyos",
+              "players": ["4046"],
+              "picks": [
+                { "id": "2027-1-1", "name": "2027 1st", "from": 1, "market": 4800, "mine": { "contending": 3360, "neutral": 4800, "rebuilding": 6240 } }
+              ]
+            }
+          ],
+          "players": {
+            "4046": {
+              "name": "Josh Allen",
+              "pos": "QB",
+              "age": 29,
+              "market": 9000,
+              "trend": 100,
+              "redraft": 8800,
+              "ppg": 24.8,
+              "mine": { "contending": 9500, "neutral": 9200, "rebuilding": 8700 }
+            }
+          },
+          "unmatched": 0
+        }
+        """
+        let board = try JSONDecoder().decode(DynastyBoardResponse.self, from: Data(json.utf8))
+        XCTAssertEqual(board.league.settings.shortSummary, "SF · 12T · 1 PPR · TE+")
+        XCTAssertEqual(board.uncounted, ["pass_cmp"])
+        let allen = try XCTUnwrap(board.players["4046"])
+        // Neutral base 9200 * 1.10 personal adjustment = 10120; Gap = 10120 - 9000 = +1120.
+        let mineNeutral = try XCTUnwrap(DynastyTradeMath.mineValue(player: allen, playerId: "4046", outlook: .neutral, adjust: board.adjust))
+        XCTAssertEqual(mineNeutral, 10120, accuracy: 0.01)
+        let gapNeutral = try XCTUnwrap(DynastyTradeMath.gap(player: allen, playerId: "4046", outlook: .neutral, adjust: board.adjust))
+        XCTAssertEqual(gapNeutral, 1120, accuracy: 0.01)
+    }
+
+    func testDynastyPackageValueAndUnevenTradeMath() {
+        // 2-for-1 trade: incoming [5000, 1200] vs outgoing [5600].
+        // Second incoming piece counts only above SPOT_VALUE (800): 5000 + (1200 - 800) = 5400.
+        // Adjusted net = 5400 - 5600 = -200, whereas plain net = 6200 - 5600 = +600.
+        let net = DynastyTradeMath.netTrade(incoming: [5000, 1200], outgoing: [5600])
+        XCTAssertEqual(net.adjusted, -200, accuracy: 0.01)
+        XCTAssertEqual(net.plain, 600, accuracy: 0.01)
+
+        // Small throw-in below SPOT_VALUE (500) adds 0 to package value.
+        XCTAssertEqual(DynastyTradeMath.packageValue([5000, 500], otherCount: 1), 5000, accuracy: 0.01)
+
+        // Even 2-for-2 trade has zero package penalty.
+        let even = DynastyTradeMath.netTrade(incoming: [4000, 2000], outgoing: [3500, 2100])
+        XCTAssertEqual(even.adjusted, even.plain, accuracy: 0.01)
+        XCTAssertEqual(even.adjusted, 400, accuracy: 0.01)
+    }
 }
