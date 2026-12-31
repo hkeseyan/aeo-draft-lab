@@ -4912,28 +4912,28 @@ function byKeeperChoice(habits){
   const want=x=>!habits?x.val:x.pos==='RB'?x.val+habits.rbExtra:x.pos==='TE'&&x.val<habits.teFull?x.val-habits.teShort:x.val;
   return (a,b)=>group(a)-group(b)||(group(a)===0?want(b)-want(a):group(a)===1?b.val-a.val:0);
 }
-function keeperDraftBoard(keepers,pickOwner,lean=activeLean()){
+function keeperDraftBoard(keepers,pickOwner,lean=activeLean(),adpOf=marketAdp){
   const {paid}=payKeepers(keepers,pickOwner||ownerOf);
   const used=new Set(paid.map(x=>x.pick)), own=new Map(paid.map(x=>[x.p.id,x.pick]));
   const open=[];for(let o=1;o<=totalPicks;o++)if(!used.has(o))open.push(o);
   const gone=new Set(keepers.map(k=>(findPlayer(k.name)||{}).id));
   if(lean){
-    const free=PLAYERS.filter(p=>!gone.has(p.id)).sort((a,b)=>marketAdp(a)-marketAdp(b));
+    const free=PLAYERS.filter(p=>!gone.has(p.id)).sort((a,b)=>adpOf(a)-adpOf(b));
     const ranks=list=>new Map(DraftLean.order(list,lean).map((p,i)=>[p.id,i]));
     const base=ranks(free);
     return player=>{
       const mine=own.get(player.id);
       if(!gone.has(player.id))return open[base.get(player.id)]||null;
       // A kept player is priced with his own pick handed back.
-      let at=free.findIndex(p=>marketAdp(p)>=marketAdp(player));if(at<0)at=free.length;
+      let at=free.findIndex(p=>adpOf(p)>=adpOf(player));if(at<0)at=free.length;
       const i=ranks(free.slice(0,at).concat(player,free.slice(at))).get(player.id);
       const mineOpen=mine==null?open:open.concat(mine).sort((a,b)=>a-b);
       return mineOpen[i]||null;
     };
   }
-  const adps=PLAYERS.filter(p=>!gone.has(p.id)).map(marketAdp).sort((a,b)=>a-b);
+  const adps=PLAYERS.filter(p=>!gone.has(p.id)).map(adpOf).sort((a,b)=>a-b);
   return player=>{
-    const adp=marketAdp(player);let lo=0,hi=adps.length;
+    const adp=adpOf(player);let lo=0,hi=adps.length;
     while(lo<hi){const mid=(lo+hi)>>1;if(adps[mid]<adp)lo=mid+1;else hi=mid;}
     const mine=own.get(player.id);
     if(mine==null)return open[lo]||null;
@@ -4946,11 +4946,11 @@ const roundOfPick=pick=>pick==null?LEAGUE.rounds+1:Math.ceil(pick/LEAGUE.teams);
 // Rivals keep their best players, so before declarations each team in `teams`
 // ([{slot, roster:[{name, round}]}]) is given up to maxKeepers positive-value
 // keepers. Two passes: the second prices them against the first's board.
-function projectKeepers(base,teams,pickOwner,habits=activeKeeperHabits()){
+function projectKeepers(base,teams,pickOwner,habits=activeKeeperHabits(),adpOf=marketAdp){
   let extra=[];
   const choice=byKeeperChoice(habits);
   for(let pass=0;pass<2;pass++){
-    const goes=keeperDraftBoard(base.concat(extra),pickOwner);
+    const goes=keeperDraftBoard(base.concat(extra),pickOwner,undefined,adpOf);
     extra=teams.flatMap(t=>t.roster.map(r=>{
         const p=findPlayer(r.name);if(!p)return null;
         const pick=goes(p);return {name:r.name,team:t.slot,round:r.round,pick,pos:p.pos,val:r.round-roundOfPick(pick)};
@@ -7850,6 +7850,22 @@ async function yahooLeagueBoard(key,teamList,slot,{auction,rules,meta,keeperLeag
   });
   return {teams,rows,rostersRaw:lines.join('\n'),keepers:results.filter(r=>r.keeper).length,priced,lastSeason,notes};
 }
+// Next season's order for a football snake league (the user, 2026-12-31): each
+// position keeps its places on the ADP board, and its players fill them in the
+// order of the early next-season estimate. Those it doesn't cover follow, in ADP
+// order. Returns player -> the ADP to order him by, or null without an estimate.
+function nextSeasonAdp(){
+  if(SPORT.id!=='nfl'||!globalThis.KeeperRules)return null;
+  const table=KeeperRules.priceTable(globalThis.NextSeasonPrices,LEAGUE.superflex?'aeok-auction':'fantastic-auction',new Date().toISOString().slice(0,10));
+  if(!table)return null;
+  const worth=p=>{const r=KeeperRules.priceRange(table,p.name,p.pos);return r?(r[0]+r[1])/2:-1;};
+  const out=new Map();
+  ['QB','RB','WR','TE'].forEach(pos=>{
+    const byAdp=PLAYERS.filter(p=>p.pos===pos).sort((a,b)=>marketAdp(a)-marketAdp(b)), places=byAdp.map(marketAdp);
+    byAdp.slice().sort((a,b)=>worth(b)-worth(a)).forEach((p,i)=>out.set(p.id,places[i]));   // ties keep ADP order
+  });
+  return p=>out.has(p.id)?out.get(p.id):marketAdp(p);
+}
 // Read-only: what each rostered player would cost to keep next season, worked
 // out from this season's Yahoo draft. The saved league is left alone.
 // The early price range for next season's auction, for the leagues it was built
@@ -7900,12 +7916,14 @@ async function showYahooKeeperCosts(){
     const owners=[...new Set(board.rows.slice().sort((a,b)=>b.mine-a.mine||a.owner.localeCompare(b.owner)).map(r=>r.owner))];
     // Next season nobody has declared, so every team is assumed to keep its best.
     let goes=null;
+    const estimate=auction?null:nextSeasonAdp();
     if(!auction&&owners.length===LEAGUE.teams&&LEAGUE.maxKeepers>0){
       const own=ov=>slotForOverall(ov).slot;   // this season's pick trades don't carry over
       const teams=owners.map((o,i)=>({slot:OWNER_SLOT[o]||i+1,roster:board.rows.filter(r=>r.owner===o&&r.cost!=='NONE')
         .map(r=>({name:r.name,round:r.cost}))}));
       if(new Set(teams.map(t=>t.slot)).size!==teams.length)teams.forEach((t,i)=>t.slot=i+1);
-      goes=keeperDraftBoard(projectKeepers([],teams,own),own);
+      const adpOf=estimate||marketAdp;
+      goes=keeperDraftBoard(projectKeepers([],teams,own,undefined,adpOf),own,undefined,adpOf);
     }
     const showYears=!!rules.maxKeeperSeasons;
     const showPrice=auction&&!!nextSeasonTable();
@@ -7947,7 +7965,9 @@ async function showYahooKeeperCosts(){
       card.appendChild(table);box.appendChild(card);
     });
     status.textContent=(board.priced?'Nothing saved. ✕ = can’t be kept.':'No costs to show.')
-      +(goes?' “Goes” assumes each team keeps its best '+LEAGUE.maxKeepers+', on last preseason’s ADP'+(activeLean()?', mixed by position the way this league drafts':'')+'.':'')
+      +(goes?' “Goes” assumes each team keeps its best '+LEAGUE.maxKeepers+(estimate
+        ?', and ranks players within a position by the early '+globalThis.NextSeasonPrices.season+' estimate (rankings and scoring as of '+globalThis.NextSeasonPrices.asOf+'). The mix of positions '+(activeLean()?'follows how this league drafts.':'is last preseason’s ADP.')
+        :', on last preseason’s ADP'+(activeLean()?', mixed by position the way this league drafts':'')+'.'):'')
       +(showPrice?' '+nextSeasonNote():'')
       +(board.notes.length?' ⚠ '+board.notes.join('; ')+'.':'');
   }catch(e){status.textContent='⚠ '+e.message;}
