@@ -386,6 +386,7 @@ export function auditSingleDayLineup({
   }
 
   const openSlots = [];
+  const rotoCapSkipMatches = [];
   for (const [slotKey, want] of Object.entries(expected)) {
     const have = actualCounts[slotKey] || 0;
     if (have < want) {
@@ -403,12 +404,10 @@ export function auditSingleDayLineup({
       }
       const autoSkippedFits = autoSkippedBench.filter((entry) => slotAcceptsPlayer(slotKey, entry.player, sport));
       for (const skipped of autoSkippedFits) {
-        const reasonStr = (skipped.worthiness?.reasons || []).join(', ');
-        advisories.push({
-          code: 'roto_cap_skip_recommended',
-          date,
+        rotoCapSkipMatches.push({
           slot: slotKey,
           starter: null,
+          targetLabel: `empty ${slotKey} slot`,
           skippedPlayer: {
             player_key: playerKeyOf(skipped.player),
             name: skipped.player.name,
@@ -416,7 +415,6 @@ export function auditSingleDayLineup({
             team: skipped.player.team,
           },
           worthiness: skipped.worthiness,
-          message: `${date}: Skipping ${skipped.player.name} for empty ${slotKey} slot to preserve games cap${reasonStr ? ` — ${reasonStr}.` : '.'}`,
         });
       }
       if (!candidates.length && heldPlayingBench.length) {
@@ -462,12 +460,10 @@ export function auditSingleDayLineup({
       }
       const autoSkippedFits = autoSkippedBench.filter((entry) => slotAcceptsPlayer(starter._slot, entry.player, sport));
       for (const skipped of autoSkippedFits) {
-        const reasonStr = (skipped.worthiness?.reasons || []).join(', ');
-        advisories.push({
-          code: 'roto_cap_skip_recommended',
-          date,
+        rotoCapSkipMatches.push({
           slot: starter._slot,
           starter: { player_key: playerKeyOf(starter), name: starter.name, status, team: starter.team },
+          targetLabel: `${starter._slot} ${starter.name} (${status})`,
           skippedPlayer: {
             player_key: playerKeyOf(skipped.player),
             name: skipped.player.name,
@@ -475,7 +471,6 @@ export function auditSingleDayLineup({
             team: skipped.player.team,
           },
           worthiness: skipped.worthiness,
-          message: `${date}: Skipping ${skipped.player.name} for ${starter._slot} ${starter.name} (${status}) to preserve games cap${reasonStr ? ` — ${reasonStr}.` : '.'}`,
         });
       }
       if (!candidates.length && heldPlayingBench.length) {
@@ -527,6 +522,42 @@ export function auditSingleDayLineup({
         }
       }
     }
+  }
+  // Group automatic games-cap skip recommendations into ONE concise advisory per
+  // date so multiple skipped bench options across injured starters stay glanceable.
+  if (rotoCapSkipMatches.length === 1) {
+    const m = rotoCapSkipMatches[0];
+    const reasonStr = (m.worthiness?.reasons || []).join(', ');
+    advisories.push({
+      code: 'roto_cap_skip_recommended',
+      date,
+      slot: m.slot,
+      starter: m.starter,
+      skippedPlayer: m.skippedPlayer,
+      skippedPlayers: [{ ...m.skippedPlayer, reasons: m.worthiness?.reasons || [] }],
+      worthiness: m.worthiness,
+      message: `${date}: Skipping ${m.skippedPlayer.name} for ${m.targetLabel} to preserve games cap${reasonStr ? ` — ${reasonStr}.` : '.'}`,
+    });
+  } else if (rotoCapSkipMatches.length > 1) {
+    const uniquePlayers = new Map();
+    const uniqueTargets = [];
+    for (const m of rotoCapSkipMatches) {
+      const pk = m.skippedPlayer.player_key || m.skippedPlayer.name;
+      if (!uniquePlayers.has(pk)) {
+        uniquePlayers.set(pk, { ...m.skippedPlayer, reasons: m.worthiness?.reasons || [], worthiness: m.worthiness });
+      }
+      if (!uniqueTargets.includes(m.targetLabel)) uniqueTargets.push(m.targetLabel);
+    }
+    const playersList = [...uniquePlayers.values()].sort((a, b) => a.name.localeCompare(b.name));
+    const capHeadline = playersList[0]?.reasons?.[0] || 'tight games cap';
+    advisories.push({
+      code: 'roto_cap_skip_recommended',
+      date,
+      slot: uniqueTargets.length === 1 ? rotoCapSkipMatches[0].slot : null,
+      targets: uniqueTargets,
+      skippedPlayers: playersList,
+      message: `${date}: Skipping ${playersList.length} bench option(s) for ${uniqueTargets.join(', ')} to preserve games cap (${capHeadline}): ${playersList.map((p) => p.name).join(', ')}.`,
+    });
   }
   if (excludedHoldMatches.length) {
     const heldNames = [...new Set(excludedHoldMatches.flatMap((m) => m.heldPlayers))].sort();

@@ -3,6 +3,7 @@ import worker from '../worker.js';
 import {
   blendLivePerGameStats,
   deriveRecentFormFromYahooStats,
+  mergeYahooStatBuckets,
   nbaNineCatPerGameIndex,
   nhlPerGameIndex,
   parseMinutesValue,
@@ -461,6 +462,70 @@ assert.equal(nhlFormExplicit['476.p.6888'].recentValue, slumpingGoalieForm.recen
   assert.ok(bgEval, 'NHL bench goalie evaluated');
   assert.equal(bgEval.slumpSignal.isSlumping, true, 'live NHL goalie slump detected end-to-end');
   assert.equal(bgEval.verdict, 'SKIP_CAP_PRESERVE', `slumping NHL bench goalie should skip cap (got ${bgEval.verdict}, score=${bgEval.score}/${bgEval.threshold})`);
+}
+
+// 11. Yahoo average_season fallback & mergeYahooStatBuckets derive exact GP when league-scoped totals omit stat_id "0".
+{
+  const totalsNoGp = parseYahooPlayerStatsPayload({
+    fantasy_content: {
+      players: {
+        '0': {
+          player: [
+            [{ player_key: '478.p.5660' }, { name: { full: 'Dejounte Murray' } }],
+            {
+              player_stats: {
+                stats: [
+                  { stat: { stat_id: '9004003', value: '48/118' } },
+                  { stat: { stat_id: '9007006', value: '17/20' } },
+                  { stat: { stat_id: '10', value: '11' } },
+                  { stat: { stat_id: '12', value: '124' } },
+                  { stat: { stat_id: '15', value: '31' } },
+                  { stat: { stat_id: '16', value: '34' } },
+                  { stat: { stat_id: '17', value: '11' } },
+                  { stat: { stat_id: '18', value: '0' } },
+                  { stat: { stat_id: '19', value: '26' } },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    },
+  }, { sport: 'nba' });
+  assert.equal(totalsNoGp.byKey['478.p.5660'].gp, 0);
+
+  const avgPayload = parseYahooPlayerStatsPayload({
+    fantasy_content: {
+      players: {
+        '0': {
+          player: [
+            [{ player_key: '478.p.5660' }, { name: { full: 'Dejounte Murray' } }],
+            {
+              player_stats: {
+                stats: [
+                  { stat: { stat_id: '9004003', value: '4.8/11.8' } },
+                  { stat: { stat_id: '9007006', value: '1.7/2.0' } },
+                  { stat: { stat_id: '10', value: '1.1' } },
+                  { stat: { stat_id: '12', value: '12.4' } },
+                  { stat: { stat_id: '15', value: '3.1' } },
+                  { stat: { stat_id: '16', value: '3.4' } },
+                  { stat: { stat_id: '17', value: '1.1' } },
+                  { stat: { stat_id: '18', value: '0' } },
+                  { stat: { stat_id: '19', value: '2.6' } },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    },
+  }, { sport: 'nba', isAverage: true });
+  assert.equal(avgPayload.byKey['478.p.5660'].perGameStats.pts, 12.4);
+
+  const merged = mergeYahooStatBuckets(totalsNoGp, avgPayload);
+  assert.equal(merged.byKey['478.p.5660'].gp, 10, 'exact GP derived from totals/avg (124 / 12.4 = 10)');
+  assert.equal(merged.byKey['478.p.5660'].perGameStats.pts, 12.4);
+  assert.equal(merged.byKey['478.p.5660'].perGameStats.to, 2.6);
 }
 
 console.log('Yahoo live player stats parser (NBA & NHL), empirical-Bayes live blend, slump/ramp-up detection, log-priority z-score, and worker integration passed.');

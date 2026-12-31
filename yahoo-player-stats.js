@@ -204,9 +204,10 @@ function buildStatIdMap(sport, statCategories = []) {
   return map;
 }
 
-// Parse Yahoo Fantasy `league/{key}/players;player_keys=.../stats;type=...` JSON
-// into compact non-PII per-player totals and per-game averages.
-export function parseYahooPlayerStatsPayload(raw, { sport = 'nba', statCategories = [] } = {}) {
+// Parse Yahoo Fantasy `players;player_keys=.../stats;type=...` (or league-scoped
+// `league/{key}/players;.../stats;type=average_season`) JSON into compact
+// non-PII per-player totals and per-game averages.
+export function parseYahooPlayerStatsPayload(raw, { sport = 'nba', statCategories = [], isAverage = false } = {}) {
   const normalizedSport = String(sport || 'nba').toLowerCase();
   const idMap = buildStatIdMap(normalizedSport, statCategories);
   const playerNodes = collectPlayerNodes(raw);
@@ -257,20 +258,21 @@ export function parseYahooPlayerStatsPayload(raw, { sport = 'nba', statCategorie
       }
     }
 
-    // If GP is missing on a lastmonth/lastweek payload where totals exist, infer
-    // conservatively from minutes if available (null otherwise — fail-closed).
+    // When Yahoo returns an average payload (`type=average_season` / `average_lastmonth`),
+    // values are already per-game rates; otherwise divide totals by GP when GP > 0.
     const validGp = gp != null && gp > 0 ? gp : 0;
+    const divisor = isAverage ? 1 : validGp;
     const perGameStats = {};
-    if (validGp > 0 && normalizedSport === 'nba') {
+    if (divisor > 0 && normalizedSport === 'nba') {
       for (const k of NBA_PER_GAME_KEYS) {
         if (Number.isFinite(totals[k])) {
-          perGameStats[k] = round3(totals[k] / validGp);
+          perGameStats[k] = round3(totals[k] / divisor);
         }
       }
-    } else if (validGp > 0 && normalizedSport === 'nhl') {
+    } else if (divisor > 0 && normalizedSport === 'nhl') {
       for (const k of NHL_PER_GAME_KEYS) {
         if (Number.isFinite(totals[k])) {
-          perGameStats[k] = round3(totals[k] / validGp);
+          perGameStats[k] = round3(totals[k] / divisor);
         }
       }
       // Emit SportConfig / CategoryFit derived goalie ratio keys when goalie
@@ -294,25 +296,27 @@ export function parseYahooPlayerStatsPayload(raw, { sport = 'nba', statCategorie
               ? (totals.sv || 0) + (totals.ga || 0)
               : 0;
         if (shotsAgainst > 0) {
-          perGameStats._shotsAgainst = round3(shotsAgainst / validGp);
+          perGameStats._shotsAgainst = round3(shotsAgainst / divisor);
           if (!Number.isFinite(perGameStats.sa)) {
             perGameStats.sa = perGameStats._shotsAgainst;
           }
           if (!Number.isFinite(perGameStats.sv) && Number.isFinite(totals.ga)) {
-            perGameStats.sv = round3(Math.max(0, shotsAgainst - totals.ga) / validGp);
+            perGameStats.sv = round3(Math.max(0, shotsAgainst - totals.ga) / divisor);
           }
         }
         if (Number.isFinite(totals.gaa) && totals.gaa >= 0) {
           perGameStats._gaaNumerator = round3(totals.gaa);
           perGameStats._gaaExposure = 1;
         } else if (Number.isFinite(totals.ga) && totals.ga >= 0) {
-          perGameStats._gaaNumerator = round3(totals.ga / validGp);
+          perGameStats._gaaNumerator = round3(totals.ga / divisor);
           perGameStats._gaaExposure = 1;
         }
       }
     }
 
-    const mpg = validGp > 0 && minutes != null ? round2(minutes / validGp) : null;
+    const mpg = isAverage
+      ? (minutes != null ? round2(minutes) : null)
+      : (validGp > 0 && minutes != null ? round2(minutes / validGp) : null);
     const record = {
       player_key: playerKey,
       name,
@@ -326,6 +330,64 @@ export function parseYahooPlayerStatsPayload(raw, { sport = 'nba', statCategorie
     if (playerKey) byKey[playerKey] = record;
     const nk = normPlayerKey(name);
     if (nk) byName[nk] = record;
+  }
+
+  return { byKey, byName, count: Object.keys(byKey).length || Object.keys(byName).length };
+}
+
+// Merge a Yahoo totals payload (which may lack stat_id "0" GP on league-scoped
+// routes) with a Yahoo `average_*` payload, deriving exact GP from totals / avg
+// whenever GP was omitted so per-game stats and sample-size shrinkage stay exact.
+export function mergeYahooStatBuckets(totalsBucket, avgBucket) {
+  if (!totalsBucket && !avgBucket) return null;
+  if (!avgBucket || !avgBucket.count) return totalsBucket;
+  if (!totalsBucket || !totalsBucket.count) return avgBucket;
+
+  const byKey = {};
+  const byName = {};
+  const keys = new Set([
+    ...Object.keys(totalsBucket.byKey || {}),
+    ...Object.keys(avgBucket.byKey || {}),
+  ]);
+
+  const inferGpFromTotalsAndAvg = (t, a) => {
+    if (!t || !a) return 0;
+    const candidates = [];
+    for (const k of ['pts', 'fga', 'reb', 'ast', 'sog', 'g', 'a', 'sa', 'sv']) {
+      const tv = Number(t[k]);
+      const av = Number(a[k]);
+      if (Number.isFinite(tv) && tv > 0 && Number.isFinite(av) && av > 0.25) {
+        const est = tv / av;
+        if (est >= 1 && est <= 90) candidates.push(est);
+      }
+    }
+    if (!candidates.length) return 0;
+    candidates.sort((x, y) => x - y);
+    return Math.max(1, Math.round(candidates[Math.floor(candidates.length / 2)]));
+  };
+
+  for (const pk of keys) {
+    const tRow = totalsBucket.byKey?.[pk] || null;
+    const aRow = avgBucket.byKey?.[pk] || null;
+    const gp = (tRow?.gp > 0 ? tRow.gp : 0) || (aRow?.gp > 0 ? aRow.gp : 0) || inferGpFromTotalsAndAvg(tRow?.totals, aRow?.perGameStats);
+    const hasTPerGame = tRow?.perGameStats && Object.keys(tRow.perGameStats).length > 0;
+    const perGameStats = hasTPerGame
+      ? tRow.perGameStats
+      : (aRow?.perGameStats && Object.keys(aRow.perGameStats).length > 0 ? aRow.perGameStats : {});
+    const mpg = tRow?.mpg ?? aRow?.mpg ?? null;
+    const name = tRow?.name || aRow?.name || '';
+    const merged = {
+      player_key: pk,
+      name,
+      gp,
+      minutes: tRow?.minutes ?? aRow?.minutes ?? null,
+      mpg,
+      totals: tRow?.totals || aRow?.totals || {},
+      perGameStats,
+    };
+    byKey[pk] = merged;
+    const nk = normPlayerKey(name);
+    if (nk) byName[nk] = merged;
   }
 
   return { byKey, byName, count: Object.keys(byKey).length || Object.keys(byName).length };
