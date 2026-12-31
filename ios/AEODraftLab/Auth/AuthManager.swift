@@ -8,9 +8,9 @@ import UIKit
 @MainActor
 @Observable
 final class AuthManager: NSObject {
-    static let defaultOrigin = URL(string: "https://aeo-draft-lab.hkeseyan.workers.dev")!
-    static let callbackScheme = "aeodraftlab"
-    static let redirectURI = "aeodraftlab://auth/callback"
+    nonisolated static let defaultOrigin = URL(string: "https://aeo-draft-lab.hkeseyan.workers.dev")!
+    nonisolated static let callbackScheme = "aeodraftlab"
+    nonisolated static let redirectURI = "aeodraftlab://auth/callback"
 
     private static let accessAccount = "mobile_access_token"
     private static let refreshAccount = "mobile_refresh_token"

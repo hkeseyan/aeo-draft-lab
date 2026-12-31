@@ -146,6 +146,34 @@ struct DemoPreviewBanner: View {
     }
 }
 
+struct CachedDataBanner: View {
+    let savedAt: Date?
+    let isRefreshing: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if isRefreshing {
+                ProgressView()
+                    .controlSize(.mini)
+                    .tint(DLTheme.accent)
+            } else {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(DLTheme.muted)
+            }
+            let age = DLTimeFormat.relativeOrShort(ms: savedAt.map { $0.timeIntervalSince1970 * 1000.0 })
+            Text(isRefreshing ? "Showing cached snapshot (\(age)) · Refreshing…" : "Offline cached snapshot from \(age) — pull to refresh.")
+                .font(.caption2)
+                .foregroundStyle(DLTheme.muted)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DLTheme.surfaceElevated))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(DLTheme.border, lineWidth: 1))
+    }
+}
+
 struct InlineErrorBanner: View {
     let message: String
     var onRetry: (() -> Void)?

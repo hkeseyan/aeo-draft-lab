@@ -26,6 +26,12 @@ struct TodayView: View {
                                 }
                             }
                             .padding(.horizontal, 16)
+                        } else if appState.isShowingCachedBriefing {
+                            CachedDataBanner(
+                                savedAt: appState.cachedBriefingSavedAt,
+                                isRefreshing: appState.isLoadingBriefing
+                            )
+                            .padding(.horizontal, 16)
                         }
 
                         if let err = appState.briefingError {
@@ -109,6 +115,12 @@ struct TodayView: View {
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if let summary = appState.briefing?.textSummary, !summary.isEmpty {
+                        ShareLink(item: summary) {
+                            Image(systemName: "square.and.arrow.up")
+                                .foregroundStyle(DLTheme.muted)
+                        }
+                        .accessibilityLabel("Share briefing text")
+
                         Button {
                             UIPasteboard.general.string = summary
                             copiedToast = true

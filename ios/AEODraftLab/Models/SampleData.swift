@@ -47,9 +47,9 @@ enum SampleData {
                 CoverageIssue(
                     code: "idle_starter_with_playing_bench",
                     severity: "action",
-                    message: "2026-12-29: 2 playing bench player(s) (Jayson Tatum (BOS), Derik Queen (NOP)) can replace idle starter(s): F Cameron Johnson (DEN), C Donovan Clingan (POR).",
+                    message: "2026-12-30: 2 playing bench player(s) (Jayson Tatum (BOS), Derik Queen (NOP)) can replace idle starter(s): F Cameron Johnson (DEN), C Donovan Clingan (POR).",
                     detail: CoverageIssueDetail(
-                        date: "2026-12-29",
+                        date: "2026-12-30",
                         slot: nil,
                         missingCount: nil,
                         starter: nil,

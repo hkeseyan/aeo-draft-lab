@@ -134,3 +134,44 @@ struct MobileDeviceRegisterResponse: Codable, Sendable {
     let device: MobileDeviceRecord
     let count: Int
 }
+
+struct BriefingEmailConfig: Codable, Sendable, Equatable {
+    var enabled: Bool
+    var to: String
+    var hourPt: Int
+    var lastSentDate: String?
+    var lastSentAt: Double?
+    var emailConfigured: Bool?
+
+    init(
+        enabled: Bool = false,
+        to: String = "",
+        hourPt: Int = 8,
+        lastSentDate: String? = nil,
+        lastSentAt: Double? = nil,
+        emailConfigured: Bool? = nil
+    ) {
+        self.enabled = enabled
+        self.to = to
+        self.hourPt = hourPt
+        self.lastSentDate = lastSentDate
+        self.lastSentAt = lastSentAt
+        self.emailConfigured = emailConfigured
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        to = try c.decodeIfPresent(String.self, forKey: .to) ?? ""
+        hourPt = try c.decodeIfPresent(Int.self, forKey: .hourPt) ?? 8
+        lastSentDate = try c.decodeIfPresent(String.self, forKey: .lastSentDate)
+        lastSentAt = try c.decodeIfPresent(Double.self, forKey: .lastSentAt)
+        emailConfigured = try c.decodeIfPresent(Bool.self, forKey: .emailConfigured)
+    }
+}
+
+struct BriefingEmailSaveResponse: Codable, Sendable {
+    let ok: Bool
+    let config: BriefingEmailConfig
+    let emailConfigured: Bool?
+}
