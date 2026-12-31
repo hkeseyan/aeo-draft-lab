@@ -324,7 +324,9 @@ export function buildCoverageEntry({
   const leagueId = profile?.id || previousEntry?.leagueId || 'unknown';
   const leagueName = profile?.name || previousEntry?.leagueName || leagueId;
   const platform = profile?.platform
-    || (profile?.yahooLeagueId || profile?.yahooLeagueKey ? 'yahoo' : (profile?.sleeperLeagueId ? 'sleeper' : 'unknown'));
+    || (profile?.yahooLeagueId || profile?.yahooLeagueKey
+      ? 'yahoo'
+      : (profile?.sleeperLeagueId ? 'sleeper' : (profile?.fantraxLeagueId ? 'fantrax' : 'unknown')));
   const sport = profile?.sport || 'nfl';
   const format = [profile?.scoringMode || profile?.scoringLabel || '', profile?.leagueType || ''].filter(Boolean).join(' / ') || 'standard';
   const pilot = PILOT_LEAGUES.includes(leagueId);
@@ -358,10 +360,12 @@ export function buildCoverageEntry({
   let readState = 'ok';
   let readReason = '';
 
+  const platformLabel = platform === 'sleeper' ? 'Sleeper' : (platform === 'fantrax' ? 'Fantrax' : 'Yahoo');
+
   if (failure) {
     readState = 'error';
     readReason = failure;
-  } else if (platform !== 'yahoo' && platform !== 'sleeper') {
+  } else if (platform !== 'yahoo' && platform !== 'sleeper' && platform !== 'fantrax') {
     readState = 'unverified';
     readReason = `Live in-season coverage reads are not built for ${platform} yet.`;
   } else if (!snapshot) {
@@ -369,18 +373,18 @@ export function buildCoverageEntry({
     readReason = 'No league snapshot has been synced yet.';
   } else if (providerStatus && !providerStatus.ok) {
     readState = 'error';
-    readReason = providerStatus.error || `${platform === 'sleeper' ? 'Sleeper' : 'Yahoo'} read failed.`;
+    readReason = providerStatus.error || `${platformLabel} read failed.`;
   } else if (!rosterFresh?.current || rosterSource !== platform) {
     readState = 'unverified';
     readReason = rosterSource === 'saved' || rosterSource === 'fantasypros'
-      ? `Roster came from ${rosterSource} fallback, not a live ${platform === 'sleeper' ? 'Sleeper' : 'Yahoo'} read.`
-      : `${platform === 'sleeper' ? 'Sleeper' : 'Yahoo'} did not return a current roster.`;
+      ? `Roster came from ${rosterSource} fallback, not a live ${platformLabel} read.`
+      : `${platformLabel} did not return a current roster.`;
   } else if (!rosterSyncedAt || now - rosterSyncedAt > maxAgeMs) {
     readState = 'unverified';
-    readReason = `Last live ${platform === 'sleeper' ? 'Sleeper' : 'Yahoo'} roster read is older than the freshness window.`;
+    readReason = `Last live ${platformLabel} roster read is older than the freshness window.`;
   } else if (!Array.isArray(snapshot.roster) || !snapshot.roster.some((p) => p.roster_slot)) {
     readState = 'unverified';
-    readReason = `${platform === 'sleeper' ? 'Sleeper' : 'Yahoo'} roster response did not include lineup slots (roster_slot).`;
+    readReason = `${platformLabel} roster response did not include lineup slots (roster_slot).`;
   }
 
   // IR check context: Yahoo allows lineup edits while an ineligible player sits
@@ -499,6 +503,8 @@ export function buildCoverageEntry({
     uncertainty.push('Available-player pool was not freshly read from Yahoo.');
   } else if (readState === 'ok' && platform === 'sleeper' && (!availFresh?.current || availableSource !== 'sleeper_trending')) {
     uncertainty.push('Free-agent pool not scanned for Sleeper (roster, lineups, and transactions verified).');
+  } else if (readState === 'ok' && platform === 'fantrax') {
+    uncertainty.push('Fantrax free-agent pool and transaction diff are not yet scanned (weekly roster and lineup lock audit verified).');
   }
 
   // Determine canonical 5-state status (strictly fail-closed).
