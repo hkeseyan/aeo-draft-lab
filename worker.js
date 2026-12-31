@@ -4,7 +4,7 @@ import { buildYahooHockeyWaiverExport } from './yahoo-hockey-export.js';
 import { normalizeYahooPendingTrades } from './yahoo-pending-trades.js';
 import { isKeeperLeague, keeperAdvice, keeperSeasons, keeperValuer, labelWaiverReport, myPricesKey, rosRanks, rosRanksKey, thisSeason } from './yahoo-keeper-costs.js';
 import { chooseSleeperDraft, needsSleeperPlayerLookup, normalizeSleeperDraft } from './sleeper-draft.js';
-import { extractSleeperSettingsSummary, normalizeSleeperRosterSnapshot, normalizeSleeperTransactions } from './sleeper-inseason.js';
+import { extractSleeperSettingsSummary, nextSleeperIrState, normalizeSleeperRosterSnapshot, normalizeSleeperTransactions } from './sleeper-inseason.js';
 import { normalizeFantraxDraft } from './fantrax-draft.js';
 import { MARKET_GRID, MARKET_KEY, buildDynastyBoard, dueMarketKeys, marketHistoryKey, marketKey, refreshMarket, settingsFromSleeper } from './dynasty-values.js';
 import { NFL_PRODUCTION } from './nfl-production.js';
@@ -38,7 +38,7 @@ import {
 } from './mobile-push.js';
 import './public/keeper-rules.js';
 import { PlayerPools, SportConfig, AuctionReview, CategoryFit, CategoryGaps, RotoForecast, RotoProgression, TradePartners, loadSportPool, buildServerRotoInput, projectServerRoto } from './roto-server.js';
-import { BRIEF_EMAIL_CONFIG_KEY, BRIEF_INDEX_KEY, MAX_SAVED_BRIEFINGS, briefContentHash, briefKey, briefingEmailHtml, buildDailyBriefing } from './daily-briefing.js';
+import { BRIEF_EMAIL_CONFIG_KEY, BRIEF_INDEX_KEY, MAX_SAVED_BRIEFINGS, briefContentHash, briefKey, briefSlotKey, briefingEmailHtml, buildDailyBriefing, shouldSendBriefingEmail } from './daily-briefing.js';
 import { reconstructGuillotineMarket } from './guillotine-faab-history.js';
 import { detectOpinionTriggers, normPlayerKey, opinionsKey, upsertOpinion } from './player-opinions.js';
 import {
@@ -2356,7 +2356,16 @@ async function syncSleeperInseason(kv, profile, { now = Date.now(), forceSetting
     }
   }
 
-  return { snapshot, settingsRecord, txnScan, lineupAudit, failure: snapshot.sourceStatus?.sleeper?.ok ? "" : (snapshot.sourceStatus?.sleeper?.error || "") };
+  // Sleeper stuck-IR check (Story 4: Sleeper blocks lineup changes & adds while an ineligible player sits in IR).
+  let irState = await kv.get(irCheckKey(profile.id), { type: "json" });
+  const nextIr = nextSleeperIrState(irState, { ...profile, platform: "sleeper" }, snapshot, settingsRecord?.summary, now);
+  const irChanged = !irState || irState.result !== nextIr.result || JSON.stringify(irState.open || {}) !== JSON.stringify(nextIr.open || {});
+  if (irChanged) {
+    await kv.put(irCheckKey(profile.id), JSON.stringify(nextIr));
+  }
+  irState = nextIr;
+
+  return { snapshot, irState, settingsRecord, txnScan, lineupAudit, failure: snapshot.sourceStatus?.sleeper?.ok ? "" : (snapshot.sourceStatus?.sleeper?.error || "") };
 }
 __name(syncSleeperInseason, "syncSleeperInseason");
 function yahooTransactionRows(raw) {
@@ -2537,24 +2546,25 @@ async function buildCurrentDailyBriefing(kv) {
   return buildDailyBriefing({ coverageSummary, txnScansByLeague, opinionsBySport, rosterStatsByLeague });
 }
 __name(buildCurrentDailyBriefing, "buildCurrentDailyBriefing");
-async function persistDailyBriefing(kv, now = Date.now()) {
+async function persistDailyBriefing(kv, now = Date.now(), slot = "morning") {
   const date = localDate(new Date(now));
   const brief = await buildCurrentDailyBriefing(kv);
   const contentHash = await briefContentHash(brief);
-  const key = briefKey(date);
+  const key = briefSlotKey(date, slot);
   const existing = await kv.get(key, { type: "json" });
   if (existing && existing.contentHash === contentHash) {
-    return { date, written: false, briefing: existing };
+    return { date, slot, written: false, briefing: existing };
   }
-  const stored = { date, ...brief, contentHash };
+  const stored = { date, slot, ...brief, contentHash };
   await kv.put(key, JSON.stringify(stored));
+  const idxKey = slot === "night" ? `${date}:night` : date;
   const idx = await kv.get(BRIEF_INDEX_KEY, { type: "json" }) || [];
   const nextIdx = [
-    { date, generatedAt: stored.generatedAt, counts: stored.coverage.counts, actionCount: stored.actionItems.length },
-    ...idx.filter((r) => r && r.date !== date)
+    { date: idxKey, slot, generatedAt: stored.generatedAt, counts: stored.coverage.counts, actionCount: stored.actionItems.length },
+    ...idx.filter((r) => r && r.date !== idxKey)
   ].slice(0, MAX_SAVED_BRIEFINGS);
   await kv.put(BRIEF_INDEX_KEY, JSON.stringify(nextIdx));
-  return { date, written: true, briefing: stored };
+  return { date, slot, written: true, briefing: stored };
 }
 __name(persistDailyBriefing, "persistDailyBriefing");
 function safeToolProfile(profile) {
@@ -2892,16 +2902,16 @@ async function runScheduledLeagueRefresh(env) {
     const config = await kv.get(leagueSourceConfigKey(profile.id), { type: "json" }) || {};
     const isSleeper = profile.platform === "sleeper" || !!profile.sleeperLeagueId;
     const isPilotOrAudited = PILOT_LEAGUES.includes(profile.id) || config.lineupAuditEnabled === true;
-    if (isSleeper && config.enabled !== false && isPilotOrAudited) {
-      let snapshot = null, settingsRecord = null, txnScan = null, lineupAudit = null, failure = "";
+    if (isSleeper && config.enabled !== false && isPilotOrAudited && !(config.archiveOnly || profile.monitoringMode === "archive_only")) {
+      let snapshot = null, irState = null, settingsRecord = null, txnScan = null, lineupAudit = null, failure = "";
       try {
-        ({ snapshot, settingsRecord, txnScan, lineupAudit, failure } = await syncSleeperInseason(kv, profile));
+        ({ snapshot, irState, settingsRecord, txnScan, lineupAudit, failure } = await syncSleeperInseason(kv, profile));
       } catch (e) {
         failure = e.message;
         console.error({ event: "sleeper_inseason_refresh_failed", leagueId: profile.id, error: e.message });
       }
       try {
-        await updateCoverageLedger(kv, { ...profile, platform: "sleeper" }, { snapshot, irState: null, settingsRecord, transactionScan: txnScan, lineupAudit, failure });
+        await updateCoverageLedger(kv, { ...profile, platform: "sleeper" }, { snapshot, irState, settingsRecord, transactionScan: txnScan, lineupAudit, failure });
       } catch (e) {
         console.error({ event: "coverage_ledger_failed", leagueId: profile.id, error: e.message });
       }
@@ -2993,20 +3003,21 @@ async function runScheduledLeagueRefresh(env) {
     }
   }
   try {
-    const saved = await persistDailyBriefing(kv);
+    const nowMs = Date.now();
     const emailCfg = await kv.get(BRIEF_EMAIL_CONFIG_KEY, { type: "json" });
-    if (emailCfg?.enabled && emailCfg?.to && saved?.briefing) {
-      const nowDate = new Date();
-      const todayPt = localDate(nowDate);
-      const hourPt = Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", hour: "numeric", hourCycle: "h23" }).format(nowDate));
-      const targetHour = Number.isFinite(Number(emailCfg.hourPt)) ? Number(emailCfg.hourPt) : 8;
-      if (hourPt >= targetHour && emailCfg.lastSentDate !== todayPt) {
-        const actions = (saved.briefing.actionItems || []).length;
-        const subject = `AEO Draft Lab Briefing (${todayPt})${actions ? ` — ${actions} action item${actions === 1 ? "" : "s"}` : " — all clear"}`;
-        const sent = await sendEmail(env, emailCfg.to, { subject, html: briefingEmailHtml(saved.briefing) });
-        if (sent.sent) {
-          await kv.put(BRIEF_EMAIL_CONFIG_KEY, JSON.stringify({ ...emailCfg, lastSentDate: todayPt, lastSentAt: Date.now() }));
-        }
+    const decision = shouldSendBriefingEmail(emailCfg, nowMs);
+    const activeSlot = decision.slot === "night" ? "night" : "morning";
+    const saved = await persistDailyBriefing(kv, nowMs, activeSlot);
+    if (decision.send && emailCfg?.to && saved?.briefing) {
+      const actions = (saved.briefing.actionItems || []).length;
+      const slotTag = decision.slot === "night" ? " Nightly" : "";
+      const subject = `AEO Draft Lab${slotTag} Briefing (${decision.date})${actions ? ` — ${actions} action item${actions === 1 ? "" : "s"}` : " — all clear"}`;
+      const sent = await sendEmail(env, emailCfg.to, { subject, html: briefingEmailHtml(saved.briefing) });
+      if (sent.sent) {
+        const patch = decision.slot === "night"
+          ? { lastSentNightDate: decision.date, lastSentAt: nowMs }
+          : { lastSentDate: decision.date, lastSentMorningDate: decision.date, lastSentAt: nowMs };
+        await kv.put(BRIEF_EMAIL_CONFIG_KEY, JSON.stringify({ ...emailCfg, ...patch }));
       }
     }
   } catch (e) {
@@ -4660,7 +4671,7 @@ var worker_default = {
         if (request.method !== "GET") return J({ error: "method" }, 405);
         const dateParam = url.searchParams.get("date");
         if (dateParam) {
-          if (!/^\d{4}-\d{2}-\d{2}$/.test(dateParam)) return J({ error: "date must be YYYY-MM-DD" }, 400);
+          if (!/^\d{4}-\d{2}-\d{2}(?::night)?$/.test(dateParam)) return J({ error: "date must be YYYY-MM-DD (optional :night)" }, 400);
           const rec = await kv.get(briefKey(dateParam), { type: "json" });
           return rec ? J(rec) : J({ error: "No saved briefing for " + dateParam }, 404);
         }
@@ -4952,7 +4963,7 @@ var worker_default = {
           if (isSleeper && (refreshSettings || runAudit)) {
             try {
               const res = await syncSleeperInseason(kv, profile, { forceSettings: refreshSettings });
-              const { entry } = await updateCoverageLedger(kv, { ...profile, platform: "sleeper" }, { snapshot: res.snapshot, irState: null, settingsRecord: res.settingsRecord, transactionScan: res.txnScan, lineupAudit: res.lineupAudit, failure: res.failure });
+              const { entry } = await updateCoverageLedger(kv, { ...profile, platform: "sleeper" }, { snapshot: res.snapshot, irState: res.irState || null, settingsRecord: res.settingsRecord, transactionScan: res.txnScan, lineupAudit: res.lineupAudit, failure: res.failure });
               return J(entry);
             } catch (e) {
               return J({ error: "Sleeper in-season sync failed: " + e.message }, 502);
@@ -5011,8 +5022,8 @@ var worker_default = {
         const denied = requireAdmin();
         if (denied) return denied;
         if (request.method === "GET") {
-          const cfg = await kv.get(BRIEF_EMAIL_CONFIG_KEY, { type: "json" }) || { enabled: false, to: "", hourPt: 8, lastSentDate: null, lastSentAt: null };
-          return J({ ...cfg, emailConfigured: Boolean(env.RESEND_API_KEY && env.FAAB_REPORT_FROM) });
+          const cfg = await kv.get(BRIEF_EMAIL_CONFIG_KEY, { type: "json" }) || { enabled: false, to: "", cadence: "morning", hourPt: 8, nightHourPt: 19, lastSentDate: null, lastSentMorningDate: null, lastSentNightDate: null, lastSentAt: null };
+          return J({ cadence: "morning", nightHourPt: 19, ...cfg, emailConfigured: Boolean(env.RESEND_API_KEY && env.FAAB_REPORT_FROM) });
         }
         if (request.method === "POST") {
           let b;
@@ -5022,7 +5033,11 @@ var worker_default = {
           const enabled = b?.enabled === true;
           if (enabled && !to) return J({ error: "Recipient email address (to) is required when enabling email briefings." }, 400);
           const hourPt = Number.isFinite(Number(b?.hourPt)) ? Math.max(0, Math.min(23, Math.floor(Number(b.hourPt)))) : (existing.hourPt ?? 8);
-          const updated = { ...existing, enabled, to, hourPt, updatedAt: Date.now() };
+          const nightHourPt = Number.isFinite(Number(b?.nightHourPt)) ? Math.max(0, Math.min(23, Math.floor(Number(b.nightHourPt)))) : (existing.nightHourPt ?? 19);
+          const cadence = b?.cadence === "morning_and_night"
+            ? "morning_and_night"
+            : (b?.cadence === "morning" ? "morning" : (existing.cadence || "morning"));
+          const updated = { ...existing, enabled, to, cadence, hourPt, nightHourPt, updatedAt: Date.now() };
           await kv.put(BRIEF_EMAIL_CONFIG_KEY, JSON.stringify(updated));
           return J({ ok: true, config: updated, emailConfigured: Boolean(env.RESEND_API_KEY && env.FAAB_REPORT_FROM) });
         }

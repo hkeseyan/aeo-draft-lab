@@ -11,7 +11,43 @@ import { computeWaiverClearInfo } from './waiver-opportunities.js';
 export const BRIEF_INDEX_KEY = 'briefIndex';
 export const BRIEF_EMAIL_CONFIG_KEY = 'briefingEmailConfig';
 export const briefKey = (date) => `brief:${date}`;
+export const briefSlotKey = (date, slot = 'morning') => (slot === 'night' ? `brief:${date}:night` : `brief:${date}`);
 export const MAX_SAVED_BRIEFINGS = 30;
+
+function localHourPt(ms) {
+  return Number(new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Los_Angeles',
+    hour: 'numeric',
+    hourCycle: 'h23',
+  }).format(new Date(ms)));
+}
+
+// Pure scheduler decision for Story 5 morning + optional nightly consolidated
+// email reports. Deduplicates per (Pacific date, slot) and remains backward-
+// compatible with legacy `lastSentDate` configs.
+export function shouldSendBriefingEmail(emailCfg, now = Date.now()) {
+  if (!emailCfg || !emailCfg.enabled || !String(emailCfg.to || '').trim()) {
+    return { send: false, slot: null, date: localDatePt(now), reason: 'disabled' };
+  }
+  const todayPt = localDatePt(now);
+  const hourPt = localHourPt(now);
+  const morningHour = Number.isFinite(Number(emailCfg.hourPt)) ? Math.max(0, Math.min(23, Math.floor(Number(emailCfg.hourPt)))) : 8;
+  const nightHour = Number.isFinite(Number(emailCfg.nightHourPt)) ? Math.max(0, Math.min(23, Math.floor(Number(emailCfg.nightHourPt)))) : 19;
+  const cadence = emailCfg.cadence === 'morning_and_night' ? 'morning_and_night' : 'morning';
+  const lastMorning = emailCfg.lastSentMorningDate || emailCfg.lastSentDate || null;
+  const lastNight = emailCfg.lastSentNightDate || null;
+
+  if (cadence === 'morning_and_night' && hourPt >= nightHour) {
+    if (lastNight !== todayPt) {
+      return { send: true, slot: 'night', date: todayPt, reason: 'night_window_due' };
+    }
+    return { send: false, slot: null, date: todayPt, reason: 'night_already_sent' };
+  }
+  if (hourPt >= morningHour && lastMorning !== todayPt) {
+    return { send: true, slot: 'morning', date: todayPt, reason: 'morning_window_due' };
+  }
+  return { send: false, slot: null, date: todayPt, reason: hourPt < morningHour ? 'before_morning_hour' : 'morning_already_sent' };
+}
 
 function localDatePt(ms) {
   const parts = new Intl.DateTimeFormat('en-US', {
@@ -441,6 +477,7 @@ export function buildDailyBriefing({
         urgencyTier: urg.tier,
         urgencyLabel: urg.label,
         urgency: { tier: urg.tier, label: urg.label, date: urg.date },
+        lockLabel: entry.locks?.nextLockLabel || null,
         message: issue.message,
         sourceSyncedAt: entry.lastSuccessfulReadAt || null,
       });
