@@ -5,7 +5,13 @@ import {
   opinionsKey,
   upsertOpinion,
 } from '../player-opinions.js';
-import { BRIEF_INDEX_KEY, briefKey } from '../daily-briefing.js';
+import {
+  BRIEF_INDEX_KEY,
+  briefKey,
+  briefingEmailHtml,
+  buildDailyBriefing,
+  collectOpinionCatalysts,
+} from '../daily-briefing.js';
 
 const NOW = Date.parse('2026-12-27T10:00:00Z');
 
@@ -84,6 +90,179 @@ assert.match(exclTrig.note, /excluded/i);
 // Original opinion doc is never auto-mutated by trigger detection.
 assert.equal(excluded.doc.records[exclTrig.opinionKey].excluded, true);
 
+// 2b. Daily briefing opinion catalyst collection + rendering (including excluded players!).
+const nbaOp1 = upsertOpinion(
+  null,
+  {
+    sport: 'nba',
+    player: 'Excluded Big',
+    scope: 'redraft',
+    teamContext: 'general',
+    stance: 'exclude',
+    confidence: 'high',
+    reasoning: 'Low minutes in crowded frontcourt.',
+  },
+  NOW
+);
+const nbaOp2 = upsertOpinion(
+  nbaOp1.doc,
+  {
+    sport: 'nba',
+    player: 'Target Guard',
+    scope: 'redraft',
+    teamContext: 'contender',
+    stance: 'target',
+    confidence: 'medium',
+    reasoning: 'Elite steals and assists per 36.',
+  },
+  NOW + 1000
+);
+const nbaOp3 = upsertOpinion(
+  nbaOp2.doc,
+  {
+    sport: 'nba',
+    player: 'Injured Star',
+    scope: 'redraft',
+    teamContext: 'contender',
+    stance: 'like',
+    confidence: 'high',
+    reasoning: 'First-round per-game floor.',
+  },
+  NOW + 2000
+);
+const nbaOp4 = upsertOpinion(
+  nbaOp3.doc,
+  {
+    sport: 'nba',
+    player: 'Low Bid Stash',
+    scope: 'redraft',
+    teamContext: 'general',
+    stance: 'neutral',
+    confidence: 'low',
+    reasoning: 'Deep bench flyer.',
+  },
+  NOW + 3000
+);
+
+const sampleActiveLeagues = [
+  {
+    leagueId: 'yahoo-exhibit-10',
+    leagueName: 'Exhibit 10',
+    sport: 'nba',
+    status: 'ACTION_REQUIRED',
+    issues: [
+      {
+        code: 'injured_starter_with_replacement',
+        message: '2026-12-27: Injured Star (O) is starting at SF while healthy bench plays.',
+        detail: { starter: { name: 'Injured Star', status: 'O' } },
+      },
+      {
+        code: 'idle_starter_with_playing_bench',
+        message: '2026-12-27: Target Guard has no game today.',
+      },
+    ],
+    advisories: [],
+    uncertainty: [],
+  },
+];
+const sampleTxnScans = {
+  'yahoo-exhibit-10': {
+    scannedAt: NOW,
+    recentDrops: [
+      { transaction_key: 'tr.1', timestamp: Math.floor(NOW / 1000) - 300, name: 'Excluded Big' },
+      { transaction_key: 'tr.1b', timestamp: Math.floor(NOW / 1000) - 200, name: 'Excluded Big' }, // duplicate drop should dedupe
+      { transaction_key: 'tr.2', timestamp: Math.floor(NOW / 1000) - 100, name: 'Random Unopinionated Player' },
+    ],
+    recentWaiverOutcomes: [
+      {
+        transaction_key: 'tr.3',
+        timestamp: Math.floor(NOW / 1000) - 500,
+        faab_bid: 14,
+        added: [{ name: 'Target Guard' }],
+        dropped: [],
+      },
+      {
+        transaction_key: 'tr.4',
+        timestamp: Math.floor(NOW / 1000) - 400,
+        faab_bid: 2, // below $5 threshold -> should not trigger
+        added: [{ name: 'Low Bid Stash' }],
+        dropped: [],
+      },
+    ],
+  },
+};
+
+const collected = collectOpinionCatalysts({
+  opinionsBySport: { nba: nbaOp4.doc },
+  activeLeagues: sampleActiveLeagues,
+  txnScansByLeague: sampleTxnScans,
+  now: NOW,
+});
+assert.equal(collected.length, 3, 'excluded drop (deduped), >=$5 waiver claim, and injured starter all surface; <$5 bid & non-injury issue skipped');
+const exclCat = collected.find((c) => c.player === 'Excluded Big');
+assert.equal(exclCat.sport, 'nba');
+assert.equal(exclCat.stance, 'exclude');
+assert.equal(exclCat.excluded, true);
+assert.equal(exclCat.catalystType, 'market_move');
+assert.equal(exclCat.summary, 'Dropped in Exhibit 10');
+assert.equal(exclCat.proposedAction, 'review_opinion');
+assert.equal(exclCat.leagueName, 'Exhibit 10');
+
+const claimCat = collected.find((c) => c.player === 'Target Guard');
+assert.equal(claimCat.catalystType, 'market_move');
+assert.equal(claimCat.summary, 'Claimed on waivers in Exhibit 10 ($14)');
+assert.equal(claimCat.excluded, false);
+
+const injCat = collected.find((c) => c.player === 'Injured Star');
+assert.equal(injCat.catalystType, 'injury');
+assert.equal(injCat.summary, 'Flagged injured in Exhibit 10');
+
+// Roster stats slump/breakout catalyst detection surfaces usage_trend when live stats shift materially.
+const statCatalysts = collectOpinionCatalysts({
+  opinionsBySport: { nba: nbaOp4.doc },
+  activeLeagues: [{ leagueId: 'yahoo-exhibit-10', leagueName: 'Exhibit 10', sport: 'nba', issues: [] }],
+  txnScansByLeague: {},
+  rosterStatsByLeague: {
+    'yahoo-exhibit-10': {
+      fetchedAt: NOW,
+      season: { byKey: { '478.p.1': { name: 'Target Guard', gp: 20, mpg: 24.0, perGameStats: { pts: 12.0 } } } },
+      recent: { byKey: { '478.p.1': { name: 'Target Guard', gp: 4, mpg: 32.0, perGameStats: { pts: 18.0 } } } },
+    },
+  },
+  now: NOW,
+});
+assert.equal(statCatalysts.length, 1);
+assert.equal(statCatalysts[0].catalystType, 'usage_trend');
+assert.match(statCatalysts[0].summary, /breakout in Exhibit 10/i);
+
+// Wire into buildDailyBriefing JSON, textSummary, and briefingEmailHtml.
+const briefingWithCatalysts = buildDailyBriefing({
+  coverageEntries: sampleActiveLeagues,
+  txnScansByLeague: sampleTxnScans,
+  opinionsBySport: { nba: nbaOp4.doc },
+  now: NOW,
+});
+assert.equal(briefingWithCatalysts.opinionCatalysts.length, 3);
+assert.match(briefingWithCatalysts.textSummary, /Opinion catalysts \/ review queue \(3\):/);
+assert.match(briefingWithCatalysts.textSummary, /Excluded Big \[EXCLUDED — review\]: Dropped in Exhibit 10/);
+assert.match(briefingWithCatalysts.textSummary, /Target Guard \[target\]: Claimed on waivers in Exhibit 10 \(\$14\)/);
+assert.match(briefingWithCatalysts.textSummary, /Injured Star \[like\]: Flagged injured in Exhibit 10/);
+
+const htmlWithCatalysts = briefingEmailHtml(briefingWithCatalysts);
+assert.match(htmlWithCatalysts, /Opinion catalysts \/ review queue \(3\)/);
+assert.match(htmlWithCatalysts, /Excluded Big \[EXCLUDED — review\]: Dropped in Exhibit 10/);
+
+// When no catalysts match, briefing stays completely clean/silent.
+const quietBriefing = buildDailyBriefing({
+  coverageEntries: sampleActiveLeagues,
+  txnScansByLeague: {},
+  opinionsBySport: { nfl: excluded.doc },
+  now: NOW,
+});
+assert.deepEqual(quietBriefing.opinionCatalysts, []);
+assert.doesNotMatch(quietBriefing.textSummary, /Opinion catalysts \/ review queue/);
+assert.doesNotMatch(briefingEmailHtml(quietBriefing), /Opinion catalysts \/ review queue/);
+
 // 3. Worker route integration: /api/opinions, /api/opinions/review-triggers, and /api/inseason/briefings*.
 function makeKv(initial = {}) {
   const store = new Map(Object.entries(initial).map(([k, v]) => [k, JSON.stringify(v)]));
@@ -151,6 +330,30 @@ const trigRes = await worker.fetch(
 assert.equal(trigRes.status, 200);
 const trigBody = await trigRes.json();
 assert.equal(trigBody.count, 1);
+
+// Seed a transaction drop for Derik Queen and verify /api/inseason/briefing loads playerOpinions:nba automatically.
+await kv.put('coverage:yahoo-exhibit-10', JSON.stringify({
+  leagueId: 'yahoo-exhibit-10',
+  leagueName: 'Exhibit 10',
+  sport: 'nba',
+  platform: 'yahoo',
+  status: 'VERIFIED_SAFE',
+  issues: [],
+  advisories: [],
+  uncertainty: [],
+}));
+await kv.put('txnScan:yahoo-exhibit-10', JSON.stringify({
+  scannedAt: NOW,
+  recentDrops: [{ transaction_key: 'tr.99', timestamp: Math.floor(NOW / 1000) - 60, name: 'Derik Queen' }],
+  recentWaiverOutcomes: [],
+}));
+const liveBriefRes = await worker.fetch(new Request('https://example.test/api/inseason/briefing', { headers: auth }), env);
+assert.equal(liveBriefRes.status, 200);
+const liveBrief = await liveBriefRes.json();
+assert.equal(liveBrief.opinionCatalysts.length, 1);
+assert.equal(liveBrief.opinionCatalysts[0].player, 'Derik Queen');
+assert.equal(liveBrief.opinionCatalysts[0].summary, 'Dropped in Exhibit 10');
+assert.match(liveBrief.textSummary, /Opinion catalysts \/ review queue \(1\):/);
 
 // Daily briefing persistence: save once, skip unchanged write on repeat save.
 const save1Res = await worker.fetch(

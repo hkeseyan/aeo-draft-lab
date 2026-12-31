@@ -10,6 +10,7 @@ import './public/category-gaps.js';
 import './public/category-fit.js';
 import './public/trade-partners.js';
 import './public/auction-review.js';
+import './public/roto-progression.js';
 
 export const PlayerPools = globalThis.PlayerPools;
 export const SportConfig = globalThis.SportConfig;
@@ -19,6 +20,7 @@ export const CategoryGaps = globalThis.CategoryGaps;
 export const CategoryFit = globalThis.CategoryFit;
 export const TradePartners = globalThis.TradePartners;
 export const AuctionReview = globalThis.AuctionReview;
+export const RotoProgression = globalThis.RotoProgression;
 
 const DEFAULT_POOL_CACHE = new Map();
 

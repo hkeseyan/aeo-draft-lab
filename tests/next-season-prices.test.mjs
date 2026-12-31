@@ -86,6 +86,10 @@ ev(`MY_PRICES={league:CURRENT_LEAGUE_ID,prices:{[KeeperRules.priceName(window.la
 shown=await snake();
 assert.deepEqual(shown.late.slice(-2),['R3–4 (mine)','+3']);
 assert.equal(ev('nextSeasonPrice(window.late,"RB")'),null,'a round call is not read as dollars');
+// The same call decides whether his team is assumed to keep him.
+const keptNames=call=>ev(`projectKeepers([],[{slot:1,roster:[{name:window.late,round:7}]}],undefined,null,nextSeasonAdp(),()=>${call}).map(k=>k.name).join()`);
+assert.equal(keptNames('[3,4]'),ev('window.late'));
+assert.equal(keptNames('[12,12]'),'','called later than his cost, so nobody keeps him');
 
 dom.window.close();
 console.log('Next-season price ranges: both auction leagues, keep/close/drop call, labels and expiry passed.');

@@ -218,6 +218,12 @@ try {
     assert.match(short.why, /rest-of-season/);
   } finally { globalThis.NextSeasonPrices = real; }
 
+  // A round call decides who is likely kept, so the others' rounds follow it.
+  const board = { names: ['Alpha', 'Bravo', 'Charlie'], teams: 1, rounds: 16 };
+  const rosters = [[{ name: 'Alpha', cost: 2 }, { name: 'Charlie', cost: 3 }]];
+  assert.deepEqual(Rules.projectKept(rosters, 1, board).map((k) => k.name), ['Alpha']);
+  assert.deepEqual(Rules.projectKept(rosters, 1, { ...board, calls: { charlie: [1, 1] } }).map((k) => k.name), ['Charlie']);
+
   // A failed Yahoo read leaves a note and no costs.
   const failed = await keeperAdvice({ kv: new MemoryKv(), key: league, profile: { id: 'fantastic-auction', keeperCostType: 'dollar' },
     read: async () => { throw new Error('Yahoo API 500'); }, collect: () => [], playerRows: () => [] });

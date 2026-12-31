@@ -4947,14 +4947,17 @@ const roundOfPick=pick=>pick==null?LEAGUE.rounds+1:Math.ceil(pick/LEAGUE.teams);
 // Rivals keep their best players, so before declarations each team in `teams`
 // ([{slot, roster:[{name, round}]}]) is given up to maxKeepers positive-value
 // keepers. Two passes: the second prices them against the first's board.
-function projectKeepers(base,teams,pickOwner,habits=activeKeeperHabits(),adpOf=marketAdp){
+function projectKeepers(base,teams,pickOwner,habits=activeKeeperHabits(),adpOf=marketAdp,callOf){
   let extra=[];
   const choice=byKeeperChoice(habits);
   for(let pass=0;pass<2;pass++){
     const goes=keeperDraftBoard(base.concat(extra),pickOwner,undefined,adpOf);
     extra=teams.flatMap(t=>t.roster.map(r=>{
         const p=findPlayer(r.name);if(!p)return null;
-        const pick=goes(p);return {name:r.name,team:t.slot,round:r.round,pick,pos:p.pos,val:r.round-roundOfPick(pick)};
+        // A round I called for him decides what he's worth keeping.
+        const pick=goes(p), call=callOf&&callOf(r.name);
+        const val=r.round-(call?Math.round((call[0]+call[1])/2):roundOfPick(pick));
+        return {name:r.name,team:t.slot,round:r.round,pick,pos:p.pos,val};
       }).filter(x=>x&&x.val>0).sort((a,b)=>choice(a,b)||a.pick-b.pick)
       .slice(0,LEAGUE.maxKeepers||0).map(x=>({name:x.name,team:x.team,round:x.round})));
   }
@@ -7934,7 +7937,7 @@ async function showYahooKeeperCosts(){
         .map(r=>({name:r.name,round:r.cost}))}));
       if(new Set(teams.map(t=>t.slot)).size!==teams.length)teams.forEach((t,i)=>t.slot=i+1);
       const adpOf=estimate||marketAdp;
-      goes=keeperDraftBoard(projectKeepers([],teams,own,undefined,adpOf),own,undefined,adpOf);
+      goes=keeperDraftBoard(projectKeepers([],teams,own,undefined,adpOf,myRound),own,undefined,adpOf);
     }
     const showYears=!!rules.maxKeeperSeasons;
     const showPrice=auction&&!!nextSeasonTable();

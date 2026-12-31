@@ -204,14 +204,16 @@ export async function keeperValuer({ kv, profile, advice, ranks, teamRosters, no
   }
   // A snake league is ordered by the early estimate too, ahead of pasted ranks,
   // and my own round calls beat it.
-  let calls = null;
+  let calls = null, callsAt = '';
   if (profile?.keeperCostType === 'round' && (profile.sport || 'nfl') === 'nfl') {
     const data = globalThis.NextSeasonPrices;
     const table = Rules.priceTable(data, Rules.estimateLeague(profile.superflex), new Date(now).toISOString().slice(0, 10));
     const names = table && estimatedOrder(profile, table);
     if (names) {
       ranks = { names, updatedAt: data.asOf, source: `the early ${data.season} draft estimate` };
-      calls = (await kv?.get(myPricesKey(profile.id), { type: 'json' }))?.prices || null;
+      const mine = await kv?.get(myPricesKey(profile.id), { type: 'json' });
+      calls = mine?.prices || null;
+      callsAt = mine?.updatedAt || '';
     }
   }
   if (!ranks) return { why: 'No rest-of-season ranks are loaded. Paste them in Waiver Lab.' };
@@ -220,25 +222,24 @@ export async function keeperValuer({ kv, profile, advice, ranks, teamRosters, no
   const teams = Number(profile.teams) || 12, rounds = Number(profile.rounds || profile.rosterSize) || 16;
   const curve = auction ? auctionCurve(profile, advice.basis, teams * rounds) : [];
   if (!curve) return { why: 'No auction values to price players with.' };
-  const options = { names: ranks.names, teams, rounds, auction, curve, minBid: Number(profile.minBid) || 1 };
+  const options = { names: ranks.names, teams, rounds, auction, curve, minBid: Number(profile.minBid) || 1, calls };
   // Other teams' rosters take one Yahoo read each, so their likely keepers are
   // worked out once a day, and again when new ranks are saved.
   const key = `keeperProjection:${profile.id}`;
   let saved = await kv.get(key, { type: 'json' });
-  if (!saved || saved.ranksAt !== ranks.updatedAt || saved.leagueKey !== advice.basis.leagueKey || now - saved.at >= PROJECTION_MS) {
+  if (!saved || saved.ranksAt !== ranks.updatedAt || saved.callsAt !== callsAt || saved.leagueKey !== advice.basis.leagueKey || now - saved.at >= PROJECTION_MS) {
     const lists = (await teamRosters()).map((team) => team.players.map((p) => {
       const keep = advice.player({ key: p.player_key, pos: p.pos });
       return keep?.canKeep ? { name: p.name, cost: keep.cost } : null;
     }).filter(Boolean));
-    saved = { at: now, ranksAt: ranks.updatedAt, leagueKey: advice.basis.leagueKey, kept: Rules.projectKept(lists, profile.maxKeepers, options) };
+    saved = { at: now, ranksAt: ranks.updatedAt, callsAt, leagueKey: advice.basis.leagueKey, kept: Rules.projectKept(lists, profile.maxKeepers, options) };
     await kv.put(key, JSON.stringify(saved));
   }
   const value = Rules.nextSeasonValue({ ...options, kept: saved.kept });
   const upcoming = (Number(advice.basis.season) || new Date(now).getUTCFullYear()) + 1;
   const price = (name, keeper, pos) => {
     if (!keeper?.canKeep) return parts(0, null);
-    const call = calls?.[Rules.priceName(name)];
-    const next = call ? keeper.cost - Math.round((call[0] + call[1]) / 2) : value({ name, cost: keeper.cost });
+    const next = value({ name, cost: keeper.cost });
     return parts(next, auction && next != null ? laterSurplus(profile, name, position(pos), upcoming + 1, next + keeper.cost, keeper.cost) : null);
   };
   return { from: { source: ranks.source + (Object.keys(calls || {}).length ? ', with your round calls' : ''), date: String(ranks.updatedAt || '').slice(0, 10) },
