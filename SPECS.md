@@ -349,6 +349,17 @@ league from its own Yahoo settings. Two real redraft leagues imported fine
 - **Built-in profiles** that know only a Yahoo league id offer **Open** and
   **Import a fresh copy**. The copy is a new profile.
 
+**Keeper costs in advice (2026-12-31).** The rules live in
+`public/keeper-rules.js`, loaded by the app and the Worker.
+`yahoo-keeper-costs.js` reads a keeper league's draft (last season's while a
+renewed league has not drafted) and any keeper history, cached a day in KV
+(`keeperBasis:<league>`). Trade Lab's pending offers, and the MCP
+`get_pending_trades` result, give each player's cost to keep next season, years
+kept, or why he can't be kept; auction offers also total each side. A player
+whose price is unknown gets no label, and a failed read adds a note without
+failing the offers. The labels are information only: they accept or reject
+nothing.
+
 **Yahoo NBA import (2026-10-17).** The Leagues tab's Yahoo card lists **NBA**
 leagues too; its sport dropdown starts on the active sport. An NBA league is
 built from its own Yahoo settings, not checked against a reference profile,

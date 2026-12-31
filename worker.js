@@ -2,6 +2,7 @@ import { analyzeScheduleWaivers, planningWindow, localDate, shiftDate } from './
 import { advanceNbaSeasonRefresh, currentNbaSeason, fetchGameSchedule, manualGameSchedule, nbaTeamsScheduleResponse } from './waiver-schedules.js';
 import { buildYahooHockeyWaiverExport } from './yahoo-hockey-export.js';
 import { normalizeYahooPendingTrades } from './yahoo-pending-trades.js';
+import { keeperAdvice, keeperSeasons } from './yahoo-keeper-costs.js';
 import { chooseSleeperDraft, needsSleeperPlayerLookup, normalizeSleeperDraft } from './sleeper-draft.js';
 import { extractSleeperSettingsSummary, normalizeSleeperRosterSnapshot, normalizeSleeperTransactions } from './sleeper-inseason.js';
 import { normalizeFantraxDraft } from './fantrax-draft.js';
@@ -1202,11 +1203,19 @@ async function yahooPendingTradesLive(env, kv, originUrl, profile) {
   const mine = ownTeams[0];
   const raw = await yahooJson(token, "league/" + key + "/transactions;types=pending_trade;team_key=" + mine.team_key);
   const offers = normalizeYahooPendingTrades(raw, mine.team_key, teams);
-  return { source: "Yahoo Fantasy Sports API", verifiedLiveYahoo: true, fetchedAt: new Date().toISOString(),
+  const keeper = offers.length ? await yahooKeeperAdvice(token, kv, profile, key) : null;
+  if (keeper) for (const offer of offers) for (const side of [offer.giving, offer.receiving, offer.unassigned]) {
+    for (const player of side) player.keeper = keeper.player({ key: player.key, pos: player.position });
+  }
+  return { ...(keeper && { keeper: keeper.summary }), source: "Yahoo Fantasy Sports API", verifiedLiveYahoo: true, fetchedAt: new Date().toISOString(),
     leagueKey: key, leagueName: profile.name || "", team: { key: mine.team_key, name: mine.name || "" },
     count: offers.length, offers };
 }
 __name(yahooPendingTradesLive, "yahooPendingTradesLive");
+function yahooKeeperAdvice(token, kv, profile, key) {
+  return keeperAdvice({ kv, profile, key, read: (path) => yahooJson(token, path), collect: collectYahooEntities, playerRows: yahooPlayerRows });
+}
+__name(yahooKeeperAdvice, "yahooKeeperAdvice");
 async function yahooFaabSnapshot(env, kv, originUrl, profile, options = {}) {
   const token = await getYahooAccessToken(env, kv, originUrl);
   if (!token) throw new Error("Yahoo account is not connected.");
@@ -4720,21 +4729,7 @@ var worker_default = {
         try {
           const token = await getYahooAccessToken(env, kv, url);
           if (!token) return J({ error: "Yahoo account not connected." }, 401);
-          const seasons = [];
-          while (key && seasons.length < count) {
-            const meta = collectYahooEntities(await yahooJson(token, `league/${key}/metadata`), "league")[0] || {};
-            const ids = new Set();
-            const add = (p) => { const m = /\.p\.(\d+)$/.exec(p.player_key || ""); if (m) ids.add(m[1]); };
-            for (let start = 0; start < 100; start += 25) {
-              const rows = yahooPlayerRows(await yahooJson(token, `league/${key}/players;status=K;start=${start};count=25`));
-              rows.forEach(add);
-              if (rows.length < 25) break;
-            }
-            collectYahooEntities(await yahooJson(token, `league/${key}/draftresults`), "draft_result").filter((p) => String(p.is_keeper || "") === "1").forEach(add);
-            seasons.push({ key, season: meta.season || "", keepers: [...ids] });
-            const prev = /^(\d+)_(\d+)$/.exec(meta.renew || "");
-            key = prev ? `${prev[1]}.l.${prev[2]}` : "";
-          }
+          const seasons = await keeperSeasons((path) => yahooJson(token, path), key, count, { collect: collectYahooEntities, playerRows: yahooPlayerRows });
           return J({ seasons });
         } catch (e) { return J({ error: "Yahoo keeper history request failed: " + e.message }, 502); }
       }
