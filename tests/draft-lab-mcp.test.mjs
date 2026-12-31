@@ -502,6 +502,45 @@ const geminiMetaAuth = await invoke("/oauth/authorize?" + new URLSearchParams({
 }), {}, extDeps);
 assert.equal(geminiMetaAuth.status, 200);
 
+// Gemini Connected Apps / Enterprise multi-URI DCR (6+ Google OAuth relay URIs on
+// oauth-redirect*.googleusercontent.com and vertexaisearch.cloud.google.com) succeeds,
+// while arbitrary googleusercontent.com subdomains remain strictly blocked.
+const geminiDcrRes = await invoke("/oauth/register", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({
+    redirect_uris: [
+      "https://oauth-redirect.googleusercontent.com/r/gemini-prod",
+      "https://oauth-redirect.googleusercontent.com/a/gemini-prod",
+      "https://oauth-redirect-sandbox.googleusercontent.com/r/gemini-sbx",
+      "https://oauth-redirect-sandbox.googleusercontent.com/a/gemini-sbx",
+      "https://oauth-redirect-test.googleusercontent.com/r/gemini-test",
+      "https://oauth-redirect-test.googleusercontent.com/a/gemini-test",
+      "https://vertexaisearch.cloud.google.com/oauth-redirect"
+    ]
+  })
+});
+assert.equal(geminiDcrRes.status, 201, "Gemini multi-URI Google relay DCR must succeed");
+const geminiClient = await geminiDcrRes.json();
+assert.equal(geminiClient.client_name, "Gemini");
+assert.equal(geminiClient.redirect_uris.length, 7);
+const geminiRelayAuth = await invoke("/oauth/authorize?" + new URLSearchParams({
+  client_id: geminiClient.client_id,
+  redirect_uri: "https://oauth-redirect.googleusercontent.com/r/gemini-prod",
+  response_type: "code",
+  code_challenge: challenge,
+  code_challenge_method: "S256"
+}), {}, extDeps);
+assert.equal(geminiRelayAuth.status, 200);
+assert.ok((await geminiRelayAuth.text()).includes("Connect AEO Draft Lab to Gemini?"));
+
+const evilGoogleUserContent = await invoke("/oauth/register", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ redirect_uris: ["https://attacker-bucket.googleusercontent.com/cb"] })
+});
+assert.equal(evilGoogleUserContent.status, 400, "arbitrary googleusercontent.com hosts must stay blocked");
+
 // Worker integration: verify worker.js MCP deps for get_guillotine_history and get_ranker_calibration.
 {
   const wKv = new MemoryKv();

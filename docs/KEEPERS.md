@@ -61,27 +61,11 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
    - **The bid rule is a first guess** (1% of budget per round, or per $2; cap
      10%). The user wants it tested against many examples and more data, then
      modelled. Change `BID_RULE` in `public/keeper-rules.js`.
-   - **Proposed next, not built: multi-year keeper value** (the user wants a mix
-     of dynasty and ROS rankings, without free or endless keeping). Value = the
-     sum, over only the seasons the player can still be kept, of (what he would
-     be worth that season minus what he would cost then), never below zero since
-     he can be dropped, with later seasons counted less.
-     - Cost each season comes from the league rules: +$1 a year, or one round
-       earlier a year; AEO stops at 3 keeper seasons and at round 1.
-     - Worth: next season from ROS rank (Fantastic and AEOK: the 2027 price
-       estimate), the season after half ROS and half dynasty, the third from
-       dynasty rank. Three seasons at most, weighted 1, 0.6, 0.36.
-     - Those weights and the mix are guesses, to be tested on examples.
-       Contending or rebuilding would change them
-       (`docs/TRADE_ANALYSIS_IDEAS.md`).
-     - Dynasty rankings would be pasted like ROS ones. `dynasty-values.js`
-       (PR #209) has three-season "Mine" values, but it reads Sleeper leagues
-       only, has nothing for players with under 6 games (rookies, often the
-       best keepers) and no basketball, so it isn't suggested as the source.
-     - FantasyCalc market values are also loaded, but its terms bar use as a
-       substitute trade calculator, so don't total them
-       (`docs/DYNASTY_VALUATION.md`). `keeperBreakEvenBid` in
-       `public/index.html` already does a simpler version for auction targets.
+   - **Multi-year keeper value** (the user's direction, 2026-12-31). This
+     season counts by far the most, then next season; later seasons little.
+     Unlike dynasty, keeping costs money or a pick, so a later season counts only
+     if the player would be kept the season before. Auction first; basketball and
+     next season's rookies later.
    - To consider: have the model avoid suggesting a keeper-worthy player as the
      drop; today the bid only goes down for it.
    - Decided 2026-12-31: Fantastic and AEOK bids and trade verdicts use the
@@ -90,12 +74,15 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
      and is closed; its Yahoo sign-in check is now on `main`. Its unbuilt ideas
      are written up in `docs/TRADE_ANALYSIS_IDEAS.md`.
 2. **League-specific lean for "Goes"**: built 2026-12-31 (`SPECS.md` → "League
-   draft habit"). **Waiting on the user, once per league:** sign in, open the
-   league, Draft → Teams & Keepers → **Read past drafts from Yahoo**. Until then
-   "Goes" is ADP only. Not checked on real Yahoo data: that past drafts and their
-   keeper marks read correctly, and that the result matches how AEO drafts. No
-   lean was taken from the built-in AEO drafted-round column: it covers only
-   players still rostered, and keepers show at their cost round.
+   draft habit" and "AEO keeper habits"). The user read AEO's real drafts the same
+   day: position counts look right while the usual players are kept. Their notes
+   on why are in `FEEDBACK.md`, and led to measuring against each season's ADP
+   and to the keeper habits. **Waiting on the user:** press **Re-read** once, then
+   check the result. Not checked on real Yahoo data: that Yahoo returns ADP for
+   past seasons (without it the older pick-position method is used, and the
+   status line says so). Not built: the one-RB-one-WR habit in rounds 1-2, which
+   needs a team-by-team simulation, and any habit for kickers and defences (the
+   app still assumes some are kept).
 3. **Dynasty valuation:** talk it through with the user before building. Options
    are in `docs/DYNASTY_VALUATION.md`.
    An early 2027 price range with a keep or drop call is shown beside the cost

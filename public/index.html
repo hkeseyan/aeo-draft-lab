@@ -4884,11 +4884,27 @@ function payKeepers(keepers,pickOwner){
 // he were not kept (null = he'd go undrafted), by ADP among everyone not kept,
 // with positions mixed the way this league has drafted them when that is known
 // and switched on (draft-lean.js).
+function draftHabitsOff(){try{return !!localStorage.getItem('draftLeanOff:'+CURRENT_LEAGUE_ID);}catch(e){return false;}}
 function activeLean(){
   const lean=LEAGUE.draftLean;
-  if(!lean||lean.teams!==LEAGUE.teams)return null;
-  try{if(localStorage.getItem('draftLeanOff:'+CURRENT_LEAGUE_ID))return null;}catch(e){}
-  return lean;
+  return lean&&lean.teams===LEAGUE.teams&&!draftHabitsOff()?lean:null;
+}
+// Who AEO spends its keeper spots on, used only to pick likely keepers (the
+// user, 2026-12-31): a running back with any value is very likely kept; a tight
+// end needs tremendous value, or a team without 3 better options. So an RB
+// counts 2 rounds extra, and a TE worth under 6 rounds counts 2 less. The shown
+// value is unchanged. AEO, copies included, is the one league with a limit on
+// keeper seasons.
+const AEO_KEEPER_HABITS={rbExtra:2,teShort:2,teFull:6};
+function leagueKeeperHabits(){
+  return SPORT.id==='nfl'&&LEAGUE.leagueType==='keeper'&&LEAGUE.keeperCostType==='round'&&(LEAGUE.keeperRules||{}).maxKeeperSeasons?AEO_KEEPER_HABITS:null;
+}
+function activeKeeperHabits(){return draftHabitsOff()?null:leagueKeeperHabits();}
+// Positive values first, ordered with the league's keeper habits counted.
+function byKeeperChoice(habits){
+  const group=x=>x.val===null?2:x.val>0?0:1;
+  const want=x=>!habits?x.val:x.pos==='RB'?x.val+habits.rbExtra:x.pos==='TE'&&x.val<habits.teFull?x.val-habits.teShort:x.val;
+  return (a,b)=>group(a)-group(b)||(group(a)===0?want(b)-want(a):group(a)===1?b.val-a.val:0);
 }
 function keeperDraftBoard(keepers,pickOwner,lean=activeLean()){
   const {paid}=payKeepers(keepers,pickOwner||ownerOf);
@@ -4924,14 +4940,15 @@ const roundOfPick=pick=>pick==null?LEAGUE.rounds+1:Math.ceil(pick/LEAGUE.teams);
 // Rivals keep their best players, so before declarations each team in `teams`
 // ([{slot, roster:[{name, round}]}]) is given up to maxKeepers positive-value
 // keepers. Two passes: the second prices them against the first's board.
-function projectKeepers(base,teams,pickOwner){
+function projectKeepers(base,teams,pickOwner,habits=activeKeeperHabits()){
   let extra=[];
+  const choice=byKeeperChoice(habits);
   for(let pass=0;pass<2;pass++){
     const goes=keeperDraftBoard(base.concat(extra),pickOwner);
     extra=teams.flatMap(t=>t.roster.map(r=>{
         const p=findPlayer(r.name);if(!p)return null;
-        const pick=goes(p);return {name:r.name,team:t.slot,round:r.round,pick,val:r.round-roundOfPick(pick)};
-      }).filter(x=>x&&x.val>0).sort((a,b)=>b.val-a.val||a.pick-b.pick)
+        const pick=goes(p);return {name:r.name,team:t.slot,round:r.round,pick,pos:p.pos,val:r.round-roundOfPick(pick)};
+      }).filter(x=>x&&x.val>0).sort((a,b)=>choice(a,b)||a.pick-b.pick)
       .slice(0,LEAGUE.maxKeepers||0).map(x=>({name:x.name,team:x.team,round:x.round})));
   }
   return base.concat(extra);
@@ -4942,9 +4959,13 @@ let PROJECT_KEEPERS=true;
 function valuationKeepers(){
   const base=KEEPERS.slice();
   if(!PROJECT_KEEPERS||leagueKeeperKeys().length||!(LEAGUE.maxKeepers>0))return {list:base,ticked:base.length,assumed:0};
-  const idle=OWNERS.filter(o=>o!==ME_OWNER&&!base.some(k=>k.team===OWNER_SLOT[o]));
-  const list=projectKeepers(base,idle.map(o=>({slot:OWNER_SLOT[o]||1,roster:effRoster(o).filter(r=>r.keeper!=null).map(r=>({name:r.player,round:r.keeper}))})));
+  const list=projectKeepers(base,idleKeeperTeams(base));
   return {list,ticked:base.length,assumed:list.length-base.length};
+}
+// Rivals with none ticked, and whom they could keep.
+function idleKeeperTeams(base){
+  return OWNERS.filter(o=>o!==ME_OWNER&&!base.some(k=>k.team===OWNER_SLOT[o]))
+    .map(o=>({slot:OWNER_SLOT[o]||1,roster:effRoster(o).filter(r=>r.keeper!=null).map(r=>({name:r.player,round:r.keeper}))}));
 }
 function slotForOverall(ov){const N=LEAGUE.teams;const r=Math.ceil(ov/N);const idx=ov-(r-1)*N;if(LEAGUE.draftType==='linear')return {round:r,slot:idx};const s=isForwardRound(r)?idx:(N-idx+1);return {round:r,slot:s};}
 function pickTakenAt(ov){return picks.find(p=>p.overall===ov);}
@@ -6825,36 +6846,55 @@ async function readDraftHistory(){
 function renderDraftLean(keepers){
   const box=el('draftLeanBox');if(!box)return;
   const lean=LEAGUE.draftLean&&LEAGUE.draftLean.teams===LEAGUE.teams?LEAGUE.draftLean:null;
-  const linked=yahooLinked(LEAGUES[CURRENT_LEAGUE_ID]||{});
-  box.style.display=keepers&&LEAGUE.leagueType==='keeper'&&(lean||linked)?'':'none';
+  const linked=yahooLinked(LEAGUES[CURRENT_LEAGUE_ID]||{}), habits=leagueKeeperHabits();
+  box.style.display=keepers&&LEAGUE.leagueType==='keeper'&&(lean||linked||habits)?'':'none';
   if(box.style.display)return;
   el('draftLeanRead').style.display=linked?'':'none';
   el('draftLeanRead').textContent=lean?'Re-read':'Read past drafts from Yahoo';
   el('draftLeanRead').onclick=readDraftHistory;
-  el('draftLeanSwitch').style.display=lean?'':'none';
-  el('draftLeanDetails').style.display=lean?'':'none';
-  el('draftLeanOn').checked=!!activeLean();
+  el('draftLeanSwitch').style.display=lean||habits?'':'none';
+  el('draftLeanDetails').style.display=lean||habits?'':'none';
+  el('draftLeanOn').checked=(!!lean||!!habits)&&!draftHabitsOff();
   el('draftLeanOn').onchange=e=>{
     try{e.target.checked?localStorage.removeItem('draftLeanOff:'+CURRENT_LEAGUE_ID):localStorage.setItem('draftLeanOff:'+CURRENT_LEAGUE_ID,'1');}catch(err){}
     renderTeams();renderKeeperValueTable();
   };
   // What was read, per season, so a short or unmarked draft stands out.
-  const read=lean&&(lean.counts||[]).map(c=>`${c.season}: ${c.picks} picks, ${c.keepers} of them keepers`).join('; ');
-  el('draftLeanStatus').textContent=lean?'From the '+lean.seasons.join(', ')+' draft'+(lean.seasons.length>1?'s':'')+'; keeper picks not counted.'+(read?' Read '+read+'.':''):'ADP only until the past drafts are read.';
-  if(lean)renderDraftLeanDiff(lean,keepers);
+  const counts=(lean&&lean.counts)||[];
+  const read=counts.map(c=>`${c.season}: ${c.picks} picks, ${c.keepers} of them keepers`+(c.adp!=null?`, ADP for ${c.adp}`:'')).join('; ');
+  const how=!lean?'':lean.method==='adp'?' Each pick is compared with that season’s ADP.'
+    :counts.some(c=>c.adp!=null)?' Yahoo gave too little ADP for those drafts, so pick positions are compared, moving a player at most 2 rounds early or 1 late.'
+    :' Press Re-read to compare with each season’s ADP.';
+  const habitText=habits?` Likely keepers: an RB counts ${habits.rbExtra} rounds extra; a TE worth under ${habits.teFull} rounds counts ${habits.teShort} less.`:'';
+  el('draftLeanStatus').textContent=(lean?'From the '+lean.seasons.join(', ')+' draft'+(lean.seasons.length>1?'s':'')+'; keeper picks not counted.'+(read?' Read '+read+'.':'')+how:linked?'ADP only until the past drafts are read.':'')+habitText;
+  if(lean||habits)renderDraftLeanDiff(lean,keepers);
 }
 // League habit against ADP: how many of each position are gone by a round, and
 // which rostered players land in a different round because of it.
 function renderDraftLeanDiff(lean,keepers){
   const wrap=el('draftLeanDiff');wrap.innerHTML='';
+  const habits=activeKeeperHabits();
+  if(leagueKeeperHabits()&&PROJECT_KEEPERS&&!leagueKeeperKeys().length&&LEAGUE.maxKeepers>0){
+    const base=KEEPERS.slice(), teams=idleKeeperTeams(base);
+    const names=h=>projectKeepers(base,teams,undefined,h).slice(base.length).map(k=>k.name);
+    const with_=names(leagueKeeperHabits()), without=names(null);
+    const added=with_.filter(n=>!without.includes(n)), dropped=without.filter(n=>!with_.includes(n));
+    const line=document.createElement('div');line.style.marginBottom='4px';
+    line.textContent=added.length||dropped.length?'Keeper habits change who rivals are assumed to keep'+(habits?'':' (switched off)')+': in '+(added.join(', ')||'none')+'; out '+(dropped.join(', ')||'none')+'.':'Keeper habits change no assumed keeper.';
+    wrap.appendChild(line);
+  }
+  if(!lean)return;
   const gone=new Set(keepers.map(k=>(findPlayer(k.name)||{}).id));
   const free=PLAYERS.filter(p=>!gone.has(p.id)).sort((a,b)=>marketAdp(a)-marketAdp(b));
+  const theirs=DraftLean.order(free,lean), used=new Set(payKeepers(keepers,ownerOf).paid.map(x=>x.pick));
   const rounds=[2,4,6,9,12].filter(r=>r<=LEAGUE.rounds);
   const table=document.createElement('table');table.className='keeper-table';
   const row=(cells,tag)=>{const tr=table.insertRow();cells.forEach(c=>{const td=document.createElement(tag||'td');td.textContent=c;tr.appendChild(td);});};
   row(['Gone by end of',...rounds.map(r=>'R'+r)],'th');
+  // Of this board, kept players aside: only the picks keepers have not used are drafted.
   ['QB','RB','WR','TE'].forEach(pos=>row([pos+' (league / ADP)',...rounds.map(r=>{
-    const n=r*LEAGUE.teams;return DraftLean.goneBy(lean,pos,n)+' / '+free.slice(0,n).filter(p=>p.pos===pos).length;})]));
+    let n=0;for(let o=1;o<=r*LEAGUE.teams;o++)if(!used.has(o))n++;
+    return [theirs,free].map(list=>list.slice(0,n).filter(p=>p.pos===pos).length).join(' / ');})]));
   const plain=keeperDraftBoard(keepers,undefined,null), leaned=keeperDraftBoard(keepers,undefined,lean);
   const moved=[...new Set(OWNERS.flatMap(o=>effRoster(o).filter(r=>r.keeper!=null).map(r=>findPlayer(r.player)).filter(Boolean)))]
     .map(p=>({p,a:roundOfPick(plain(p)),b:roundOfPick(leaned(p))}))
@@ -6879,7 +6919,7 @@ function autoKeepers(){
   const goes=keeperDraftBoard(valuationKeepers().list);
   OWNERS.forEach(owner=>{ if(owner===ME_OWNER)return;
     const elig=(ROSTERS[owner]||[]).filter(r=>r.keeper!=null)
-      .map(r=>({...r,val:keepValue(r.player,r.keeper,goes)})).sort(byValueDesc);
+      .map(r=>({...r,val:keepValue(r.player,r.keeper,goes),pos:(findPlayer(r.player)||{}).pos})).sort(byKeeperChoice(activeKeeperHabits()));
     elig.slice(0,max).forEach(r=>assigned.add(owner+'|'+r.player));
   });
   applyAndReset();
@@ -8025,6 +8065,7 @@ async function importYahooProfile(slotOverride){
       if(extra.leagueType==='keeper')Object.assign(extra,{keeperRules:rules,keeperCostType:auction?'dollar':'round'});
       if(auction)Object.assign(extra,{auctionBudget:built.auctionBudget||(known&&known.auctionBudget)||200,minBid:1});
       if(known&&known.maxKeepers!=null)extra.maxKeepers=known.maxKeepers;
+      if(known&&known.draftLean)extra.draftLean=known.draftLean;
       if(known&&auction)Object.assign(extra,yahooAuctionCarryover(known,built));
     }
     if(Object.values(LEAGUES).some(p=>p.name===built.name))extra.name=built.name+' (Yahoo)';
