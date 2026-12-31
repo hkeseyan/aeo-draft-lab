@@ -66,6 +66,11 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
      season's price.
    - To consider: have the model avoid suggesting a keeper-worthy player as the
      drop; today the bid only goes down for it.
+   - Question for the user: Fantastic and AEOK now also show an early 2027
+     price range with a Keep / Close / Drop call (`public/next-season-prices.js`),
+     while bids and trade verdicts there use ROS rank, so the two can disagree.
+     Use the 2027 range for those two leagues? Recommended: yes, its midpoint,
+     since it is a future-year estimate.
    - Question for the user: close PR #93? Recommended: yes. Its cost rules are
      covered, and its analysis code stays readable on the branch.
 2. **League-specific lean for "Goes"**: built 2026-12-31 (`SPECS.md` → "League
