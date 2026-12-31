@@ -6,6 +6,8 @@ import { isKeeperLeague, keeperAdvice, keeperSeasons, keeperValuer, labelWaiverR
 import { chooseSleeperDraft, needsSleeperPlayerLookup, normalizeSleeperDraft } from './sleeper-draft.js';
 import { extractSleeperSettingsSummary, normalizeSleeperRosterSnapshot, normalizeSleeperTransactions } from './sleeper-inseason.js';
 import { normalizeFantraxDraft } from './fantrax-draft.js';
+import { MARKET_GRID, MARKET_KEY, buildDynastyBoard, dueMarketKeys, marketHistoryKey, marketKey, refreshMarket, settingsFromSleeper } from './dynasty-values.js';
+import { NFL_PRODUCTION } from './nfl-production.js';
 import { IR_SLOTS, nextIrState } from './ir-alerts.js';
 import { INJURY_LOG_CRON, INJURY_LOG_KEY, INJURY_LOG_SPORTS, isInjuryLogTime, nextInjuryLog } from './injury-log.js';
 import { buildFootballCopy } from './football-copies.js';
@@ -2207,6 +2209,45 @@ async function runInjuryLog(env, date) {
   }
 }
 __name(runInjuryLog, "runInjuryLog");
+// Keeps every QB/PPR/TE-premium market combination current, a few per 15-minute
+// tick so one run never makes many requests. One dated copy a day is kept.
+async function runDynastyMarket(env, date) {
+  if (!env.MOCKS) return;
+  const kv = env.MOCKS;
+  try {
+    const now = date.getTime();
+    const store = await kv.get(MARKET_KEY, { type: "json" }) || {};
+    const due = dueMarketKeys(store, now, 3);
+    if (!due.length) return;
+    await refreshMarket(store, due, fetch, now);
+    const today = date.toISOString().slice(0, 10);
+    if (store.historyDate !== today && MARKET_GRID.every((c) => now - (store.combos[marketKey(c)]?.fetchedAt || 0) < 86400000)) {
+      store.historyDate = today;
+      await kv.put(marketHistoryKey(today), JSON.stringify(store));
+    }
+    await kv.put(MARKET_KEY, JSON.stringify(store));
+  } catch (e) {
+    console.error({ event: "dynasty_market_failed", error: e.message });
+  }
+}
+async function dynastyBoard(kv, sleeperLeagueId) {
+  const read = async (path) => {
+    const res = await fetch(`https://api.sleeper.app/v1/league/${sleeperLeagueId}${path}`);
+    if (!res.ok) throw new Error(`Sleeper returned ${res.status}`);
+    return res.json();
+  };
+  const [league, rosters, users, traded] = await Promise.all([read(""), read("/rosters"), read("/users"), read("/traded_picks")]);
+  if (!league?.scoring_settings || !Array.isArray(rosters)) throw new Error("Sleeper league not found.");
+  const store = await kv.get(MARKET_KEY, { type: "json" }) || {};
+  const key = marketKey(settingsFromSleeper(league));
+  const now = Date.now();
+  // Before the schedule has reached this combination, or for another team count.
+  if (!store.combos?.[key]?.values && now - (store.combos?.[key]?.attemptedAt || 0) >= 3 * 60 * 60 * 1000) {
+    await refreshMarket(store, [key], fetch, now);
+    await kv.put(MARKET_KEY, JSON.stringify(store));
+  }
+  return buildDynastyBoard({ league, rosters, users, traded, store, production: NFL_PRODUCTION });
+}
 async function loadCoverageOverview(kv) {
   const covList = await kv.list({ prefix: "coverage:" });
   const entriesById = new Map();
@@ -3670,6 +3711,22 @@ var worker_default = {
           });
         } catch (e) {
           return J({ error: "Sleeper import failed: " + e.message }, 502);
+        }
+      }
+      if (path === "/api/dynasty/leagues" || path === "/api/dynasty/board") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        const listed = await kv.list({ prefix: "league:" });
+        const linked = (await Promise.all(listed.keys.map((k) => kv.get(k.name, { type: "json" }))))
+          .filter((p) => p && p.sleeperLeagueId && String(p.sport || "nfl") === "nfl");
+        if (path === "/api/dynasty/leagues") return J({ leagues: linked.map((p) => ({ id: p.id, name: p.name || p.id })) });
+        const profile = linked.find((p) => p.id === url.searchParams.get("league"));
+        if (!profile) return J({ error: "Not a Sleeper-linked NFL league." }, 404);
+        try {
+          return J(await dynastyBoard(kv, encodeURIComponent(String(profile.sleeperLeagueId))));
+        } catch (e) {
+          return J({ error: "Dynasty values failed: " + e.message }, 502);
         }
       }
       if (path === "/api/exposure") {
@@ -5360,7 +5417,10 @@ var worker_default = {
     ctx.waitUntil((async () => {
       const scheduledDate = new Date(event.scheduledTime || Date.now());
       // Its own schedule: the heavier league refresh must not run every 15 minutes.
-      if (event.cron === INJURY_LOG_CRON) return runInjuryLog(env, scheduledDate);
+      if (event.cron === INJURY_LOG_CRON) {
+        await runDynastyMarket(env, scheduledDate);
+        return runInjuryLog(env, scheduledDate);
+      }
       await runScheduledLeagueRefresh(env);
       await runScheduledFaab(env, scheduledDate);
       await runScheduledSportsWaivers(env, scheduledDate);

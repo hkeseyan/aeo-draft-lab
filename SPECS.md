@@ -697,6 +697,37 @@ changing the Sport dropdown swaps in that sport's slots.
 - Yahoo's own projections;
 - team logos.
 
+## Dynasty values (added 2026-12-31)
+
+In-season → **Dynasty values** (NFL, admin only) covers every Sleeper-linked
+league profile. Rosters, traded picks, lineup slots and scoring are read live
+from Sleeper. Code: `dynasty-values.js`, `public/dynasty-ui.js`, routes
+`GET /api/dynasty/leagues` and `GET /api/dynasty/board?league=`. Background and
+open points: `docs/DYNASTY_VALUATION.md`.
+
+Each player has two separate numbers:
+
+- **Market:** FantasyCalc's dynasty value for the league's QB format (1 or
+  superflex), team count, PPR and TE premium (under 0.75 per catch = `te+`, else
+  `te++`; this split is ours). All 18 QB/PPR/TE combinations at 12 teams are
+  pulled by the 15-minute cron, three per tick, each at most every 4 hours, into
+  KV `market:dynasty:nfl`, with one dated copy a day. It does not reflect passing
+  TD points. Only `GET /values/current` is called. Every page showing it carries
+  a FantasyCalc credit link. KeepTradeCut is never pulled.
+- **Mine:** points per game over the last two seasons (latest counts double, at
+  least 6 games) under the league's scoring, moved along a simple position age
+  curve, minus the replacement starter for that league's lineups, times 15 games,
+  for each of the next three seasons. Each team's outlook (contending, neutral,
+  rebuilding; set on the page, kept in the browser) weights the three seasons.
+  Production is `nfl-production.js`, rebuilt by hand with
+  `node scripts/build-nfl-production.mjs <season>` (nflverse stats, CC-BY-4.0).
+
+**Gap** is market rank minus Mine rank among rostered players. **Trade check**
+totals Mine only, under each side's outlook; picks and unrated players are listed
+as left out. Market values are never totalled, because FantasyCalc's terms bar a
+substitute for its trade calculator. Picks (next three drafts, after Sleeper's
+trades) carry market value only.
+
 ## App shape
 
 Single-page app (`public/index.html`), ten tabs:
