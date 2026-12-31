@@ -225,6 +225,7 @@ export function evaluateWaiverOpportunities({
   schedulesByTeam = null,
   playerPool = null,
   opinionsDoc = null,
+  yahooRosterStats = null,
   now = Date.now(),
   limit = 15,
 } = {}) {
@@ -458,7 +459,33 @@ export function evaluateWaiverOpportunities({
 
   // 5b. Rank own-roster drop candidates (Story 2/3 rules: K/DST replaceable by
   //     default; stuck IR players evaluated on equal footing with active roster;
-  //     saved like/target opinions & top-75 core starters marked protected).
+  //     saved like/target opinions & top-75 core starters marked protected;
+  //     optional live Yahoo season & last-month stats sharpen NBA/NHL drop order).
+  const liveSeasonByKey = new Map();
+  const liveSeasonByName = new Map();
+  const liveRecentByKey = new Map();
+  const liveRecentByName = new Map();
+  for (const [k, row] of Object.entries(yahooRosterStats?.season?.byKey || yahooRosterStats?.season?.byPlayerKey || {})) {
+    if (!row) continue;
+    const pkKey = String(row.player_key || row.playerKey || k || '').trim();
+    if (pkKey) liveSeasonByKey.set(pkKey, row);
+    const rnk = normPlayerKey(row.name);
+    if (rnk) liveSeasonByName.set(rnk, row);
+  }
+  for (const [k, row] of Object.entries(yahooRosterStats?.season?.byName || {})) {
+    if (row && k && !liveSeasonByName.has(k)) liveSeasonByName.set(k, row);
+  }
+  for (const [k, row] of Object.entries(yahooRosterStats?.recent?.byKey || yahooRosterStats?.recent?.byPlayerKey || {})) {
+    if (!row) continue;
+    const pkKey = String(row.player_key || row.playerKey || k || '').trim();
+    if (pkKey) liveRecentByKey.set(pkKey, row);
+    const rnk = normPlayerKey(row.name);
+    if (rnk) liveRecentByName.set(rnk, row);
+  }
+  for (const [k, row] of Object.entries(yahooRosterStats?.recent?.byName || {})) {
+    if (row && k && !liveRecentByName.has(k)) liveRecentByName.set(k, row);
+  }
+
   const stuckIrKeys = new Set(Object.keys(irState?.open || {}).map((k) => String(k).trim()));
   const stuckIrNames = new Set(stuckIrPlayers.map((p) => normPlayerKey(p.name)).filter(Boolean));
   const dropRanked = [];
@@ -480,6 +507,8 @@ export function evaluateWaiverOpportunities({
     const sched = teamScheduleDates(schedulesByTeam, r.team || poolPlayer?.team, sport);
     const usableGames7d = sched ? effectiveUsableDates(sched, todayPt, windowEnd).length : null;
     const isBench = slot === 'BN';
+    const seasonRow = (pk && liveSeasonByKey.get(pk)) || liveSeasonByName.get(nk) || null;
+    const recentRow = (pk && liveRecentByKey.get(pk)) || liveRecentByName.get(nk) || null;
 
     let dropScore = 0;
     const reasons = [];
@@ -530,6 +559,79 @@ export function evaluateWaiverOpportunities({
       }
     }
 
+    // Live Yahoo season & last-month form signals (NBA/NHL): promote cold/low-usage
+    // depth in drop order and protect unranked breakout performers.
+    let liveStats = null;
+    if ((sport === 'nba' || sport === 'nhl') && (seasonRow || recentRow)) {
+      const sGp = Number(seasonRow?.gp) || 0;
+      const rGp = Number(recentRow?.gp) || 0;
+      const sMpg = Number.isFinite(Number(seasonRow?.mpg)) ? Number(seasonRow.mpg) : null;
+      const rMpg = Number.isFinite(Number(recentRow?.mpg)) ? Number(recentRow.mpg) : null;
+      if (sGp > 0 || rGp > 0) {
+        liveStats = {
+          gp: sGp || null,
+          mpg: sMpg != null ? round1(sMpg) : null,
+          recentGp: rGp || null,
+          recentMpg: rMpg != null ? round1(rMpg) : null,
+        };
+      }
+      if (sport === 'nba') {
+        const effMpg = rGp >= 3 && rMpg != null ? rMpg : (sGp >= 5 && sMpg != null ? sMpg : null);
+        const sPts = Number(seasonRow?.perGameStats?.pts);
+        const rPts = Number(recentRow?.perGameStats?.pts);
+        if (effMpg != null && effMpg < 18 && tier !== 'protected') {
+          dropScore += 10;
+          if (tier === 'conditional') tier = 'replaceable';
+          reasons.push(`low minutes (${effMpg.toFixed(1)} mpg)`);
+        } else if (sGp >= 5 && rGp >= 3 && sMpg != null && sMpg >= 18 && rMpg != null && rMpg <= sMpg * 0.78) {
+          dropScore += 8;
+          reasons.push(`minutes down (${rMpg.toFixed(1)} vs ${sMpg.toFixed(1)} mpg)`);
+        }
+        if (sGp >= 5 && rGp >= 3 && Number.isFinite(sPts) && sPts >= 10 && Number.isFinite(rPts) && rPts <= sPts * 0.72) {
+          dropScore += 6;
+          reasons.push(`scoring slump (${rPts.toFixed(1)} vs ${sPts.toFixed(1)} pts/g)`);
+        }
+        if ((rGp >= 3 && ((rMpg != null && rMpg >= 32) || (Number.isFinite(rPts) && rPts >= 18))) ||
+            (rGp < 3 && sGp >= 8 && ((sMpg != null && sMpg >= 32) || (Number.isFinite(sPts) && sPts >= 18)))) {
+          dropScore -= 12;
+          if (tier === 'replaceable' && !isStuckIr) tier = 'conditional';
+          reasons.push('strong live NBA role');
+        }
+      } else if (sport === 'nhl') {
+        const isGoalie = posTokens.includes('G') && !posTokens.some((t) => ['C', 'LW', 'RW', 'D'].includes(t));
+        if (isGoalie && rGp >= 3) {
+          const sa = Number(recentRow?.perGameStats?._shotsAgainst ?? recentRow?.perGameStats?.sa);
+          const sv = Number(recentRow?.perGameStats?.sv);
+          const rSv = Number.isFinite(Number(recentRow?.totals?.svPct))
+            ? Number(recentRow.totals.svPct)
+            : (Number.isFinite(sv) && Number.isFinite(sa) && sa > 0 ? sv / sa : NaN);
+          const rGaa = Number.isFinite(Number(recentRow?.totals?.gaa))
+            ? Number(recentRow.totals.gaa)
+            : Number(recentRow?.perGameStats?._gaaNumerator);
+          if ((Number.isFinite(rSv) && rSv < 0.885) || (Number.isFinite(rGaa) && rGaa > 3.5)) {
+            dropScore += 8;
+            reasons.push(`cold goalie form (${Number.isFinite(rSv) ? rSv.toFixed(3) + ' SV%' : rGaa.toFixed(2) + ' GAA'})`);
+          } else if (Number.isFinite(rSv) && rSv >= 0.915 && (!Number.isFinite(rGaa) || rGaa <= 2.6)) {
+            dropScore -= 12;
+            if (tier === 'replaceable' && !isStuckIr) tier = 'conditional';
+            reasons.push(`strong goalie form (${rSv.toFixed(3)} SV%)`);
+          }
+        } else if (!isGoalie && rGp >= 4) {
+          const rPpg = (Number(recentRow?.perGameStats?.g) || 0) + (Number(recentRow?.perGameStats?.a) || 0);
+          const rSog = Number(recentRow?.perGameStats?.sog) || 0;
+          if (rPpg <= 0.3 && rSog < 1.8 && tier !== 'protected') {
+            dropScore += 8;
+            if (tier === 'conditional') tier = 'replaceable';
+            reasons.push(`cold NHL output (${rPpg.toFixed(2)} pts/g, ${rSog.toFixed(1)} SOG)`);
+          } else if (rPpg >= 0.85 || rSog >= 3.2) {
+            dropScore -= 12;
+            if (tier === 'replaceable' && !isStuckIr) tier = 'conditional';
+            reasons.push(`strong NHL form (${rPpg.toFixed(2)} pts/g, ${rSog.toFixed(1)} SOG)`);
+          }
+        }
+      }
+    }
+
     dropRanked.push({
       player_key: pk,
       name,
@@ -540,6 +642,7 @@ export function evaluateWaiverOpportunities({
       stuckIr: isStuckIr,
       poolRank,
       usableGames7d,
+      ...(liveStats ? { liveStats } : {}),
       opinion: opinion ? { stance: opinion.stance, confidence: opinion.confidence, reasoning: opinion.reasoning } : null,
       dropScore: round1(dropScore),
       reasons,
