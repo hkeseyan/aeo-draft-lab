@@ -1,5 +1,7 @@
 - 🔧 2026-12-30 — **iOS companion in-season enhancements: 24h Injury Watch card, Pending Trade keeper-cost chips (PR #184 sync), versioned Opinion editing/history, and Open-in-Web links.** (1) Added collapsible **Injury Watch (24h)** card on **Today** backed by live `GET /api/injury-log` (filtering status flips across NBA/NHL rosters with color-coded `OUT`/`Q`/`Healthy` transitions). (2) Synced **Pending Yahoo Trades** in **League Detail** with PR #184's `yahoo-keeper-costs.js` metadata, rendering next-season keeper cost & eligibility pills (`keep $14`, `can't keep`) per player plus league keeper notes, and added an Open-in-Web Safari link. (3) Upgraded **Opinions** with `.searchable`, inline version history expansion (`v1 → v2`), and 1-tap **Update Take** editing. Expanded `AEODraftLabTests` to 11 passing XCTests.
 
+- 🔧 2026-12-31 — **Dynasty valuation: first answers.** Two values (market and ours); trades first, then cuts, then rookie drafts; football first; three seasons ahead to start; FantasyCalc is fine, with disagreements discussed player by player; wants a way to replicate KeepTradeCut, possibly starting from a hand copy. All six Sleeper NFL leagues are dynasty (four Peak, GSB, Die-Nasty). SBCFBL is a contract league, neither dynasty nor keeper: value must count salary and years left, and a contract can be a negative. Details in `docs/DYNASTY_VALUATION.md`.
+
 - 🆕 2026-12-31 — **Keep or drop needs an estimate of next season's price, not just next season's cost.** The user asked how we would know whether a player is worth dropping in a year if values only appear once next season's projections come out. The keeper cost is known after the draft; what's missing is an early estimate of what each player would sell for in 2027, usable in season.
 
 - ✅ 2026-12-30 — **iOS companion polish: AppDelegate APNs/deep-link wiring, offline stale-while-revalidate cache, temporary email toggle, league search, briefing ShareLink, and native AppIcon (PR #188).** (1) Wired `UIApplicationDelegateAdaptor` + `UNUserNotificationCenterDelegate` (`AEODraftLabApp.swift`, `PushRegistrationManager.swift`) for remote notification token registration, foreground notification banners, tap deep-linking (`aeodraftlab://league/<id>`), and sign-out device unregistration so enabling APNs after Apple Developer enrollment requires zero Swift code changes. (2) Added non-secret disk cache (`LocalCache.swift`, cleared on sign-out) with honest cached-snapshot banners (`CachedDataBanner`) on Today & Leagues. (3) Added `.searchable` league search for 50+ leagues, `ShareLink` briefing export, device notification permission row + Temporary Morning Email toggle (`GET`/`POST /api/inseason/briefing/email-config`) in `AlertPreferencesView`, and a `1024×1024` native `AppIcon.png` matching `DLTheme`. Expanded `AEODraftLabTests` to 8/8 passing XCTests.
@@ -150,9 +152,9 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
 
 - 🔧 2026-12-31 — **Keeper value in bids and rankings: use rest-of-season (ROS) rank, not preseason ADP, which is already outdated; try 1% of budget per round of keeper value as a first pass.** The user is unsure that rule is right: it needs many examples and more data, then a model. A separate future-year projection is probably wanted too (later). **Built the same day** (see SPECS.md → "Next-season keeper value"); not checked on real data.
 - 🔧 2026-12-31 — **Keeper cost must change bids, rankings and trade verdicts, not just show as a label** ("yes, it absolutely has an impact on those"). Follow-up to the 2026-12-30 keeper-cost entry. Built: pending trade offers, waiver bids and waiver order now weigh it.
-- 🔧 2026-12-31 — **Dynasty valuation: talk through how to build it, later** (raised 2026-12-29 while giving the keeper rules). Dynasty leagues work differently from keeper leagues; several of the user's leagues are dynasty. Discuss before building. **2026-12-31:** asked to start preparing this now (overrides "later"). Options and open decisions are in `docs/DYNASTY_VALUATION.md`; no valuation code until they are answered. Found on the way: Sleeper dynasty leagues are saved as `redraft` because the importer sets no league type.
+- 🔧 2026-12-31 — **Dynasty valuation: talk through how to build it, later** (raised 2026-12-29 while giving the keeper rules). Dynasty leagues work differently from keeper leagues; several of the user's leagues are dynasty. Discuss before building. **2026-12-31:** asked to start preparing this now (overrides "later"). Options and open decisions are in `docs/DYNASTY_VALUATION.md`; no valuation code until they are answered. Found on the way: imported Sleeper dynasty leagues are saved as `redraft` because the importer sets no league type.
 - 🔧 2026-12-30 — **Later: give "Goes" (the round a player would go) a league-specific lean**, such as positions a league takes early. Deferred by the user: ECR and ADP are good enough for now. Note that "Goes" orders by ADP only today; ECR is not part of it. **2026-12-31:** the user asked to start it now (this overrides "later"): base the lean on each league's real past drafts, starting with AEO; make it visible and switchable and show what it changes against ADP only; ADP and ECR inputs stay as they are. **Built the same day** (see SPECS.md → "League draft habit"); it needs one signed-in **Read past drafts from Yahoo** per league, then a check that it looks right.
-- 🔧 2026-12-30 — **Use keeper costs in waiver and trade decisions too** (the user asked on 2026-12-31 to start it now)**:** in keeper leagues, what a player would cost to keep next year (and whether they can still be kept) is part of their value in a pickup or trade. Trade Lab first: pending offers show what each player costs to keep next season, or why he can't be kept. Waiver Lab reports label pickups and drops the same way. Open: whether cost should also change bids and rankings. Not yet checked on real Yahoo data. Start from the keeper cost and keeper-adjusted round work (see SPECS.md).
+- 🔧 2026-12-30 — **Use keeper costs in waiver and trade decisions too** (the user asked on 2026-12-31 to start it now)**:** in keeper leagues, what a player would cost to keep next year (and whether they can still be kept) is part of their value in a pickup or trade. Trade Lab first: pending offers show what each player costs to keep next season, or why he can't be kept. Waiver Lab reports label pickups and drops the same way. Cost now also moves bids, waiver order and trade verdicts (entry above). Not yet checked on real Yahoo data. Start from the keeper cost and keeper-adjusted round work (see SPECS.md).
 - ✅ 2026-12-30 — **Keeper cost lists: less text, column headers instead of "drafted" / "keep" on every row, round costs color-coded on a gradient, and a column for how many years each player has been kept** (not only flagging the third). The user also checked the AEO costs: correct at a glance, including players already kept 3 times. Built and deployed (PR #170).
 - ✅ 2026-12-29 — **"Where in the app can I see the keeper costs? I didn't find it."** Confirmed at the same time: AEOK's $6 undrafted QB is right, and in AEO, as elsewhere, dropping or trading a player never changes his cost (only that year's draft counts; a player who used his 3rd keeper season this draft can't be kept by whoever picks him up).
 - ✅ 2026-12-29 — **Keeper rules, per league (every league may differ).** Keeper leagues are only the two NFL auction leagues, Alpha Epsilon Omega (AEO) and Game of Zones; dynasty leagues work differently and come later.
@@ -537,7 +539,7 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
   versioned-backup pattern as `/api/setup`/`/api/leagues`. Scoped per league
   like everything else. Hidden entirely in guest mode. First pass — no
   polish pass on what fields matter most yet, revisit if asked.*
-- 🆕 2026-08-25 — **Multiple people logging in with separate save files** —
+- ✅ 2026-08-25 — **Multiple people logging in with separate save files** —
   user's friend is now testing the app (via the guest link) and this came up
   as a "maybe later" idea: real multi-user accounts, each with their own
   save data, rather than one shared setup per league. Explicitly low
@@ -545,6 +547,7 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
   has none beyond the optional `AUTH_TOKEN` env var that gates the whole
   API, not per-user) — a bigger lift than guest mode's UI-only trick. Not
   started.
+  *Checked in the code, 2026-12-31: built. With Google sign-in, each user has their own setup and mocks.*
 - ✅ 2026-08-25 — **AEO-Keepers draft order was wrong: Edward/Aren slots
   swapped** — user's friend (testing via the guest link) caught that Edward
   should be slot 9 and Aren slot 8, not the reverse. Real keepers and pick
@@ -627,12 +630,13 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
   export, so every player comes back FA/NONE — set keepers on Teams &
   Keepers after saving, same limitation Sleeper import already has. New UI
   card on the Leagues tab, right below the Sleeper one.*
-- 🆕 2026-08-24 — **Live draft assistance synced to an external platform**
+- 🔧 2026-08-24 — **Live draft assistance synced to an external platform**
   (Yahoo/Sleeper/MFL) — during an actual draft happening on one of those
   sites, refresh in this app to pull the live picks so far and use it as a
   real-time companion (not just a one-time structure import). User
   explicitly deprioritized this ("can probably make do without it") —
   curious whether it's possible, not asking for it now.
+  *Checked in the code, 2026-12-31: built for Yahoo, Sleeper and Fantrax, not yet verified against a live draft (see the 2026-12-25 live draft sync entry). MFL has no live sync.*
 - 🆕 2026-08-24 — **ESPN / FanTracks import** — no current leagues on either
   platform; might join one in the next week or two. Explicitly deferred,
   lowest priority of the platform-import requests.
@@ -696,7 +700,7 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
   engine (trades, board, Strategy Lab) is built on those three functions, so
   it inherited linear support automatically. Selectable in the Leagues tab.*
 
-- 🆕 2026-08-24 — **Player headshots** — next to drafted picks, possibly in
+- ✅ 2026-08-24 — **Player headshots** — next to drafted picks, possibly in
   Best Available too, for faster visual scanning. User explicitly deferred
   this themselves, anticipating it's a bigger lift — correctly: our player
   list is name-keyed with no image source. Would likely need a name→image
@@ -707,6 +711,7 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
   to start with team colors plus initials, which need no license. Wikimedia
   photos are a later extra; how many players they cover was not checked. Key
   players by league and ID, not name, before adding any image.
+  *Checked in the code, 2026-12-31: built, loading photos directly from the Sleeper, NHL and NBA image hosts. The licensing concern in the note above still applies before the app is shared or sold.*
 
 - ✅ 2026-08-24 — **Incident: Sleeper import overwrote the AEO-Keepers league
   profile.** User was viewing AEO-Keepers in the Leagues tab, used "Import
@@ -754,12 +759,13 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
   reads `→<Owner Name>` instead of `→T4`. Not restructuring where traded
   picks physically appear on the board — that idea was already shelved by
   the user pending this fix, and this fix was enough.*
-- 🆕 2026-08-24 — **Can't see a rival's roster without scrolling, and can only
+- ✅ 2026-08-24 — **Can't see a rival's roster without scrolling, and can only
   see "my" roster** — wants a dropdown to pull up any owner's roster (not
   just mine), and wants the roster panel repositioned/prioritized ahead of
   "My picks & projected availability" so it's visible without scrolling —
   specifically so they can check the on-the-clock team's roster/needs while
   deciding a pick.
+  *Checked in the code, 2026-12-31: built. The Roster card has an owner dropdown (see "Roster panel rework").*
 - ✅ 2026-08-24 — **ADP/ECR data feels stale** — user has specific players in
   mind whose ADP should have dropped and ECR should have changed due to
   recent injuries, but the app doesn't reflect it. CLAUDE.md says a Cowork
@@ -823,11 +829,12 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
   User plans to hand-edit individual owner values for now and says that's
   fine; would only want tooling here if hand-editing across a whole league
   becomes too much work. Explicitly deferred, revisit if asked.
-- 🆕 2026-08-24 — **Rookie flag on players** — wants to see rookie status
+- ✅ 2026-08-24 — **Rookie flag on players** — wants to see rookie status
   alongside position, not just POS tags. No data source for this in the
   current CSV pipeline (`players-2026.csv` has no rookie/experience column)
   — would need sourcing (FantasyPros data often carries this) before this
   can be built, not just a UI change.
+  *Checked in the code, 2026-12-31: built. The pool has a `rookie` column and rookies show an RK chip.*
 
 - 🆕 2026-08-20 — **Planned: live walkthrough.** User offered to run a draft
   on-screen and talk through how they actually use the features. Worth doing
@@ -848,10 +855,11 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
   once that player is drafted (by anyone) and reappear automatically on
   undo, since it's a display filter over the live pool, not a one-time
   removal. Persists via /api/setup like keepers/trades/tendencies.*
-- 🆕 2026-08-20 — **Tiers** — group players into tiers with a visible break
+- ✅ 2026-08-20 — **Tiers** — group players into tiers with a visible break
   in the pool list, plus a "N left in this tier" counter that turns red as a
   tier empties. Currently `players-2026.csv` has a `tier` column that the app
   parses but never displays.
+  *Checked in the code, 2026-12-31: built. Best Available breaks into tiers with an "N left" count, red at 3 or fewer.*
 - ✅ 2026-08-20 — **Smarter rival pick logic** — today rivals pick randomly
   within an ADP noise window. Draft Wizard weighs roster needs + positional
   scarcity per team, and offers Basic vs Advanced modes. Wants: rivals
@@ -871,16 +879,19 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
   the new opponent model.
   *Done 2026-08-24 — pool extended to 250, see the "ADP/ECR data feels
   stale" entry above.*
-- 🆕 2026-08-20 — **Post-draft analysis / draft grade** — after a mock: grade,
+- ✅ 2026-08-20 — **Post-draft analysis / draft grade** — after a mock: grade,
   projected standings/finish vs the other 11 rosters, positional ranks,
   strengths & weaknesses, and biggest steals/reaches vs ADP.
-- 🆕 2026-08-20 — **Pick-value & scarcity cues on the clock** — show runs
+  *Checked in the code, 2026-12-31: built (Draft Room → Draft analysis): grades, team order by value, positional ranks, biggest steals and reaches. No written strengths or weaknesses; snake drafts only.*
+- ✅ 2026-08-20 — **Pick-value & scarcity cues on the clock** — show runs
   ("4 RBs gone since your last pick"), positional scarcity warnings, and
   who's likely gone before your next pick (already partly present as
   "projected availability" — wants to be more prominent).
-- 🆕 2026-08-20 — **Redo / rewind to any point** — Draft Wizard can restart a
+  *Checked in the code, 2026-12-31: built. Above the board: what has gone since your last pick by position, how many are left in the top tier at each, and who is likely gone before your next pick.*
+- ✅ 2026-08-20 — **Redo / rewind to any point** — Draft Wizard can restart a
   mock from any earlier pick to test a different branch. Today there's only a
   single-step `undo()`.
+  *Checked in the code, 2026-12-31: built. Click a filled cell on the draft board to rewind to that pick; keepers stay.*
 - ✅ 2026-08-20 — **Keeper cost/value view** — a dedicated read on each
   keeper: cost round vs ADP round, surplus value, and which rival keepers are
   bargains. The math exists (`keepValue`) but isn't surfaced as its own view.
