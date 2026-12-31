@@ -37,6 +37,13 @@ import { diffTransactions, txnScanContentHash, txnScanKey } from './transaction-
 import { auditMultiDayLineups, falseNegativesKey, lineupAuditContentHash, lineupAuditKey } from './lineup-audit.js';
 import { FinanceLedger } from './finance-store.js';
 import { HASHTAG_MODES, hashtagRosKey, parseNbaHashtag, validateHashtagSnapshot } from './hashtag-parser.js';
+import {
+  RANKER_DECISIONS,
+  RANKER_FORMATS,
+  RANKER_TIMEFRAMES,
+  RANKER_WINDOWS,
+  calibrateValuationFromRanker,
+} from './ranker-calibration.js';
 export { FinanceLedger };
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
@@ -111,6 +118,7 @@ function fantraxUrl(base, params, apiKey) {
 }
 __name(fantraxUrl, "fantraxUrl");
 var rankingsKey = /* @__PURE__ */ __name((sport) => `rankings:${sport}`, "rankingsKey");
+var valuationProfilesKey = /* @__PURE__ */ __name((sport) => `valuationProfiles:${sport}`, "valuationProfilesKey");
 var faabCalibrationKey = /* @__PURE__ */ __name((lg) => `faabCalibration:${lg}`, "faabCalibrationKey");
 var FAAB_CALIBRATION_VERSION = "off-with-their-heads-through-2026-09-30-v2";
 // The preserved bid stacks are observations, not universal price rules. Keeping
@@ -2942,6 +2950,65 @@ var worker_default = {
         if (!events.some((event) => event.id === id)) return J({ error: "not found" }, 404);
         await kv.put(key, JSON.stringify({ version: 1, sport, events: events.filter((event) => event.id !== id) }));
         return J({ ok: true });
+      }
+      if (path === "/api/valuation/calibrate-ranker") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        const sport = rankingSport(url);
+        if (!sport) return J({ error: "bad sport" }, 400);
+        const formatParam = String(url.searchParams.get("format") || "").trim().toLowerCase();
+        const windowParam = String(url.searchParams.get("window") || url.searchParams.get("teamWindow") || "").trim().toLowerCase();
+        const decisionParam = String(url.searchParams.get("decision") || "").trim().toLowerCase();
+        const timeframeParam = String(url.searchParams.get("timeframe") || "").trim().toLowerCase();
+        const superflexParam = String(url.searchParams.get("superflex") || "").trim().toLowerCase();
+        const tePremiumParam = String(url.searchParams.get("tePremium") || "").trim().toLowerCase();
+        if (formatParam && formatParam !== "all" && !RANKER_FORMATS.includes(formatParam)) {
+          return J({ error: `Invalid format; expected one of: ${RANKER_FORMATS.join(", ")}.` }, 400);
+        }
+        if (windowParam && windowParam !== "all" && !RANKER_WINDOWS.includes(windowParam)) {
+          return J({ error: `Invalid window; expected one of: ${RANKER_WINDOWS.join(", ")}.` }, 400);
+        }
+        if (decisionParam && decisionParam !== "all" && !RANKER_DECISIONS.includes(decisionParam)) {
+          return J({ error: `Invalid decision; expected one of: ${RANKER_DECISIONS.join(", ")}.` }, 400);
+        }
+        if (timeframeParam && timeframeParam !== "all" && !RANKER_TIMEFRAMES.includes(timeframeParam)) {
+          return J({ error: `Invalid timeframe; expected one of: ${RANKER_TIMEFRAMES.join(", ")}.` }, 400);
+        }
+        const rKey = scoped(rankingsKey(sport), me);
+        const pKey = scoped(valuationProfilesKey(sport), me);
+        const [rankState, profilesDoc] = await Promise.all([
+          kv.get(rKey, { type: "json" }),
+          kv.get(pKey, { type: "json" }),
+        ]);
+        const events = Array.isArray(rankState?.events) ? rankState.events : [];
+        const filters = {
+          ...(formatParam && formatParam !== "all" ? { format: formatParam } : {}),
+          ...(windowParam && windowParam !== "all" ? { window: windowParam } : {}),
+          ...(decisionParam && decisionParam !== "all" ? { decision: decisionParam } : {}),
+          ...(timeframeParam && timeframeParam !== "all" ? { timeframe: timeframeParam } : {}),
+          ...(superflexParam && superflexParam !== "all" ? { superflex: superflexParam } : {}),
+          ...(tePremiumParam && tePremiumParam !== "all" ? { tePremium: tePremiumParam } : {}),
+        };
+        const report = calibrateValuationFromRanker({
+          events,
+          playerProfiles: profilesDoc || {},
+          filters,
+          sport,
+        });
+        return J({
+          ...report,
+          provenance: {
+            readOnly: true,
+            autoMutatesDefaults: false,
+            source: "kv:rankings",
+            sport,
+            rankingsKey: rKey,
+            profilesKey: profilesDoc ? pKey : null,
+            generatedAt: Date.now(),
+            note: "Read-only empirical calibration report derived from saved Player Ranker comparisons. DEFAULT_VALUATION_WEIGHTS and manual overrides are never mutated automatically.",
+          },
+        });
       }
       if (path === "/api/leagues") {
         if (request.method !== "GET") {
