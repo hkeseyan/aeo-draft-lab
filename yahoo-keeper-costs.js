@@ -4,6 +4,8 @@
 // passed in as `read(path)` returning parsed JSON.
 import './public/keeper-rules.js';
 import './public/next-season-prices.js';
+import { AGE_CURVE } from './dynasty-values.js';
+import { NFL_PRODUCTION } from './nfl-production.js';
 
 const Rules = globalThis.KeeperRules;
 const CACHE_MS = 24 * 60 * 60 * 1000;
@@ -121,6 +123,46 @@ export function auctionCurve(profile, basis, slots) {
   return pick && pick.map(Math.round).sort((a, b) => b - a);
 }
 
+// ---------- The season after next ----------
+let births;
+// What a season's price does a year on, by age: a step up before the position's
+// peak, down after it. null when the age isn't known.
+function ageStep(name, pos, season) {
+  births ||= new Map(Object.values(NFL_PRODUCTION.players).map((p) => [Rules.nameKey(p.name) + '|' + p.pos, Date.parse(p.born || '')]));
+  const born = births.get(Rules.nameKey(name) + '|' + pos), curve = AGE_CURVE[pos];
+  if (!curve || !Number.isFinite(born)) return null;
+  const age = Math.floor((Date.UTC(season, 8, 1) - born) / (365.25 * 864e5));
+  return age <= curve.peak ? 1 + curve.rise : 1 - curve.fall;
+}
+// Surplus the season after next: that price less one more year's increase.
+function laterSurplus(profile, name, pos, season, nextPrice, cost) {
+  const step = ageStep(name, pos, season);
+  if (step == null || (profile.sport || 'nfl') !== 'nfl') return null;
+  const rules = Rules.rulesFor(profile.id, profile.keeperRules, true);
+  return Math.max(Number(profile.minBid) || 1, Math.round(nextPrice * step)) - (cost + rules.annualIncrease);
+}
+const position = (pos) => String(pos || '').split(/[ ,/]+/)[0].toUpperCase();
+// {value, next, later} from next season's price; value is what bids and
+// verdicts use.
+const parts = (next, later) => ({ value: next == null ? null : Rules.keeperTotal(next, later), next, later });
+
+// What a player is worth for the rest of this season, in auction dollars above
+// the minimum, or null when the season isn't live or there is nothing to go on.
+export function thisSeason({ profile, advice, ranks, now = Date.now() }) {
+  const season = Number(advice?.basis?.season);
+  if (!ranks || !season || profile.keeperCostType !== 'dollar' || (profile.sport || 'nfl') !== 'nfl') return null;
+  const left = Rules.seasonLeft(season, now);
+  const slots = (Number(profile.teams) || 12) * (Number(profile.rounds || profile.rosterSize) || 16);
+  const curve = auctionCurve(profile, advice.basis, slots);
+  if (!left || !curve) return null;
+  const min = Number(profile.minBid) || 1, place = new Map(ranks.names.map((n, i) => [Rules.nameKey(n), i]));
+  return (name, pos) => {
+    if (['K', 'DEF', 'DST'].includes(position(pos))) return 0;
+    const at = place.get(Rules.nameKey(name));
+    return at == null ? null : Math.round(Math.max(0, (curve[at] ?? min) - min) * left);
+  };
+}
+
 const PROJECTION_MS = 24 * 60 * 60 * 1000;
 // value(player{name, key, pos}) for this league, or null when it can't be had.
 export async function keeperValuer({ kv, profile, advice, ranks, teamRosters, now = Date.now() }) {
@@ -129,15 +171,18 @@ export async function keeperValuer({ kv, profile, advice, ranks, teamRosters, no
   const table = Rules.priceTable(globalThis.NextSeasonPrices, profile?.id, new Date(now).toISOString().slice(0, 10));
   if (table) {
     const { season, asOf } = globalThis.NextSeasonPrices;
+    const price = (name, keeper, pos) => {
+      if (!keeper?.canKeep) return parts(0, null);
+      const at = position(pos);
+      // The estimate covers skill players; kickers and defences go for the minimum.
+      if (['K', 'DEF', 'DST'].includes(at)) return parts((Number(profile.minBid) || 1) - keeper.cost, null);
+      const range = Rules.priceRange(table, name, at);
+      if (!range) return parts(null, null);
+      const mid = Math.round((range[0] + range[1]) / 2);
+      return parts(mid - keeper.cost, laterSurplus(profile, name, at, season + 1, mid, keeper.cost));
+    };
     return { from: { source: `the ${season} price estimate, middle of each range`, date: asOf },
-      value: (name, keeper, pos) => {
-        if (!keeper?.canKeep) return 0;
-        const position = String(pos || '').split(/[ ,/]+/)[0].toUpperCase();
-        // The estimate covers skill players; kickers and defences go for the minimum.
-        if (['K', 'DEF', 'DST'].includes(position)) return (Number(profile.minBid) || 1) - keeper.cost;
-        const range = Rules.priceRange(table, name, position);
-        return range ? Math.round((range[0] + range[1]) / 2) - keeper.cost : null;
-      } };
+      parts: price, value: (name, keeper, pos) => price(name, keeper, pos).value };
   }
   if (!ranks) return { why: 'No rest-of-season ranks are loaded. Paste them in Waiver Lab.' };
   if (!advice?.basis || !Object.keys(advice.basis.picks).length) return { why: 'Keeper costs are not available.' };
@@ -159,8 +204,14 @@ export async function keeperValuer({ kv, profile, advice, ranks, teamRosters, no
     await kv.put(key, JSON.stringify(saved));
   }
   const value = Rules.nextSeasonValue({ ...options, kept: saved.kept });
+  const upcoming = (Number(advice.basis.season) || new Date(now).getUTCFullYear()) + 1;
+  const price = (name, keeper, pos) => {
+    if (!keeper?.canKeep) return parts(0, null);
+    const next = value({ name, cost: keeper.cost });
+    return parts(next, auction && next != null ? laterSurplus(profile, name, position(pos), upcoming + 1, next + keeper.cost, keeper.cost) : null);
+  };
   return { from: { source: ranks.source, date: String(ranks.updatedAt || '').slice(0, 10) },
-    value: (name, keeper) => keeper?.canKeep ? value({ name, cost: keeper.cost }) : 0 };
+    parts: price, value: (name, keeper, pos) => price(name, keeper, pos).value };
 }
 
 // Moves waiver bids (and, where there are none, the order) by what each pickup
@@ -209,7 +260,7 @@ export function labelWaiverReport(report, input, advice, valuer) {
     if (hits.length > 1 && pos) hits = hits.filter((p) => String(p.pos || '').toUpperCase() === String(pos).toUpperCase());
     const keys = new Set(hits.map((p) => p.provider_player_id || p.player_key));
     const keeper = keys.size === 1 ? advice.player({ key: [...keys][0], pos: hits[0].pos }) : null;
-    if (keeper && valuer?.value) keeper.value = valuer.value(name, keeper, hits[0].pos);
+    if (keeper && valuer?.parts) Object.assign(keeper, valuer.parts(name, keeper, hits[0].pos));
     return keeper;
   };
   const label = (list) => (list || []).forEach((p) => {

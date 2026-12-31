@@ -121,5 +121,19 @@
   // (public/next-season-prices.js): that league's table, or null once expired.
   const priceTable=(data,leagueId,today)=>data&&today<=data.expires?data.leagues[leagueId]||null:null;
   const priceRange=(table,name,pos)=>table&&table[String(name||'').toLowerCase().replace(/\b(jr|sr|ii|iii|iv|v)\b\.?/g,'').replace(/[^a-z]/g,'')+'|'+pos]||null;
-  root.KeeperRules={priceTable,priceRange,LEAGUE_DEFAULTS,rulesFor,cost,yearsKept,outcome,nameKey,parseRanks,nextSeasonValue,best,projectKept,BID_RULE,bidChange};
+  // ---------- MORE THAN NEXT SEASON ----------
+  // Starting weights (the user's direction, not fitted): this season matters
+  // most, then next season; the season after matters little, and only if he
+  // would be kept for the next one.
+  const LATER_WEIGHT=0.3;
+  const keeperTotal=(next,later)=>next>0?next+Math.round(LATER_WEIGHT*Math.max(0,later||0)):next;
+  const TRADE_WEIGHTS={contending:{now:1,keep:0.5},out:{now:0.25,keep:0.5}};
+  // How much of the NFL season that started in `year` is still to play: 17 weeks
+  // from the Thursday after Labor Day.
+  function seasonLeft(year,now){
+    const first=new Date(Date.UTC(year,8,1)).getUTCDay();
+    const opener=Date.UTC(year,8,1+(8-first)%7+3), length=17*7*864e5;
+    return Math.max(0,Math.min(1,(opener+length-now)/length));
+  }
+  root.KeeperRules={LATER_WEIGHT,keeperTotal,TRADE_WEIGHTS,seasonLeft,priceTable,priceRange,LEAGUE_DEFAULTS,rulesFor,cost,yearsKept,outcome,nameKey,parseRanks,nextSeasonValue,best,projectKept,BID_RULE,bidChange};
 })(typeof globalThis==='object'?globalThis:this);

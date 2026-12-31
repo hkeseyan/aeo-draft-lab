@@ -136,7 +136,7 @@ export function replacementLevels(pool, rosterPositions, teams) {
 }
 
 // Starting guesses, to be tuned against disagreements.
-const AGE_CURVE = {
+export const AGE_CURVE = {
   QB: { peak: 30, rise: 0.05, fall: 0.05 }, RB: { peak: 25, rise: 0.06, fall: 0.15 },
   WR: { peak: 27, rise: 0.08, fall: 0.09 }, TE: { peak: 28, rise: 0.08, fall: 0.08 },
 };

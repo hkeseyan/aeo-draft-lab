@@ -2,7 +2,7 @@ import { analyzeScheduleWaivers, planningWindow, localDate, shiftDate } from './
 import { advanceNbaSeasonRefresh, currentNbaSeason, fetchGameSchedule, manualGameSchedule, nbaSeasonKey, nbaTeamsScheduleResponse } from './waiver-schedules.js';
 import { buildYahooHockeyWaiverExport } from './yahoo-hockey-export.js';
 import { normalizeYahooPendingTrades } from './yahoo-pending-trades.js';
-import { isKeeperLeague, keeperAdvice, keeperSeasons, keeperValuer, labelWaiverReport, rosRanks, rosRanksKey } from './yahoo-keeper-costs.js';
+import { isKeeperLeague, keeperAdvice, keeperSeasons, keeperValuer, labelWaiverReport, rosRanks, rosRanksKey, thisSeason } from './yahoo-keeper-costs.js';
 import { chooseSleeperDraft, needsSleeperPlayerLookup, normalizeSleeperDraft } from './sleeper-draft.js';
 import { extractSleeperSettingsSummary, normalizeSleeperRosterSnapshot, normalizeSleeperTransactions } from './sleeper-inseason.js';
 import { normalizeFantraxDraft } from './fantrax-draft.js';
@@ -1242,12 +1242,17 @@ async function yahooPendingTradesLive(env, kv, originUrl, profile) {
     } catch (e) {
       summary = { ...summary, notes: [...summary.notes, "Your roster could not be read, so offers are not judged for next season."] };
     }
-    const { valuer, note } = await yahooKeeperValues(kv, token, profile, key, keeper);
+    const { valuer, note, now } = await yahooKeeperValues(kv, token, profile, key, keeper);
     if (valuer?.from) summary = { ...summary, valueFrom: valuer.from };
     if (note) summary = { ...summary, valueNote: note };
-    if (valuer?.value) {
-      const players = [...offers.flatMap(o => [...o.giving, ...o.receiving, ...o.unassigned]), ...(summary.roster || [])];
-      for (const p of players) if (p.keeper) p.keeper.value = valuer.value(p.name, p.keeper, p.position || p.pos);
+    const traded = offers.flatMap(o => [...o.giving, ...o.receiving, ...o.unassigned]);
+    if (valuer?.parts) {
+      for (const p of [...traded, ...(summary.roster || [])]) if (p.keeper) Object.assign(p.keeper, valuer.parts(p.name, p.keeper, p.position || p.pos));
+    }
+    // This season counts for every player, whether or not they can be kept.
+    if (now) {
+      summary = { ...summary, thisSeason: true };
+      for (const p of traded) p.now = now(p.name, p.position);
     }
   }
   return { ...(summary && { keeper: summary }), source: "Yahoo Fantasy Sports API", verifiedLiveYahoo: true, fetchedAt: new Date().toISOString(),
@@ -1283,7 +1288,7 @@ async function yahooKeeperValues(kv, token, profile, key, advice) {
   try {
     const ranks = await rosRanks(kv, profile, hashtagRosKey("ros"));
     const valuer = await keeperValuer({ kv, profile, advice, ranks, teamRosters: () => yahooTeamRosters(token, key, profile.sport || "nfl") });
-    return { valuer, note: valuer.why };
+    return { valuer, note: valuer.why, now: thisSeason({ profile, advice, ranks }) };
   } catch (e) {
     return { note: `Next-season values could not be worked out (${e.message}).` };
   }
