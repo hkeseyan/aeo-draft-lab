@@ -3600,6 +3600,8 @@ var worker_default = {
             platform: "sleeper",
             sleeperLeagueId: sleeperId,
             sport: league.sport ? String(league.sport).toLowerCase() : "nfl",
+            // Sleeper's settings.type: 0 redraft, 1 keeper, 2 dynasty.
+            leagueType: ["redraft", "keeper", "dynasty"][league.settings?.type],
             _source: "sleeper",
             _sleeperLeagueId: sleeperId,
             _note: "Structure only \u2014 review draft type, superflex, scoring, keeper rules, and dates before saving. Keeper flags reflect Sleeper's keeper list where available; drafted round is not tracked by Sleeper so it's marked FA."
