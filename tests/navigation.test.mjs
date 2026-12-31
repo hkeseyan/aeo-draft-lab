@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import {JSDOM} from 'jsdom';
 
 let source=fs.readFileSync('public/index.html','utf8');
-for(const file of ['auction-values','player-pools','sport-config','roto-forecast','roto-input','roto-ui','coverage-ui'])source=source.replace(`<script src="/${file}.js"></script>`,()=>'<script>'+fs.readFileSync(`public/${file}.js`,'utf8')+'</script>');
+for(const file of ['auction-values','player-pools','sport-config','roto-forecast','roto-input','roto-ui','coverage-ui','league-links'])source=source.replace(`<script src="/${file}.js"></script>`,()=>'<script>'+fs.readFileSync(`public/${file}.js`,'utf8')+'</script>');
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 async function boot(url,storage={},identity={accountsEnabled:false,admin:true,signedIn:false}){
   const errors=[];
