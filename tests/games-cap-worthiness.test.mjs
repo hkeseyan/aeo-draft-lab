@@ -222,6 +222,30 @@ function makeDateList(startIso, count, stepDays = 2) {
   });
   assert.equal(multi.issues.length, 0);
   assert.ok(multi.advisories.some((a) => a.code === 'roto_cap_skip_recommended'));
+
+  // Multiple skipped bench options on the same date collapse into ONE grouped advisory.
+  const multiBenchSkip = auditSingleDayLineup({
+    date: '2026-12-31',
+    roster: [
+      { player_key: '478.p.1', name: 'Stephen Curry', pos: 'PG', team: 'GSW', roster_slot: 'G', injury_status: 'O' },
+      { player_key: '478.p.4', name: 'Jayson Tatum', pos: 'SF/PF', team: 'BOS', roster_slot: 'F', injury_status: 'O' },
+      { player_key: '478.p.11', name: 'Dejounte Murray', pos: 'PG/SG', team: 'NOP', roster_slot: 'BN', injury_status: '' },
+      { player_key: '478.p.13', name: 'Franz Wagner', pos: 'SF/PF', team: 'ORL', roster_slot: 'BN', injury_status: '' },
+    ],
+    playingTeams: ['GSW', 'BOS', 'NOP', 'ORL'],
+    profile: GOZ_PROFILE,
+    startWorthiness: {
+      evaluationsByKey: {
+        '478.p.11': { verdict: 'SKIP_CAP_PRESERVE', reasons: ['tight cap (120% covered)', 'hurts contested FG%'] },
+        '478.p.13': { verdict: 'SKIP_CAP_PRESERVE', reasons: ['tight cap (120% covered)', 'wait-and-see tier'] },
+      },
+      evaluationsByName: {},
+    },
+  });
+  const groupedSkips = multiBenchSkip.advisories.filter((a) => a.code === 'roto_cap_skip_recommended');
+  assert.equal(groupedSkips.length, 1, 'multiple skipped bench players on one date collapse into 1 grouped advisory');
+  assert.equal(groupedSkips[0].skippedPlayers.length, 2);
+  assert.match(groupedSkips[0].message, /Skipping 2 bench option\(s\).*Dejounte Murray.*Franz Wagner/);
 }
 
 // Scenario (b): Same tight cap + strong contested-category starter on bench

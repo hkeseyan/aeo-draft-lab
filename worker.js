@@ -57,7 +57,7 @@ import {
 import { diffTransactions, txnScanContentHash, txnScanKey } from './transaction-diff.js';
 import { auditMultiDayLineups, falseNegativesKey, lineupAuditContentHash, lineupAuditKey, normalizeIntentionalBench, starterCountsFromSettings } from './lineup-audit.js';
 import { deriveRecentFormFromHashtag, evaluateRotoRosterWorthiness } from './games-cap-worthiness.js';
-import { parseYahooPlayerStatsPayload, rosterStatsKey } from './yahoo-player-stats.js';
+import { mergeYahooStatBuckets, parseYahooPlayerStatsPayload, rosterStatsKey } from './yahoo-player-stats.js';
 import { evaluateWaiverOpportunities } from './waiver-opportunities.js';
 import { FinanceLedger } from './finance-store.js';
 import { HASHTAG_MODES, hashtagRosKey, parseNbaHashtag, validateHashtagSnapshot } from './hashtag-parser.js';
@@ -1933,11 +1933,12 @@ async function yahooRosterForDate(token, teamKey, dateStr, sport = "nba") {
   return yahooPlayerRows(raw, "", sport);
 }
 __name(yahooRosterForDate, "yahooRosterForDate");
+var ROSTER_STATS_SCHEMA_VERSION = 2;
 async function refreshYahooRosterStats(env, kv, originUrl, profile, snapshot, settingsRecord, { maxAgeMs = 6 * 60 * 60 * 1000, now = Date.now() } = {}) {
   const sport = profile?.sport || "nba";
   const key = rosterStatsKey(profile.id);
   const existing = await kv.get(key, { type: "json" });
-  if (existing && existing.fetchedAt && now - existing.fetchedAt < maxAgeMs) {
+  if (existing && existing.schemaVersion === ROSTER_STATS_SCHEMA_VERSION && existing.fetchedAt && now - existing.fetchedAt < maxAgeMs) {
     return { stats: existing, written: false };
   }
   const leagueKey = snapshot?.sourceStatus?.yahoo?.yahooLeagueKey || profile?.yahooLeagueKey || "";
@@ -1954,25 +1955,38 @@ async function refreshYahooRosterStats(env, kv, originUrl, profile, snapshot, se
 
   const statCategories = settingsRecord?.summary?.statCategories || [];
   const joined = playerKeys.join(",");
-  let seasonRaw = null;
-  let recentRaw = null;
-  try {
-    seasonRaw = await yahooJson(token, `league/${leagueKey}/players;player_keys=${joined}/stats;type=season`);
-  } catch (e) {
-    console.error({ event: "yahoo_roster_stats_season_failed", leagueId: profile.id, error: e.message });
-  }
-  try {
-    recentRaw = await yahooJson(token, `league/${leagueKey}/players;player_keys=${joined}/stats;type=lastmonth`);
-  } catch (e) {
-    console.error({ event: "yahoo_roster_stats_recent_failed", leagueId: profile.id, error: e.message });
-  }
-  if (!seasonRaw && !recentRaw) return { stats: existing || null, written: false };
+  const hasPerGame = (bucket) => Boolean(bucket && Object.values(bucket.byKey || {}).some((r) => r?.gp > 0 || Object.keys(r?.perGameStats || {}).length > 0));
 
-  const season = seasonRaw ? parseYahooPlayerStatsPayload(seasonRaw, { sport, statCategories }) : (existing?.season || null);
-  const recent = recentRaw ? parseYahooPlayerStatsPayload(recentRaw, { sport, statCategories }) : (existing?.recent || null);
-  const payload = { leagueId: profile.id, leagueKey, sport, season, recent };
+  // Query Yahoo's top-level `players` resource first (includes stat_id "0" GP &
+  // "2" MIN, which league-scoped endpoints omit when GP/MIN aren't scored).
+  // Fall back to league-scoped `average_*` + totals merge if GP is still absent.
+  const fetchWindow = async (type, avgType) => {
+    let parsed = null;
+    try {
+      const raw = await yahooJson(token, `players;player_keys=${joined}/stats;type=${type}`);
+      parsed = parseYahooPlayerStatsPayload(raw, { sport, statCategories });
+    } catch (e) {
+      console.error({ event: `yahoo_roster_stats_${type}_failed`, leagueId: profile.id, error: e.message });
+    }
+    if (!hasPerGame(parsed)) {
+      try {
+        const avgRaw = await yahooJson(token, `league/${leagueKey}/players;player_keys=${joined}/stats;type=${avgType}`);
+        const avgParsed = parseYahooPlayerStatsPayload(avgRaw, { sport, statCategories, isAverage: true });
+        parsed = mergeYahooStatBuckets(parsed, avgParsed);
+      } catch (e) {
+        console.error({ event: `yahoo_roster_stats_${avgType}_failed`, leagueId: profile.id, error: e.message });
+      }
+    }
+    return parsed;
+  };
+
+  const season = (await fetchWindow("season", "average_season")) || existing?.season || null;
+  const recent = (await fetchWindow("lastmonth", "average_lastmonth")) || existing?.recent || null;
+  if (!season && !recent) return { stats: existing || null, written: false };
+
+  const payload = { schemaVersion: ROSTER_STATS_SCHEMA_VERSION, leagueId: profile.id, leagueKey, sport, season, recent };
   const contentHash = await sha256Hex(payload);
-  if (existing && existing.contentHash === contentHash) {
+  if (existing && existing.schemaVersion === ROSTER_STATS_SCHEMA_VERSION && existing.contentHash === contentHash) {
     return { stats: existing, written: false };
   }
   const stored = { ...payload, fetchedAt: now, contentHash };
