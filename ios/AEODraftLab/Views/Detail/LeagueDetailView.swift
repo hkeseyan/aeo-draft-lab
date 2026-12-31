@@ -24,6 +24,10 @@ struct LeagueDetailView: View {
     @State private var guillotineLoading = false
     @State private var guillotineNote: String?
 
+    @State private var dynastyBoard: DynastyBoardResponse?
+    @State private var dynastyLoading = false
+    @State private var dynastyNote: String?
+
     @State private var rotoProgression: RotoProgressionSummary?
     @State private var serverRotoNote: RotoProgressionToolResponse.WeeklyNoteData?
     @State private var startWorthiness: RotoStartWorthinessResponse?
@@ -65,6 +69,11 @@ struct LeagueDetailView: View {
     private var isRotoLeague: Bool {
         if leagueProfile?.scoringMode?.lowercased() == "roto" { return true }
         return entry?.isRoto == true
+    }
+
+    private var isSleeperNFLDynasty: Bool {
+        guard let entry else { return false }
+        return entry.platform.lowercased() == "sleeper" && entry.sport.lowercased() == "nfl"
     }
 
     var body: some View {
@@ -132,6 +141,33 @@ struct LeagueDetailView: View {
                                 history: guillotineHistory,
                                 isLoading: guillotineLoading,
                                 note: guillotineNote
+                            )
+                        }
+
+                        // NFL Dynasty Values & Trade Check (Sleeper NFL leagues)
+                        if isSleeperNFLDynasty {
+                            DynastyBoardCard(
+                                leagueId: entry.leagueId,
+                                leagueName: entry.leagueName,
+                                board: dynastyBoard,
+                                isLoading: dynastyLoading,
+                                note: dynastyNote,
+                                onLoad: { Task { await loadDynastyBoard() } },
+                                onAdjustSaved: { updatedAdjust in
+                                    if let current = dynastyBoard {
+                                        dynastyBoard = DynastyBoardResponse(
+                                            league: current.league,
+                                            market: current.market,
+                                            production: current.production,
+                                            uncounted: current.uncounted,
+                                            marketShare: current.marketShare,
+                                            adjust: updatedAdjust,
+                                            teams: current.teams,
+                                            players: current.players,
+                                            unmatched: current.unmatched
+                                        )
+                                    }
+                                }
                             )
                         }
 
@@ -1087,6 +1123,9 @@ struct LeagueDetailView: View {
                 guillotineHistory = SampleData.sampleGuillotineHistory(for: leagueId)
                 guillotineNote = guillotineHistory == nil ? "No transaction archive yet for this league." : nil
             }
+            if isSleeperNFLDynasty {
+                dynastyBoard = SampleData.sampleDynastyBoard
+            }
             if entry.isRoto {
                 categoryGaps = SampleData.sampleCategoryGaps
                 tradePartners = SampleData.sampleTradePartners
@@ -1215,6 +1254,21 @@ struct LeagueDetailView: View {
             startWorthiness = try await appState.api.fetchRotoStartWorthiness(leagueId: leagueId)
         } catch {
             startWorthinessNote = error.localizedDescription
+        }
+    }
+
+    private func loadDynastyBoard() async {
+        if appState.auth.isDemoMode {
+            dynastyBoard = SampleData.sampleDynastyBoard
+            return
+        }
+        dynastyLoading = true
+        dynastyNote = nil
+        defer { dynastyLoading = false }
+        do {
+            dynastyBoard = try await appState.api.fetchDynastyBoard(leagueId: leagueId)
+        } catch {
+            dynastyNote = error.localizedDescription
         }
     }
 

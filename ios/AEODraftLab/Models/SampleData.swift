@@ -772,6 +772,42 @@ enum SampleData {
         ]
     )
 
+    static let sampleDynastyBoard = DynastyBoardResponse(
+        league: .init(name: "Peak D23 Dynasty", season: "2026", dynasty: true, settings: .init(qbs: 2, teams: 12, ppr: 1.0, tep: "te+"), passTd: 6, tePremium: 0.5),
+        market: .init(source: "FantasyCalc", url: "https://fantasycalc.com", key: "q2-t12-p1-te+", fetchedAt: twelveMinAgoMs, error: ""),
+        production: .init(season: 2025, maxGames: 17),
+        uncounted: [],
+        marketShare: 0.7,
+        adjust: ["4046": 10],
+        teams: [
+            DynastyTeam(
+                rosterId: 1,
+                name: "kyos",
+                players: ["4046", "7564", "8138"],
+                picks: [
+                    DynastyPick(id: "2027-1-1", name: "2027 1st", from: 1, market: 4800, mine: ["contending": 3360, "neutral": 4800, "rebuilding": 6240]),
+                    DynastyPick(id: "2027-2-1", name: "2027 2nd", from: 1, market: 2200, mine: ["contending": 1540, "neutral": 2200, "rebuilding": 2860]),
+                ]
+            ),
+            DynastyTeam(
+                rosterId: 2,
+                name: "Contender FC",
+                players: ["4984", "6794"],
+                picks: [
+                    DynastyPick(id: "2027-1-2", name: "2027 1st", from: 2, market: 4800, mine: ["contending": 3360, "neutral": 4800, "rebuilding": 6240]),
+                ]
+            ),
+        ],
+        players: [
+            "4046": DynastyPlayer(name: "Josh Allen", pos: "QB", age: 29, market: 9400, trend: 120, redraft: 8900, ppg: 24.8, mine: ["contending": 9800, "neutral": 9600, "rebuilding": 9100]),
+            "7564": DynastyPlayer(name: "Ja'Marr Chase", pos: "WR", age: 26, market: 9850, trend: 240, redraft: 9200, ppg: 22.1, mine: ["contending": 9700, "neutral": 9950, "rebuilding": 10300]),
+            "8138": DynastyPlayer(name: "James Cook", pos: "RB", age: 26, market: 4950, trend: -80, redraft: 5200, ppg: 16.4, mine: ["contending": 5250, "neutral": 4850, "rebuilding": 4350]),
+            "4984": DynastyPlayer(name: "Jayden Daniels", pos: "QB", age: 25, market: 9100, trend: 310, redraft: 7800, ppg: 21.4, mine: ["contending": 8450, "neutral": 9250, "rebuilding": 10150]),
+            "6794": DynastyPlayer(name: "Justin Jefferson", pos: "WR", age: 27, market: 9600, trend: -50, redraft: 9100, ppg: 21.5, mine: ["contending": 9500, "neutral": 9750, "rebuilding": 9900]),
+        ],
+        unmatched: 0
+    )
+
     static var samplePushPreview: MobilePushPreviewResponse {
         MobilePushPreviewResponse(
             ok: true,

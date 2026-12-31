@@ -1676,7 +1676,11 @@ coverage contract from `docs/IN_SEASON_OPERATIONS_ROADMAP.md` (`VERIFIED_SAFE`,
     tickets with pickup/drop keeper cost badges, read-only **Games-Cap Start
     Worthiness** via `/api/inseason/roto-start-worthiness`, read-only Guillotine
     FAAB Market history with phase/position medians, contextual bids, and chop
-    waves, Current Roster preview with 1-tap Intentional Bench Holds, hydrated
+    waves, NFL **Dynasty Values & Trade Check** for Sleeper NFL leagues via
+    `/api/dynasty/board` & `/api/dynasty/adjust` (Market vs. Mine, Gap,
+    Contending/Neutral/Rebuilding outlook, personal % adjustments, picks, and
+    uneven-package trade calculator), Current Roster preview with 1-tap
+    Intentional Bench Holds, hydrated
     `lineupMode` + Archive-only toggle, manual IL rules, false-negative logging,
     deterministic + server-enriched **Roto Progression** via `/api/roto-current`
     & `/api/tools/roto_progression`, contextual Category Gaps / Trade Partners /
