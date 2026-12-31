@@ -72,6 +72,7 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
      as is, and don't write a third copy of the rules.
 2. **League-specific lean for "Goes"** (for example, QBs going early). Deferred:
    ECR and ADP are good enough for now. "Goes" orders by ADP only today.
-3. **Dynasty valuation:** talk it through with the user before building.
+3. **Dynasty valuation:** talk it through with the user before building. Options
+   are in `docs/DYNASTY_VALUATION.md`.
 4. **Per-league auction values:** part of the valuation models; see `CLAUDE.md`
    → "Auction pricing architecture".

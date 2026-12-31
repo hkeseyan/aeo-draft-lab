@@ -1475,10 +1475,28 @@ coverage contract from `docs/IN_SEASON_OPERATIONS_ROADMAP.md` (`VERIFIED_SAFE`,
   - Authenticates via `ASWebAuthenticationSession` + PKCE S256, persists opaque
     tokens only in iOS Keychain, and auto-rotates once on HTTP 401.
   - Strictly read-only toward Yahoo, Sleeper, and Fantrax; implements **Today**
-    (5-minute briefing, 5-state strip, grouped Action Required cards, 30-day
-    history), **Leagues** (urgency-sorted coverage with sport/status filters),
-    **League Detail & Tools** (live check, ack-settings, lineup-mode, manual IL
-    rules, false-negative logging, contextual Category Gaps / Trade Partners /
-    Auction Review), **Opinions** (P3), and an explicitly badged offline Sample
+    (5-minute briefing, 5-state strip, `TODAY`/`TOMORROW`/`NOW` urgency badges,
+    grouped Action Required cards, 30-day history), **Leagues** (urgency-sorted
+    coverage with sport/status filters), **League Detail & Tools** (live check,
+    ack-settings, read-only Pending Yahoo Trades, Current Roster preview with
+    1-tap Intentional Bench Holds, hydrated `lineupMode`, manual IL rules,
+    false-negative logging, contextual Category Gaps / Trade Partners / Auction
+    Review), **Opinions** (P3), **Alert Preferences & Dry-Run Push Preview**,
+    `AEODraftLabTests` unit test target, and an explicitly badged offline Sample
     Preview mode.
+- **Actionable-only APNs push engine (`mobile-push.js`):**
+  - Pure filtering and SHA-256 fingerprint deduplication (`buildPushDigest()`)
+    grouping multiple issues per league into one notification and suppressing
+    `Q`/`GTD` alone, deliberate Yahoo IL stashes, games-cap/efficiency/intentionalBench
+    advisories, and unchanged repeat checks, with configurable Pacific Time
+    quiet hours and pre-lock `Q/GTD → OUT` downgrade detection from `injuryLog`.
+  - Zero-dependency Cloudflare Worker Web Crypto ES256 HTTP/2 APNs client
+    (`buildApnsJwt()`, `sendApnsNotification()`) with dead-token (`410`) pruning
+    and graceful dry-run fallback until `APNS_KEY_P8`, `APNS_KEY_ID`, and
+    `APNS_TEAM_ID` secrets are configured.
+  - Admin-only `Cache-Control: no-store` routes: `GET`/`POST /api/mobile/devices`,
+    `DELETE /api/mobile/devices/:tokenHash`, `GET`/`PUT /api/mobile/push/prefs`,
+    `GET /api/mobile/push/preview` (zero KV writes), and
+    `POST /api/mobile/push/dispatch`.
+
 

@@ -56,11 +56,46 @@ struct BriefingActionItem: Codable, Sendable, Identifiable, Hashable {
     let sport: String?
     let status: CoverageStatus?
     let code: String
+    let date: String?
+    let urgencyTier: Int?
+    let urgencyLabel: String?
     let message: String
     let sourceSyncedAt: Double?
 
+    init(
+        leagueId: String,
+        leagueName: String,
+        sport: String? = nil,
+        status: CoverageStatus? = nil,
+        code: String,
+        date: String? = nil,
+        urgencyTier: Int? = nil,
+        urgencyLabel: String? = nil,
+        message: String,
+        sourceSyncedAt: Double? = nil
+    ) {
+        self.leagueId = leagueId
+        self.leagueName = leagueName
+        self.sport = sport
+        self.status = status
+        self.code = code
+        self.date = date
+        self.urgencyTier = urgencyTier
+        self.urgencyLabel = urgencyLabel
+        self.message = message
+        self.sourceSyncedAt = sourceSyncedAt
+    }
+
     var badgeTitle: String {
         CoverageIssue(code: code, message: message).badgeTitle
+    }
+
+    var resolvedUrgency: (tier: Int, label: String) {
+        if let tier = urgencyTier, let label = urgencyLabel, !label.isEmpty {
+            return (tier, label)
+        }
+        let u = ActionUrgencyHelper.urgency(dateString: date, message: message)
+        return (u.tier, u.label)
     }
 }
 
