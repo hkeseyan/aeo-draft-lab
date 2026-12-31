@@ -3,6 +3,8 @@ import worker from '../worker.js';
 import {
   buildSleeperAvailablePool,
   extractSleeperSettingsSummary,
+  findSleeperStuckIr,
+  nextSleeperIrState,
   normalizeSleeperRosterSnapshot,
   normalizeSleeperTransactions,
   starterCountsFromSleeper,
@@ -170,6 +172,60 @@ try {
   const entry2 = await res2.json();
   assert.equal(entry2.status, COVERAGE_STATUS.PARTIAL);
   assert.ok(entry2.uncertainty.some((u) => /Free-agent pool not scanned for Sleeper/i.test(u)));
+
+  // 7. Sleeper stuck-IR escalation (Story 4): healthy or non-eligible status in Sleeper IR
+  //    escalates to ACTION_REQUIRED because Sleeper blocks lineup changes & adds.
+  trendingFails = false;
+  const leagueWithOutAllowed = {
+    ...league,
+    settings: { ...league.settings, reserve_allow_out: 1, reserve_allow_doubtful: 0 },
+  };
+  const summaryWithOut = extractSleeperSettingsSummary(leagueWithOutAllowed);
+  assert.equal(summaryWithOut.ilEligibility.reserve_allow_out, '1');
+  assert.equal(summaryWithOut.ilEligibility.reserve_allow_doubtful, '0');
+
+  const outIrSnap = normalizeSleeperRosterSnapshot({
+    leagueId: 'peak-d23-dynasty-25',
+    league: leagueWithOutAllowed,
+    users,
+    rosters,
+    playersById: { ...playersById, p7: { full_name: 'Out RB', position: 'RB', team: 'SF', injury_status: 'Out' } },
+    meOwner: 'kyos',
+    now: NOW,
+  });
+  assert.equal(findSleeperStuckIr(outIrSnap, summaryWithOut).stuck.length, 0, 'Out qualifies when reserve_allow_out=1');
+
+  const healthyIrPlayers = { ...playersById, p7: { full_name: 'Healthy IR RB', position: 'RB', team: 'SF', injury_status: '' } };
+  const healthyIrSnap = normalizeSleeperRosterSnapshot({
+    leagueId: 'peak-d23-dynasty-25',
+    league: leagueWithOutAllowed,
+    users,
+    rosters,
+    playersById: healthyIrPlayers,
+    meOwner: 'kyos',
+    now: NOW,
+  });
+  const irNext = nextSleeperIrState(null, { id: 'peak-d23-dynasty-25', name: 'Peak D23' }, healthyIrSnap, summaryWithOut, NOW);
+  assert.equal(irNext.result, 'stuck');
+  assert.equal(Object.values(irNext.open)[0].name, 'Healthy IR RB');
+
+  // Verify live coverage route escalates Sleeper stuck-IR to ACTION_REQUIRED.
+  const kvStuck = makeKv({
+    'sleeper:players:cache': { ...healthyIrPlayers, p99: { full_name: 'Free Agent WR', position: 'WR', team: 'MIA' } },
+    'sleeper:players:ts': String(Date.now()),
+    'league:peak-d23-dynasty-25': { id: 'peak-d23-dynasty-25', name: 'Peak D23 [Dynasty] $25 ', sport: 'nfl', sleeperLeagueId: '1400256257905987584', meOwner: 'kyos' },
+  });
+  const resStuck = await worker.fetch(
+    new Request('https://example.test/api/inseason/coverage?league=peak-d23-dynasty-25&runAudit=1', {
+      headers: { 'x-auth-token': 'secret' },
+    }),
+    { MOCKS: kvStuck, AUTH_TOKEN: 'secret' }
+  );
+  assert.equal(resStuck.status, 200);
+  const entryStuck = await resStuck.json();
+  assert.equal(entryStuck.status, COVERAGE_STATUS.ACTION_REQUIRED, 'Sleeper stuck-IR must escalate to ACTION_REQUIRED');
+  assert.ok(entryStuck.issues.some((i) => i.code === 'sleeper_stuck_ir_blocks_lineup'));
+  assert.ok(entryStuck.locks?.nextLockLabel, 'coverage entry carries Pacific lock timing label');
 } finally {
   globalThis.fetch = origFetch;
 }

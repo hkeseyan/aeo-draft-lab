@@ -383,15 +383,29 @@ export function buildCoverageEntry({
     readReason = `${platform === 'sleeper' ? 'Sleeper' : 'Yahoo'} roster response did not include lineup slots (roster_slot).`;
   }
 
-  // IR check context (deliberate Yahoo stuck-IR stays advisory unless actionable).
+  // IR check context: Yahoo allows lineup edits while an ineligible player sits
+  // in IR (advisory only), whereas Sleeper blocks lineup changes & adds until
+  // resolved (escalated to ACTION_REQUIRED per Story 4).
   if (irState) {
     const openList = Object.values(irState.open || {});
     if (openList.length) {
-      advisories.push({
-        code: 'stuck_ir_context',
-        message: `${openList.length} player(s) in IR/IL slots may no longer qualify (${openList.map((p) => p.name).join(', ')}). Leaving them is legal on Yahoo until making an add.`,
-        players: openList.map((p) => ({ name: p.name, slot: p.slot, status: p.status, uncertain: p.uncertain || '' })),
-      });
+      if (platform === 'sleeper') {
+        issues.push({
+          code: 'sleeper_stuck_ir_blocks_lineup',
+          severity: 'action',
+          message: `${openList.length} ineligible player(s) in Sleeper IR (${openList.map((p) => `${p.name}${p.status ? ` (${p.status})` : ' (healthy)'}`).join(', ')}) — Sleeper blocks lineup changes and adds until resolved.`,
+          detail: {
+            code: 'sleeper_stuck_ir_blocks_lineup',
+            players: openList.map((p) => ({ name: p.name, slot: p.slot, status: p.status })),
+          },
+        });
+      } else {
+        advisories.push({
+          code: 'stuck_ir_context',
+          message: `${openList.length} player(s) in IR/IL slots may no longer qualify (${openList.map((p) => p.name).join(', ')}). Leaving them is legal on Yahoo until making an add.`,
+          players: openList.map((p) => ({ name: p.name, slot: p.slot, status: p.status, uncertain: p.uncertain || '' })),
+        });
+      }
     }
     if (irState.result === 'unverified') {
       uncertainty.push('Yahoo did not return IR slot eligibility flags for one or more players in IR/IL slots.');
@@ -519,10 +533,22 @@ export function buildCoverageEntry({
     lastSuccessfulReadAt,
     lastTransactionScanAt,
     lineupHorizonChecked,
-    locks: {
-      lineupPeriod: profile?.lineupPeriod || (sport === 'nfl' ? 'weekly' : 'daily'),
-      nextLockAt: lineupAudit?.nextLockAt || null,
-    },
+    locks: (() => {
+      const lineupPeriod = profile?.lineupPeriod || (sport === 'nfl' ? 'weekly' : 'daily');
+      const explicit = String(profile?.lineupLock || lineupAudit?.nextLockLabel || '').trim();
+      const nextLockLabel = explicit || (
+        sport === 'nfl'
+          ? 'Weekly — player lock at kickoff (Thu / Sun 10:00 AM PT)'
+          : (lineupPeriod === 'weekly'
+              ? 'Weekly — locks before first game of scoring period (PT)'
+              : 'Daily — locks before each game tip/puck drop (PT)')
+      );
+      return {
+        lineupPeriod,
+        nextLockAt: lineupAudit?.nextLockAt || null,
+        nextLockLabel,
+      };
+    })(),
     lineupMode: lineupMode
       ? {
           efficiencyMode: Boolean(lineupMode.efficiencyMode),

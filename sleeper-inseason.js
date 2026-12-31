@@ -44,12 +44,103 @@ export function extractSleeperSettingsSummary(league = {}) {
     taxi_slots: s.taxi_slots != null ? String(s.taxi_slots) : '',
     best_ball: s.best_ball != null ? String(s.best_ball) : '',
   };
+  const ilEligibility = {};
+  const reserveFlagKeys = [
+    'reserve_allow_out',
+    'reserve_allow_doubtful',
+    'reserve_allow_questionable',
+    'reserve_allow_dnr',
+    'reserve_allow_na',
+    'reserve_allow_cov',
+    'reserve_allow_sus',
+    'reserve_allow_pup',
+  ];
+  for (const fk of reserveFlagKeys) {
+    if (s[fk] != null) ilEligibility[fk] = String(s[fk]);
+  }
   return {
     ilSlots: irCount > 0 ? [{ position: 'IR', positionType: '', count: irCount, isStarting: false }] : [],
-    ilEligibility: {},
+    ilEligibility,
     rosterPositions: Object.fromEntries(Object.entries(starterCounts).map(([k, v]) => [k, String(v)])),
     rules,
     scoring: league?.scoring_settings || {},
+  };
+}
+
+const SLEEPER_ALWAYS_IR_ELIGIBLE = /^(IR|IR-R|LTIR|PUP|NFI|OFS|INJ)$/i;
+
+function sleeperStatusQualifiesForIr(statusRaw, ilEligibility = {}) {
+  const st = String(statusRaw || '').trim().toUpperCase();
+  if (!st) return false;
+  if (SLEEPER_ALWAYS_IR_ELIGIBLE.test(st)) return true;
+  if (st === 'OUT' || st === 'O') return String(ilEligibility.reserve_allow_out ?? '') === '1';
+  if (st === 'DOUBTFUL' || st === 'D') return String(ilEligibility.reserve_allow_doubtful ?? '') === '1';
+  if (st === 'QUESTIONABLE' || st === 'Q') return String(ilEligibility.reserve_allow_questionable ?? '') === '1';
+  if (st === 'SUS' || st === 'SUSP' || st === 'SUSPENDED') return String(ilEligibility.reserve_allow_sus ?? '') === '1';
+  if (st === 'COV' || st === 'COVID') return String(ilEligibility.reserve_allow_cov ?? '') === '1';
+  if (st === 'DNR') return String(ilEligibility.reserve_allow_dnr ?? '') === '1';
+  if (st === 'NA') return String(ilEligibility.reserve_allow_na ?? '') === '1';
+  return false;
+}
+
+// Detect players sitting in Sleeper IR slots who no longer qualify under the
+// league's exact Sleeper `reserve_allow_*` settings. Unlike Yahoo, Sleeper
+// blocks lineup edits and adds while an ineligible player sits in IR.
+export function findSleeperStuckIr(snapshot, settingsSummary = null) {
+  const ilEligibility = settingsSummary?.ilEligibility || {};
+  const stuck = [];
+  for (const p of Array.isArray(snapshot?.roster) ? snapshot.roster : []) {
+    const slot = String(p?.roster_slot || '').trim().toUpperCase();
+    if (slot !== 'IR') continue;
+    const status = String(p?.injury_status || p?.status || '').trim();
+    if (!sleeperStatusQualifiesForIr(status, ilEligibility)) {
+      stuck.push({
+        playerKey: String(p.player_key || p.name),
+        name: p.name,
+        slot: 'IR',
+        status,
+        note: status ? `Sleeper status "${status}" is not IR-eligible under league settings.` : 'Player has no active injury status in Sleeper IR.',
+        uncertain: '',
+      });
+    }
+  }
+  return { stuck, unverified: [] };
+}
+
+export function nextSleeperIrState(previous, profile, snapshot, settingsSummary = null, now = Date.now(), failure = '') {
+  const prev = previous || {};
+  const base = {
+    leagueId: profile?.id || 'unknown',
+    leagueName: profile?.name || 'League',
+    checkedAt: now,
+    lastGoodReadAt: prev.lastGoodReadAt || null,
+    open: prev.open || {},
+    unverified: prev.unverified || [],
+    resolved: prev.resolved || [],
+  };
+  if (failure || !snapshot?.sourceStatus?.sleeper?.ok || snapshot?.coverage?.roster !== 'sleeper') {
+    return { ...base, result: 'not_checked', reason: failure || snapshot?.sourceStatus?.sleeper?.error || 'Sleeper roster not freshly read.' };
+  }
+  const { stuck } = findSleeperStuckIr(snapshot, settingsSummary);
+  const open = {};
+  const resolved = [];
+  for (const [key, was] of Object.entries(base.open)) {
+    if (!stuck.some((p) => p.playerKey === key)) {
+      resolved.push({ playerKey: key, name: was.name, slot: was.slot, firstSeenAt: was.firstSeenAt, resolvedAt: now });
+    }
+  }
+  for (const p of stuck) {
+    const was = base.open[p.playerKey];
+    open[p.playerKey] = { firstSeenAt: was?.firstSeenAt || now, ...p };
+  }
+  return {
+    ...base,
+    result: Object.keys(open).length ? 'stuck' : 'clear',
+    reason: '',
+    lastGoodReadAt: snapshot.sourceStatus.sleeper.syncedAt || now,
+    open,
+    unverified: [],
+    resolved: [...resolved, ...base.resolved].slice(0, 20),
   };
 }
 

@@ -8,9 +8,11 @@ import {
 import {
   BRIEF_INDEX_KEY,
   briefKey,
+  briefSlotKey,
   briefingEmailHtml,
   buildDailyBriefing,
   collectOpinionCatalysts,
+  shouldSendBriefingEmail,
 } from '../daily-briefing.js';
 
 const NOW = Date.parse('2026-12-27T10:00:00Z');
@@ -272,6 +274,30 @@ const nhlStatCatalysts = collectOpinionCatalysts({
 assert.equal(nhlStatCatalysts.length, 2);
 assert.ok(nhlStatCatalysts.some((c) => c.player === 'Hot Center' && /NHL scoring surge/i.test(c.summary)));
 assert.ok(nhlStatCatalysts.some((c) => c.player === 'Slumping Goalie' && /NHL goalie slump/i.test(c.summary)));
+
+// Story 5 morning + nightly cadence scheduler (Pacific Time, zero duplicate sends).
+{
+  const amPt = Date.parse('2026-12-31T08:30:00-08:00');
+  const pmPt = Date.parse('2026-12-31T19:30:00-08:00');
+  const earlyPt = Date.parse('2026-12-31T06:30:00-08:00');
+  const cfg = { enabled: true, to: 'user@example.test', cadence: 'morning_and_night', hourPt: 8, nightHourPt: 19 };
+  assert.equal(shouldSendBriefingEmail(cfg, earlyPt).send, false);
+  const m1 = shouldSendBriefingEmail(cfg, amPt);
+  assert.equal(m1.send, true);
+  assert.equal(m1.slot, 'morning');
+  assert.equal(briefSlotKey(m1.date, m1.slot), 'brief:2026-12-31');
+
+  const afterMorning = { ...cfg, lastSentDate: m1.date, lastSentMorningDate: m1.date };
+  assert.equal(shouldSendBriefingEmail(afterMorning, amPt).send, false, 'morning deduped');
+  const n1 = shouldSendBriefingEmail(afterMorning, pmPt);
+  assert.equal(n1.send, true);
+  assert.equal(n1.slot, 'night');
+  assert.equal(briefSlotKey(n1.date, n1.slot), 'brief:2026-12-31:night');
+
+  const afterNight = { ...afterMorning, lastSentNightDate: n1.date };
+  assert.equal(shouldSendBriefingEmail(afterNight, pmPt).send, false, 'night deduped');
+  assert.equal(shouldSendBriefingEmail({ ...afterMorning, cadence: 'morning' }, pmPt).send, false, 'morning-only cadence skips night');
+}
 
 // Wire into buildDailyBriefing JSON, textSummary, and briefingEmailHtml.
 const briefingWithCatalysts = buildDailyBriefing({
