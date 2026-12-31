@@ -2,7 +2,7 @@ import { analyzeScheduleWaivers, planningWindow, localDate, shiftDate } from './
 import { advanceNbaSeasonRefresh, currentNbaSeason, fetchGameSchedule, manualGameSchedule, nbaSeasonKey, nbaTeamsScheduleResponse } from './waiver-schedules.js';
 import { buildYahooHockeyWaiverExport } from './yahoo-hockey-export.js';
 import { normalizeYahooPendingTrades } from './yahoo-pending-trades.js';
-import { isKeeperLeague, keeperAdvice, keeperSeasons, keeperValuer, labelWaiverReport, rosRanks, rosRanksKey, thisSeason } from './yahoo-keeper-costs.js';
+import { isKeeperLeague, keeperAdvice, keeperSeasons, keeperValuer, labelWaiverReport, myPricesKey, rosRanks, rosRanksKey, thisSeason } from './yahoo-keeper-costs.js';
 import { chooseSleeperDraft, needsSleeperPlayerLookup, normalizeSleeperDraft } from './sleeper-draft.js';
 import { extractSleeperSettingsSummary, normalizeSleeperRosterSnapshot, normalizeSleeperTransactions } from './sleeper-inseason.js';
 import { normalizeFantraxDraft } from './fantrax-draft.js';
@@ -5018,6 +5018,23 @@ var worker_default = {
           return J(state);
         }
         return J({ error: "method" }, 405);
+      }
+      if (path === "/api/my-prices") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        const storeKey = myPricesKey(lg);
+        if (request.method === "PUT") {
+          let body;
+          try { body = await request.json(); } catch { return J({ error: "bad json" }, 400); }
+          const text = String(body.text || "").slice(0, 5000);
+          if (!text.trim()) await kv.delete(storeKey);
+          else {
+            const { prices, bad } = KeeperRules.parsePrices(text);
+            if (bad.length) return J({ error: "Write one player and price per line, such as Jane Doe 12-20. Not read: " + bad.slice(0, 3).join("; ") }, 400);
+            await kv.put(storeKey, JSON.stringify({ updatedAt: new Date().toISOString(), text, prices }));
+          }
+        } else if (request.method !== "GET") return J({ error: "method" }, 405);
+        return J(await kv.get(storeKey, { type: "json" }) || { text: "", prices: {} });
       }
       if (path === "/api/ros-ranks") {
         const denied = requireAdmin();

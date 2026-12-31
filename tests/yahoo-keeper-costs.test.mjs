@@ -108,6 +108,13 @@ try {
   const stored = await (await api('PUT', JSON.stringify({ text: list }))).json();
   assert.deepEqual([stored.count, stored.scope, stored.top[0]], [31, 'all NFL leagues', 'Player 1']);
   assert.equal((await (await api('GET')).json()).count, 31);
+  // Price calls are saved privately per league.
+  const mine = (method, body, headers = { 'x-auth-token': 'secret' }) => worker.fetch(new Request('https://draft.test/api/my-prices?league=aeo-keepers', { method, headers: { ...headers, 'content-type': 'application/json' }, body }), { AUTH_TOKEN: 'secret', MOCKS: reportKv }, {});
+  assert.equal((await mine('GET', undefined, {})).status, 401, 'not without sign-in');
+  assert.equal((await mine('PUT', JSON.stringify({ text: 'nonsense' }))).status, 400);
+  assert.deepEqual((await (await mine('PUT', JSON.stringify({ text: 'Jane Doe 12-20' }))).json()).prices, { janedoe: [12, 20] });
+  assert.equal((await (await mine('GET')).json()).text, 'Jane Doe 12-20');
+  assert.deepEqual((await (await mine('PUT', JSON.stringify({ text: ' ' }))).json()).prices, {});
 
   // Next season's value from rest-of-season ranks: rounds saved in a snake
   // league, with other teams' likely keepers off the board.
@@ -136,6 +143,11 @@ try {
     assert.deepEqual(priced.from, { source: 'the 2027 price estimate, middle of each range', date: '2026-12-31' });
     assert.deepEqual([['Gem', { canKeep: true, cost: 6 }, 'RB'], ['Gem', { canKeep: false }, 'RB'], ['Nobody', { canKeep: true, cost: 2 }, 'WR'], ['Seattle', { canKeep: true, cost: 2 }, 'DEF']]
       .map(([name, keeper, pos]) => priced.value(name, keeper, pos)), [20, 0, null, -1]);
+    // My own price calls replace the estimate, including for players it lacks.
+    const callsKv = new MemoryKv({ 'myPrices:aeok-auction': { prices: { gem: [10, 12], nobody: [9, 9] } } });
+    const called = await keeperValuer({ kv: callsKv, ranks: null, profile: { id: 'aeok-auction' }, now: at });
+    assert.deepEqual(['Gem', 'Nobody'].map((name) => called.value(name, { canKeep: true, cost: 6 }, 'RB')), [5, 3]);
+    assert.match(called.from.source, /with your price calls$/);
     // A young player also gets credit for the season after; an old one less.
     const { NFL_PRODUCTION } = await import('../nfl-production.js');
     const aged = (born, pos) => Object.values(NFL_PRODUCTION.players).find((p) => p.pos === pos && born(p.born));
@@ -173,6 +185,10 @@ try {
   ] }, { maxKeepers: 3 }, [{ name: 'First', value: 6 }, { name: 'Second', value: 5 }, { name: 'Third', value: 4 }, { name: 'Bench', value: null }]);
   assert.deepEqual(bids.recommendations.map((p) => [p.name, p.recommendedBid, p.keeperGain ?? null, p.claimOrder]),
     [['Depth', 5, -4, 1], ['Set by hand', 4, 3, 2], ['Gem', 3, 3, 3], ['Unknown', 2, null, 4]]);
+
+  const Parse = globalThis.KeeperRules.parsePrices;
+  assert.deepEqual(Parse('Jane Doe 12-20\n John Roe Jr. $35 \nA.J. Poe: $8 to $5\n\nno price here'),
+    { prices: { janedoe: [12, 20], johnroe: [35, 35], ajpoe: [5, 8] }, bad: ['no price here'] });
 
   // A failed Yahoo read leaves a note and no costs.
   const failed = await keeperAdvice({ kv: new MemoryKv(), key: league, profile: { id: 'fantastic-auction', keeperCostType: 'dollar' },
