@@ -421,13 +421,19 @@ player in the keeper table and in that advice, including who is assumed kept.
   back into a round; the rounds saved against keeping him again (one round
   earlier) count at 30%, and only when he is worth keeping next season. Nothing
   when that would pass the three keeper seasons, or without a known age.
+- **Basketball (Game of Zones):** next season comes from the rest-of-season
+  ranks priced on the league's last auction, as above. The season after moves
+  that price by age from the league's player list (up 8% through age 27, down
+  10% after), and this season counts in trade verdicts over about Oct 20 to
+  April 12. The age curve is a starting guess. No early price estimate and no
+  suggested bids.
 - **This season (football auction leagues):** while the season priced by the
   draft is under way and ROS ranks are pasted, each traded player is worth the
   auction price of his rank, above the minimum, times the share of 17 weeks
   left. The verdict then reads overall: this season in full plus keeping at
   half; with **My season: out of it** (kept in the browser, per league) this
   season counts a quarter. These weights are starting choices, not fitted.
-  Snake and basketball verdicts cover keeping only.
+  Snake verdicts cover keeping only.
 - **FAAB bids (first pass, not fitted to data):** the suggested bid moves by 1%
   of the season budget per round of keeper value gained (auction: per $2),
   capped at 10% either way, net of the suggested drop, and claims are reordered
@@ -438,7 +444,7 @@ player in the keeper table and in that advice, including who is assumed kept.
   $3, so every such player where there is no limit). The report names them. If
   only those could be dropped it suggests no drop, and the cheapest of them still
   counts against the pickup. A drop set by hand is left alone. This covers Waiver
-  Lab reports, the scheduled ones included, not the assistant's separate waiver
+  Lab reports, the scheduled ones included, and the assistant's waiver
   opportunities tool.
 - **Basketball waiver reports** have no suggested bid, so keeper value only
   reorders players within their group.

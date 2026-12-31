@@ -196,6 +196,15 @@ try {
   assert.equal(thisSeason({ ...live, ranks: null }), null);
   assert.equal(thisSeason({ ...live, profile: { ...live.profile, keeperCostType: 'round' } }), null, 'auction only for now');
 
+  // Basketball: this season is scaled over the NBA calendar, and the season
+  // after uses the ages in the league's player list.
+  const hoops = { id: 'goz', sport: 'nba', keeperCostType: 'dollar', teams: 1, rounds: 2, playersCsv: 'name,age,custom_value\nYoung,21,51\nOld,34,31' };
+  const picks = { basis: { season: '2026', picks: { 1: {} }, leagueKey: 'k' }, player: () => null };
+  assert.equal(thisSeason({ profile: hoops, advice: picks, ranks: { names: ['Young'] }, now: Date.parse('2026-10-01') })('Young', 'PG'), 50);
+  assert.equal(thisSeason({ profile: hoops, advice: picks, ranks: { names: ['Young'] }, now: Date.parse('2027-05-01') }), null);
+  const court = await keeperValuer({ kv: new MemoryKv(), ranks: { names: ['Young', 'Old'], updatedAt: 'x' }, profile: hoops, advice: picks, teamRosters: async () => [] });
+  assert.deepEqual(['Young', 'Old'].map((name) => court.parts(name, { canKeep: true, cost: 10 }, 'PG').later), [44, 17]);
+
   // A pickup that betters my kept three raises the bid; dropping a keeper lowers it.
   const bids = weighKeepers({ startingBudget: 100, remainingBudget: 80, claimOrderRule: 'bid_descending', recommendations: [
     { name: 'Depth', recommendedBid: 9, keeper: { value: 0, canKeep: true }, suggestedDrop: 'Third', claimAction: 'bid' },

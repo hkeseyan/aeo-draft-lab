@@ -2014,7 +2014,25 @@ async function refreshYahooRosterStats(env, kv, originUrl, profile, snapshot, se
   return { stats: stored, written: true };
 }
 __name(refreshYahooRosterStats, "refreshYahooRosterStats");
-async function computeWaiverOpportunitiesForLeague(kv, targetId, { limit = 15, now = Date.now(), requireProfile = false } = {}) {
+// Who on the synced roster is worth keeping, in a Yahoo keeper league. Empty
+// when that can't be worked out: the drop list is then as it was.
+async function snapshotKeeperHolds(env, kv, profile, roster) {
+  if (!env || !roster?.length || !isKeeperLeague(profile) || !(profile.yahooLeagueKey || profile.yahooLeagueId || profile.platform === "yahoo")) return [];
+  try {
+    const originUrl = new URL(env.PUBLIC_ORIGIN || "https://aeo-draft-lab.hkeseyan.workers.dev");
+    const token = await getYahooAccessToken(env, kv, originUrl);
+    if (!token) return [];
+    const key = await resolveYahooLeagueKey(token, profile);
+    const advice = await yahooKeeperAdvice(token, kv, profile, key);
+    if (!advice) return [];
+    const { valuer } = await yahooKeeperValues(kv, token, profile, key, advice);
+    return valuer?.value ? keeperHolds(roster, advice, valuer) : [];
+  } catch {
+    return [];
+  }
+}
+__name(snapshotKeeperHolds, "snapshotKeeperHolds");
+async function computeWaiverOpportunitiesForLeague(kv, targetId, { limit = 15, now = Date.now(), requireProfile = false, env = null } = {}) {
   const profile = await kv.get(leagueProfileKey(targetId), { type: "json" });
   if (requireProfile && !profile) {
     throw new Error(`Draft Lab league profile not found for ${targetId}.`);
@@ -2049,6 +2067,7 @@ async function computeWaiverOpportunitiesForLeague(kv, targetId, { limit = 15, n
     schedulesByTeam,
     opinionsDoc,
     yahooRosterStats,
+    keeperHolds: await snapshotKeeperHolds(env, kv, resolvedProfile, snapshot?.roster),
     now,
     limit
   });
@@ -3362,7 +3381,7 @@ var worker_default = {
           };
         },
         getWaiverOpportunities: async (slug, limit = 10) => {
-          const report = await computeWaiverOpportunitiesForLeague(env.MOCKS, slug, { limit, requireProfile: true });
+          const report = await computeWaiverOpportunitiesForLeague(env.MOCKS, slug, { limit, requireProfile: true, env });
           if (!report) {
             throw new Error(`No cached league snapshot or transaction scan found for ${slug}.`);
           }
@@ -4917,7 +4936,7 @@ var worker_default = {
         if (request.method !== "GET") return J({ error: "method" }, 405);
         const targetId = leagueId(url);
         const limitParam = Math.min(50, Math.max(1, Number(url.searchParams.get("limit")) || 15));
-        const report = await computeWaiverOpportunitiesForLeague(kv, targetId, { limit: limitParam });
+        const report = await computeWaiverOpportunitiesForLeague(kv, targetId, { limit: limitParam, env });
         if (!report) {
           return J({ error: "No league snapshot or transaction scan cached for this league yet." }, 404);
         }

@@ -174,6 +174,9 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
   - Not every team has 2 picks in rounds 1-2: trades and keepers give some more and some fewer.
   - "When we build these things out it shouldn't be as hard-coded rules ... we should calibrate our models such that it replicates the type of behavior we observe."
   - *Done:* the rule was removed. Mock rivals, which weigh roster need, already behave this way (see docs/KEEPERS.md).
+- 🔧 2026-12-31 — **Basketball keeper value** (the user: "Start basketball keeper
+  value"): Game of Zones now counts this season and the season after in trade
+  verdicts. 🔧 until checked on real offers and players.
 - ✅ 2026-12-31 — **Two keeper follow-ups** (the user: "Build both fixes"): count
   the season after for the AEO snake league, and never suggest a player worth
   keeping as a waiver drop. See SPECS.md → "Next-season keeper value".

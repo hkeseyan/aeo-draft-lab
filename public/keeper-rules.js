@@ -144,11 +144,13 @@
   const LATER_WEIGHT=0.3;
   const keeperTotal=(next,later)=>next>0?next+Math.round(LATER_WEIGHT*Math.max(0,later||0)):next;
   const TRADE_WEIGHTS={contending:{now:1,keep:0.5},out:{now:0.25,keep:0.5}};
-  // How much of the NFL season that started in `year` is still to play: 17 weeks
-  // from the Thursday after Labor Day.
-  function seasonLeft(year,now){
+  // How much of the season that started in `year` is still to play. NFL: 17
+  // weeks from the Thursday after Labor Day. NBA: about Oct 20 to April 12.
+  function seasonLeft(year,now,sport){
     const first=new Date(Date.UTC(year,8,1)).getUTCDay();
-    const opener=Date.UTC(year,8,1+(8-first)%7+3), length=17*7*864e5;
+    const nba=sport==='nba';
+    const opener=nba?Date.UTC(year,9,20):Date.UTC(year,8,1+(8-first)%7+3);
+    const length=nba?Date.UTC(year+1,3,12)-opener:17*7*864e5;
     return Math.max(0,Math.min(1,(opener+length-now)/length));
   }
   // Next season's order for a football snake league (the user, 2026-12-31): each
