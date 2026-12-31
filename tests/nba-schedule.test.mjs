@@ -8,6 +8,7 @@ import {
   fetchGameSchedule,
   nbaRefreshKey,
   nbaSeasonKey,
+  nbaTeamsScheduleResponse,
 } from '../waiver-schedules.js';
 
 class MemoryKv {
@@ -204,6 +205,27 @@ await assert.rejects(
   () => fetchGameSchedule(new MemoryKv(), 'nba', window, { season, now }),
   /paste schedule CSV/i
 );
+
+// Refresh without an API key is skipped.
+refresh = await advanceNbaSeasonRefresh(new MemoryKv(), { season, intervalMs: 0, now });
+assert.equal(refresh.status, 'skipped');
+
+// A paging cursor that repeats returns an error result.
+refresh = await advanceNbaSeasonRefresh(new MemoryKv(), {
+  key: 'test-key',
+  season,
+  fetchImpl: async () => Response.json({ data: [], meta: { next_cursor: 100 } }),
+  intervalMs: 0,
+  now,
+});
+assert.equal(refresh.status, 'error');
+assert.match(refresh.error, /cursor loop/i);
+
+// No team matching the snapshot returns 502.
+const teamsKv = new MemoryKv({ [nbaSeasonKey(season)]: JSON.stringify({ ...priorSnap, fetchedAt: now }) });
+const teamsRes = await nbaTeamsScheduleResponse(teamsKv, ['XYZ'], { season, now });
+assert.equal(teamsRes.status, 502);
+assert.ok(teamsRes.body.errors.XYZ);
 
 // Reject empty snapshot publication.
 assert.throws(() => buildNbaSeasonSnapshot([], { season }), /refusing to publish an empty snapshot/i);
