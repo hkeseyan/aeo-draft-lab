@@ -53,7 +53,9 @@ export function briefingEmailHtml(briefing, dashboardUrl = 'https://aeo-draft-la
   const actionItems = Array.isArray(briefing?.actionItems) ? briefing.actionItems : [];
   const actionsHtml = actionItems.length
     ? `<h3 style="margin:14px 0 6px;font-size:14px">Action required (${actionItems.length})</h3><ul style="margin:0;padding-left:18px;font-size:13px">${actionItems.map((a) => {
-        const u = a.urgencyLabel ? { tier: a.urgencyTier ?? 2, label: a.urgencyLabel } : actionUrgency(a, briefing?.generatedAt || Date.now());
+        const u = a.urgency?.label
+          ? a.urgency
+          : (a.urgencyLabel ? { tier: a.urgencyTier ?? 2, label: a.urgencyLabel } : actionUrgency(a, briefing?.generatedAt || Date.now()));
         return `<li style="margin-bottom:6px">${badgeFor(u.tier, u.label)}<b>${esc(a.leagueName)}:</b> ${esc(a.message)}</li>`;
       }).join('')}</ul>`
     : '<p style="font-size:13px;color:#166534"><b>Action required:</b> none flagged across verified leagues.</p>';
@@ -99,19 +101,49 @@ function fmtPt(ms) {
   }
 }
 
+function isArchiveOnlyEntry(entry) {
+  return Boolean(entry && (entry.archiveOnly === true || entry.monitoringMode === 'archive_only'));
+}
+
 export function buildDailyBriefing({
   coverageSummary,
+  coverageEntries,
   txnScansByLeague = {},
   now = Date.now(),
 }) {
-  const leagues = Array.isArray(coverageSummary?.leagues) ? coverageSummary.leagues : [];
-  const counts = coverageSummary?.counts || {
+  const rawLeagues = Array.isArray(coverageEntries)
+    ? coverageEntries
+    : (Array.isArray(coverageSummary?.leagues) ? coverageSummary.leagues : []);
+  const activeLeagues = [];
+  const archivedLeagues = [];
+  for (const entry of rawLeagues) {
+    if (!entry) continue;
+    if (isArchiveOnlyEntry(entry)) {
+      archivedLeagues.push({
+        leagueId: entry.leagueId,
+        leagueName: entry.leagueName || entry.leagueId,
+      });
+    } else {
+      activeLeagues.push(entry);
+    }
+  }
+
+  const counts = {
     VERIFIED_SAFE: 0,
     ACTION_REQUIRED: 0,
     PARTIAL: 0,
     UNVERIFIED: 0,
     ERROR: 0,
   };
+  if (rawLeagues.length > 0) {
+    for (const entry of activeLeagues) {
+      if (Object.hasOwn(counts, entry.status)) counts[entry.status] += 1;
+    }
+  } else if (coverageSummary?.counts) {
+    for (const k of Object.keys(counts)) {
+      counts[k] = Number(coverageSummary.counts[k]) || 0;
+    }
+  }
 
   const actionItems = [];
   const advisories = [];
@@ -119,7 +151,7 @@ export function buildDailyBriefing({
   const waiverOutcomes = [];
   const newlyDropped = [];
 
-  for (const entry of leagues) {
+  for (const entry of activeLeagues) {
     const label = entry.leagueName || entry.leagueId;
     for (const issue of entry.issues || []) {
       const urg = actionUrgency(issue, now);
@@ -132,6 +164,7 @@ export function buildDailyBriefing({
         date: urg.date,
         urgencyTier: urg.tier,
         urgencyLabel: urg.label,
+        urgency: { tier: urg.tier, label: urg.label, date: urg.date },
         message: issue.message,
         sourceSyncedAt: entry.lastSuccessfulReadAt || null,
       });
@@ -178,8 +211,8 @@ export function buildDailyBriefing({
   }
 
   actionItems.sort((a, b) =>
-    (a.urgencyTier ?? 2) - (b.urgencyTier ?? 2) ||
-    String(a.date || '').localeCompare(String(b.date || '')) ||
+    (a.urgency?.tier ?? a.urgencyTier ?? 2) - (b.urgency?.tier ?? b.urgencyTier ?? 2) ||
+    String(a.urgency?.date || a.date || '').localeCompare(String(b.urgency?.date || b.date || '')) ||
     String(a.leagueName || '').localeCompare(String(b.leagueName || ''))
   );
   waiverOutcomes.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
@@ -187,8 +220,9 @@ export function buildDailyBriefing({
 
   const lines = [];
   lines.push(`Fantasy briefing — ${fmtPt(now)}`);
+  const archivedNote = archivedLeagues.length ? `, ${archivedLeagues.length} archive-only` : '';
   lines.push(
-    `Coverage (${leagues.length} leagues): ${counts.VERIFIED_SAFE || 0} verified safe, ${counts.ACTION_REQUIRED || 0} action required, ${counts.PARTIAL || 0} partial, ${counts.UNVERIFIED || 0} unverified, ${counts.ERROR || 0} error.`
+    `Coverage (${activeLeagues.length} leagues${archivedNote}): ${counts.VERIFIED_SAFE || 0} verified safe, ${counts.ACTION_REQUIRED || 0} action required, ${counts.PARTIAL || 0} partial, ${counts.UNVERIFIED || 0} unverified, ${counts.ERROR || 0} error.`
   );
 
   if (actionItems.length) {
@@ -241,8 +275,10 @@ export function buildDailyBriefing({
   return {
     generatedAt: now,
     coverage: {
-      total: leagues.length,
+      total: activeLeagues.length,
       counts,
+      archivedCount: archivedLeagues.length,
+      archivedLeagues,
     },
     waiverOutcomes: waiverOutcomes.slice(0, 30),
     newlyDropped: newlyDropped.slice(0, 30),

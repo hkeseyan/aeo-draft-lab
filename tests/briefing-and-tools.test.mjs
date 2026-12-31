@@ -56,17 +56,41 @@ const driftEntry = buildCoverageEntry({
 });
 assert.ok(driftEntry.advisories.some((a) => a.code === 'il_rule_drift_detected'));
 
-// 2. Five-minute briefing pure assembly.
+// 2. Five-minute briefing pure assembly (structured urgency + archiveOnly exclusion).
 const summary = summarizeCoverage([
   {
     ...driftEntry,
     status: COVERAGE_STATUS.ACTION_REQUIRED,
-    issues: [{ code: 'idle_starter_with_playing_bench', message: '2026-12-28: 2 playing bench player(s) can replace idle starters.' }],
+    issues: [
+      { code: 'future_swap', message: '2026-12-30: Future bench swap available.' },
+      { code: 'idle_starter_with_playing_bench', message: '2026-12-28: 2 playing bench player(s) can replace idle starters.' },
+      { code: 'injured_starter', message: '2026-12-27: Injured starter locked in active slot.' },
+    ],
   },
   {
     leagueId: 'yahoo-prize-cat-3175',
     leagueName: 'Yahoo Prize H2H-Cat 3175',
     sport: 'nhl',
+    status: COVERAGE_STATUS.UNVERIFIED,
+    issues: [],
+    advisories: [],
+    uncertainty: ['No league snapshot has been synced yet.'],
+  },
+  {
+    leagueId: 'off-with-their-heads',
+    leagueName: 'Off with their Heads',
+    sport: 'nfl',
+    archiveOnly: true,
+    status: COVERAGE_STATUS.UNVERIFIED,
+    issues: [{ code: 'sync_error', message: '2026-12-27: Eliminated archive league should never alert.' }],
+    advisories: [{ code: 'old_note', message: 'Historical advisory.' }],
+    uncertainty: ['No league snapshot has been synced yet.'],
+  },
+  {
+    leagueId: 'eliminated-guillotine-2',
+    leagueName: 'Eliminated Chop 2',
+    sport: 'nfl',
+    monitoringMode: 'archive_only',
     status: COVERAGE_STATUS.UNVERIFIED,
     issues: [],
     advisories: [],
@@ -84,9 +108,25 @@ const briefing = buildDailyBriefing({
   },
   now: NOW,
 });
+assert.equal(briefing.coverage.total, 2, 'archiveOnly leagues excluded from active coverage total');
 assert.equal(briefing.coverage.counts.ACTION_REQUIRED, 1);
-assert.equal(briefing.coverage.counts.UNVERIFIED, 1);
-assert.equal(briefing.actionItems.length, 1);
+assert.equal(briefing.coverage.counts.UNVERIFIED, 1, 'archiveOnly leagues excluded from UNVERIFIED count');
+assert.equal(briefing.coverage.archivedCount, 2);
+assert.deepEqual(briefing.coverage.archivedLeagues, [
+  { leagueId: 'eliminated-guillotine-2', leagueName: 'Eliminated Chop 2' },
+  { leagueId: 'off-with-their-heads', leagueName: 'Off with their Heads' },
+]);
+assert.equal(briefing.uncertainty.some((u) => u.leagueId === 'off-with-their-heads' || u.leagueId === 'eliminated-guillotine-2'), false);
+assert.equal(briefing.actionItems.length, 3);
+assert.deepEqual(
+  briefing.actionItems.map((item) => item.urgency),
+  [
+    { tier: 0, label: 'TODAY', date: '2026-12-27' },
+    { tier: 1, label: 'TOMORROW', date: '2026-12-28' },
+    { tier: 2, label: '2026-12-30', date: '2026-12-30' },
+  ],
+  'actionItems carry structured urgency { tier, label, date } sorted TODAY < TOMORROW < future date'
+);
 assert.equal(briefing.waiverOutcomes.length, 1);
 assert.equal(briefing.newlyDropped.length, 1);
 assert.match(briefing.textSummary, /1 action required/);
@@ -148,11 +188,43 @@ const auth = { 'x-auth-token': 'secret' };
 assert.equal((await worker.fetch(new Request('https://example.test/api/inseason/briefing'), env)).status, 401);
 assert.equal((await worker.fetch(new Request('https://example.test/api/tools/league_snapshot?league=game-of-zones-2026'), env)).status, 401);
 
-// Briefing endpoint returns structured JSON + textSummary.
+// Briefing endpoint returns structured JSON + textSummary, excluding archiveOnly leagues from UNVERIFIED noise.
+await kv.put('league:eliminated-chop', JSON.stringify({ id: 'eliminated-chop', name: 'Eliminated Chop', sport: 'nfl', platform: 'yahoo' }));
+await kv.put('coverage:eliminated-chop', JSON.stringify({
+  leagueId: 'eliminated-chop',
+  leagueName: 'Eliminated Chop',
+  sport: 'nfl',
+  status: COVERAGE_STATUS.UNVERIFIED,
+  issues: [],
+  advisories: [],
+  uncertainty: ['No league snapshot has been synced yet.'],
+}));
+const toggleArchiveRes = await worker.fetch(new Request('https://example.test/api/inseason/coverage/lineup-mode?league=eliminated-chop', {
+  method: 'POST',
+  headers: { ...auth, 'Content-Type': 'application/json' },
+  body: JSON.stringify({ archiveOnly: true }),
+}), env);
+assert.equal(toggleArchiveRes.status, 200);
+const toggled = await toggleArchiveRes.json();
+assert.equal(toggled.archiveOnly, true);
+assert.equal(toggled.coverage.archiveOnly, true);
+
+// Subsequent lineup-mode POST omitting archiveOnly preserves the existing archiveOnly flag.
+const preserveArchiveRes = await worker.fetch(new Request('https://example.test/api/inseason/coverage/lineup-mode?league=eliminated-chop', {
+  method: 'POST',
+  headers: { ...auth, 'Content-Type': 'application/json' },
+  body: JSON.stringify({ note: 'Kept for FAAB history' }),
+}), env);
+assert.equal(preserveArchiveRes.status, 200);
+assert.equal((await preserveArchiveRes.json()).archiveOnly, true);
+
 const brRes = await worker.fetch(new Request('https://example.test/api/inseason/briefing', { headers: auth }), env);
 assert.equal(brRes.status, 200);
 const br = await brRes.json();
 assert.ok(br.coverage.total >= 3);
+assert.equal(br.coverage.archivedCount, 1);
+assert.deepEqual(br.coverage.archivedLeagues, [{ leagueId: 'eliminated-chop', leagueName: 'Eliminated Chop' }]);
+assert.equal(br.uncertainty.some((u) => u.leagueId === 'eliminated-chop'), false);
 assert.match(br.textSummary, /Fantasy briefing/);
 
 // league_snapshot
