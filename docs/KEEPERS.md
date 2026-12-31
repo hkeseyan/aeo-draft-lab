@@ -72,7 +72,7 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
      in this repo. The early estimates are rough; expect corrections.
    - Built 2026-12-31: Waiver Lab never suggests a keeper-worthy player as the
      drop. The assistant's waiver opportunities tool
-     (`waiver-opportunities.js`) does not check keeper value yet.
+     (`waiver-opportunities.js`) leaves them out too.
    - Decided 2026-12-31: Fantastic and AEOK bids and trade verdicts use the
      middle of the 2027 price range, not ROS rank.
    - [PR #93](https://github.com/hkeseyan/aeo-draft-lab/pull/93) was never merged

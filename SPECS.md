@@ -438,7 +438,7 @@ player in the keeper table and in that advice, including who is assumed kept.
   $3, so every such player where there is no limit). The report names them. If
   only those could be dropped it suggests no drop, and the cheapest of them still
   counts against the pickup. A drop set by hand is left alone. This covers Waiver
-  Lab reports, the scheduled ones included, not the assistant's separate waiver
+  Lab reports, the scheduled ones included, and the assistant's waiver
   opportunities tool.
 - **Basketball waiver reports** have no suggested bid, so keeper value only
   reorders players within their group.

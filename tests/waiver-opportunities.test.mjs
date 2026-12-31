@@ -275,4 +275,15 @@ const NOW = Date.parse('2026-12-30T20:00:00-08:00'); // 2026-12-30 PT
   assert.ok(hotDrop.reasons.some((r) => /strong NHL form/i.test(r)));
 }
 
+// A player worth keeping is never offered as the drop.
+{
+  const input = { leagueId: 'x', profile: { id: 'x', sport: 'nfl', rosterSize: 2 }, now: NOW,
+    snapshot: { roster: [{ player_key: '461.p.1', name: 'Keeper Back', pos: 'RB', roster_slot: 'BN' }, { player_key: '461.p.2', name: 'Spare Back', pos: 'RB', roster_slot: 'BN' }],
+      available: [{ player_key: '461.p.9', name: 'New WR', pos: 'WR', team: 'TEN', availability_status: 'FA' }] } };
+  const report = evaluateWaiverOpportunities({ ...input, keeperHolds: ['Keeper Back'] });
+  assert.deepEqual(report.suggestedDrops.map((d) => d.name), ['Spare Back']);
+  assert.deepEqual(report.keeperHolds, ['Keeper Back']);
+  assert.equal(evaluateWaiverOpportunities(input).suggestedDrops.length, 2);
+}
+
 console.log('Waiver opportunity intelligence: clear dates, stuck-IR drop cost, drop pairings, live Yahoo form, REQ-30 usable games, briefing enrichment, and worker route passed.');
