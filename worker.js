@@ -1329,6 +1329,25 @@ async function yahooDraftResultsSnapshot(env, kv, originUrl, profile, suppliedKe
   return { key, source: "Yahoo official draft results", fetchedAt: new Date().toISOString(), teams, results, pickOwners, keepers, count: results.length };
 }
 __name(yahooDraftResultsSnapshot, "yahooDraftResultsSnapshot");
+async function yahooDraftSeason(token, key) {
+  const meta = collectYahooEntities(await yahooJson(token, `league/${key}/metadata`), "league")[0] || {};
+  const prev = /^(\d+)_(\d+)$/.exec(meta.renew || "");
+  const all = collectYahooEntities(await yahooJson(token, `league/${key}/draftresults`), "draft_result");
+  const made = all.filter((p) => p.player_key && Number(p.pick));
+  let picks = [];
+  if (made.length) {
+    const [season] = await keeperSeasons((path) => yahooJson(token, path), key, 1, { collect: collectYahooEntities, playerRows: yahooPlayerRows });
+    const kept = new Set(season.keepers);
+    const keys = [...new Set(made.map((p) => p.player_key))], pos = new Map();
+    for (let i = 0; i < keys.length; i += 25) {
+      yahooPlayerRows(await yahooJson(token, `players;player_keys=${keys.slice(i, i + 25).join(",")}`))
+        .forEach((p) => pos.set(p.player_key, p.pos.split("/")[0]));
+    }
+    picks = made.map((p) => ({ pick: Number(p.pick), pos: pos.get(p.player_key) || "", keeper: kept.has((/\.p\.(\d+)$/.exec(p.player_key) || [])[1]) }));
+  }
+  return { key, season: meta.season || "", teams: Number(meta.num_teams) || 0, previous: prev ? `${prev[1]}.l.${prev[2]}` : "", picks };
+}
+__name(yahooDraftSeason, "yahooDraftSeason");
 // Every team in a Yahoo league with its current roster.
 async function yahooTeamRosters(token, key, sport) {
   const raw = await yahooJson(token, `league/${key}/teams`);
@@ -5013,6 +5032,21 @@ var worker_default = {
           const seasons = await keeperSeasons((path) => yahooJson(token, path), key, count, { collect: collectYahooEntities, playerRows: yahooPlayerRows });
           return J({ seasons });
         } catch (e) { return J({ error: "Yahoo keeper history request failed: " + e.message }, 502); }
+      }
+      if (path === "/api/yahoo/draft-history") {
+        // One past draft, by position only, so the client can learn how this
+        // league drafts. One season per call keeps Yahoo requests under the
+        // Worker's per-request limit; `previous` is the season before it.
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        const key = url.searchParams.get("key") || "";
+        if (!/^\d+\.l\.\d+$/.test(key)) return J({ error: "invalid Yahoo league key" }, 400);
+        try {
+          const token = await getYahooAccessToken(env, kv, url);
+          if (!token) return J({ error: "Yahoo account not connected." }, 401);
+          return J(await yahooDraftSeason(token, key));
+        } catch (e) { return J({ error: "Yahoo draft history request failed: " + e.message }, 502); }
       }
       if (path === "/api/yahoo/draft-results") {
         const denied = requireAdmin();

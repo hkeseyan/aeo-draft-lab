@@ -271,5 +271,57 @@ final class AEODraftLabTests: XCTestCase {
 
         state.handleIncomingURL(URL(string: "aeodraftlab://today")!)
         XCTAssertEqual(state.selectedTab, .today)
+
+        // Search filtering across 50+ leagues.
+        state.statusFilter = nil
+        state.sportFilter = "all"
+        state.leagueSearchText = "sleeper"
+        XCTAssertEqual(state.sortedLeagues.map(\.leagueId), ["peak-d23-dynasty-25"])
+        state.leagueSearchText = "3175"
+        XCTAssertEqual(state.sortedLeagues.map(\.leagueId), ["yahoo-prize-cat-3175"])
+    }
+
+    func testLocalCacheRoundTripAndClear() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AEODraftLabCacheTest-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let cache = LocalCache(directory: tempDir)
+        let savedTime = Date(timeIntervalSince1970: 1_798_560_000)
+        cache.save(SampleData.coverageSummary, key: "coverage_summary", now: savedTime)
+
+        let loaded = try XCTUnwrap(cache.load(CoverageSummaryResponse.self, key: "coverage_summary"))
+        XCTAssertEqual(loaded.payload.total, SampleData.coverageSummary.total)
+        XCTAssertEqual(loaded.savedAt.timeIntervalSince1970, savedTime.timeIntervalSince1970, accuracy: 0.01)
+
+        cache.clearAll()
+        XCTAssertNil(cache.load(CoverageSummaryResponse.self, key: "coverage_summary"))
+    }
+
+    func testAPNsDeepLinkExtractionAndEmailConfigDecoding() throws {
+        let url1 = PushRegistrationManager.deepLinkURL(from: ["deepLink": "aeodraftlab://league/fantastic-auction"])
+        XCTAssertEqual(url1?.absoluteString, "aeodraftlab://league/fantastic-auction")
+
+        let url2 = PushRegistrationManager.deepLinkURL(from: ["leagueId": "yahoo-exhibit-10"])
+        XCTAssertEqual(url2?.absoluteString, "aeodraftlab://league/yahoo-exhibit-10")
+
+        // Untrusted scheme in deepLink must fall back / be rejected.
+        let bad = PushRegistrationManager.deepLinkURL(from: ["deepLink": "https://evil.example/phish"])
+        XCTAssertNil(bad)
+
+        let emailJSON = """
+        {
+          "enabled": true,
+          "to": "hovo@example.com",
+          "hourPt": 8,
+          "lastSentDate": "2026-12-30",
+          "emailConfigured": true
+        }
+        """
+        let cfg = try JSONDecoder().decode(BriefingEmailConfig.self, from: Data(emailJSON.utf8))
+        XCTAssertTrue(cfg.enabled)
+        XCTAssertEqual(cfg.to, "hovo@example.com")
+        XCTAssertEqual(cfg.hourPt, 8)
+        XCTAssertEqual(cfg.emailConfigured, true)
     }
 }

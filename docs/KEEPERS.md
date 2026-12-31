@@ -52,7 +52,7 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
 ## Next steps
 
 1. **Use keeper costs in trade and waiver decisions** (requested 2026-12-30;
-   trade labels live, waiver labels in PR #187).
+   labels live once PR #187 merges).
    - Done: the rules are in `public/keeper-rules.js`; Trade Lab's pending offers
      and MCP `get_pending_trades` show each player's cost and eligibility
      (`yahoo-keeper-costs.js`). Not yet checked on real Yahoo data.
@@ -69,8 +69,13 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
      `yahoo-trade-analysis.js`, `docs/YAHOO_TRADE_ANALYSIS.md`, tests). Its cost
      rules match the table above. Reuse the parts rather than merging the branch
      as is, and don't write a third copy of the rules.
-2. **League-specific lean for "Goes"** (for example, QBs going early). Deferred:
-   ECR and ADP are good enough for now. "Goes" orders by ADP only today.
+2. **League-specific lean for "Goes"**: built 2026-12-31 (`SPECS.md` → "League
+   draft habit"). **Waiting on the user, once per league:** sign in, open the
+   league, Draft → Teams & Keepers → **Read past drafts from Yahoo**. Until then
+   "Goes" is ADP only. Not checked on real Yahoo data: that past drafts and their
+   keeper marks read correctly, and that the result matches how AEO drafts. No
+   lean was taken from the built-in AEO drafted-round column: it covers only
+   players still rostered, and keepers show at their cost round.
 3. **Dynasty valuation:** talk it through with the user before building. Options
    are in `docs/DYNASTY_VALUATION.md`.
 4. **Per-league auction values:** part of the valuation models; see `CLAUDE.md`
