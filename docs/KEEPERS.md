@@ -86,8 +86,8 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
    - **Next season's "Goes"** uses the early 2027 estimate for the order within
      each position (the user's choice, 2026-12-31). The estimate rates Sean
      Tucker low, so he still shows undrafted there, against the user's R8-12.
-     The user checked next season's list on 2026-12-31: it looks right. The
-     "Gone by end of" table is not confirmed since its fix.
+     The user checked both on 2026-12-31: next season's list looks right, and
+     the "Gone by end of" table looked good at a glance.
      **My round calls** (private) sets the user's own round for a player, and
      the server values AEO trades and bids on the same order. Its scoring half
      is full PPR, not AEO's half.
