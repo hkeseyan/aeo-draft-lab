@@ -191,10 +191,10 @@ try {
     { prices: { janedoe: [12, 20], johnroe: [35, 35], ajpoe: [5, 8] }, bad: ['no price here'] });
 
   // A snake league: the early estimate reorders each position within the draft
-  // slots it holds, so the mix of positions stays put.
+  // slots it holds; players it doesn't cover follow in ADP order.
   const slots = Rules.nextSeasonAdp([{ name: 'Old Back', pos: 'RB', adp: 3 }, { name: 'Some Wideout', pos: 'WR', adp: 5 },
     { name: 'New Back', pos: 'RB', adp: 40 }, { name: 'Unlisted', pos: 'RB', adp: 20 }], { 'oldback|RB': [1, 3], 'newback|RB': [30, 40] });
-  assert.deepEqual(slots, [40, 5, 3, 20]);
+  assert.deepEqual(slots, [20, 5, 3, 40]);
 
   const real = globalThis.NextSeasonPrices;
   globalThis.NextSeasonPrices = { season: 2027, asOf: '2026-12-31', expires: '2027-08-01', leagues: { 'fantastic-auction': { 'backbn|RB': [50, 60], 'backaa|RB': [1, 1] } } };
@@ -207,8 +207,9 @@ try {
     const options = { profile, advice: { basis: { picks: { 1: {} }, leagueKey: 'k', season: '2026' }, player: () => null }, teamRosters: async () => [], now: Date.parse('2026-12-31') };
     const estimated = await keeperValuer({ ...options, kv: new MemoryKv(), ranks: null });
     assert.deepEqual(estimated.from, { source: 'the early 2027 draft estimate', date: '2026-12-31' });
-    // The 40th back takes the first back's slot (round 1) and the first takes his (round 4).
-    assert.deepEqual([fortieth, first].map((name) => estimated.value(name, { canKeep: true, cost: 10 }, 'RB')), [9, 6]);
+    // The 40th back, rated higher, takes the first place. Both rated backs go
+    // ahead of the unrated ones, so the 12th by ADP slips into round 2.
+    assert.deepEqual([fortieth, first, named(11)].map((name) => estimated.value(name, { canKeep: true, cost: 10 }, 'RB')), [9, 9, 8]);
     const calledRound = await keeperValuer({ ...options, ranks: null, kv: new MemoryKv({ 'myPrices:snake': { prices: { backbn: [6, 7] } } }) });
     assert.equal(calledRound.value(fortieth, { canKeep: true, cost: 10 }, 'RB'), 3);
     assert.match(calledRound.from.source, /with your round calls$/);

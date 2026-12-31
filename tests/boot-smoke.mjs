@@ -1265,6 +1265,16 @@ ok &= check('no errors in NBA auction',()=>errors.slice(0,3).join(' | '),'');
   ok &= check('the habits are stated', () => w.document.getElementById('draftLeanStatus').textContent, v => v.includes('an RB counts 2 rounds extra') && v.includes('TE worth under 6'));
   ok &= check('a league without the keeper-season limit has none', () => ev('(() => { const r = LEAGUE.keeperRules; LEAGUE.keeperRules = {}; const h = leagueKeeperHabits(); LEAGUE.keeperRules = r; return h; })()'), null);
   ev('localStorage.removeItem("draftLeanOff:aeo-keepers"); LEAGUE.draftLean = null; renderTeams()');
+  // Next season's order: the estimate decides who fills each position's places.
+  ok &= check('without an estimate there is no next-season order', () => ev('nextSeasonAdp()'), null);
+  ev('var rbs = PLAYERS.filter(p => p.pos === "RB").sort((a,b) => marketAdp(a) - marketAdp(b)); var late = rbs[20];');
+  ev('globalThis.NextSeasonPrices = {season:2027, asOf:"2026-12-31", expires:"2999-01-01", leagues:{"fantastic-auction":{[KeeperRules.priceName(late.name)+"|RB"]:[30,40], [KeeperRules.priceName(rbs[0].name)+"|RB"]:[5,9]}}}; var next = nextSeasonAdp();');
+  ok &= check('the estimate\'s best running back takes the first running-back place', () => ev('next(late) === marketAdp(rbs[0])'), true);
+  ok &= check('one it rates lower comes next, then the rest in ADP order', () => ev('[next(rbs[0]) === marketAdp(rbs[1]), next(rbs[1]) === marketAdp(rbs[2])].join()'), 'true,true');
+  ok &= check('running backs keep the same places between them', () => ev('JSON.stringify(rbs.map(next).sort((a,b)=>a-b)) === JSON.stringify(rbs.map(marketAdp))'), true);
+  ok &= check('a position the estimate does not cover is left alone', () => ev('PLAYERS.filter(p => p.pos === "K" || p.pos === "DST").every(p => next(p) === marketAdp(p))'), true);
+  ok &= check('next season\'s board moves him up', () => ev('keeperDraftBoard([], undefined, null, next)(late) < keeperDraftBoard([], undefined, null)(late)'), true);
+  ev('delete globalThis.NextSeasonPrices;');
   ok &= check('team card rows show cost, where he goes and value',
     () => [...w.document.querySelector('#teamsWrap label .kcols').children].map(c => c.textContent).join(' '), v => /^R\d+ (R\d+|FA|—) ([+-]?\d+|—)$/.test(v));
   ok &= check('round colours get steadily darker from round 1 to the last',

@@ -401,17 +401,12 @@ A call replaces the estimate for that player in that league's keeper table,
 labels, bids and trade verdicts, and marks the price as yours. Saved in KV
 (`myPrices:<league>`, `GET/PUT /api/my-prices`), never in the repo.
 
-**Early round estimate for snake keeper leagues (2026-12-31).** Until that
-season's rankings exist, next season's draft order for a one-QB NFL snake
-keeper league is estimated: the players of each position swap among the August
-ADP slots they hold, ordered by the middle of their 2027 one-QB price range
-(dynasty rank and 2026 full-PPR scoring), then mixed by position the way the
-league drafts. Players without an estimate, kickers and defences keep their
-slot. It drives **Show next season's keeper costs** (“2027 goes”, Val), and on
-the server the keeper values behind AEO bids and trade verdicts, ahead of pasted
-ROS ranks. **My round calls** (the same private box, in rounds) replaces the
-estimate for a player. No season-after value for snake yet. It expires with the
-price estimate (2027-08-01), and ADP or pasted ranks are used again.
+**Snake keeper leagues behind the advice (2026-12-31).** The order described
+under “Next season's Goes” also values AEO keepers for trade verdicts and bids
+on the server, ahead of pasted ROS ranks; it expires with the estimate.
+**My round calls** (the same private box, in rounds) replaces the estimate for a
+player in the keeper table and in that advice. There is no season-after value
+for snake yet.
 
 - **Trade offers:** each pending offer says whether the best players you could
   keep, up to the league's limit, are worth more or less after it. It says it
@@ -1116,6 +1111,16 @@ with ADP only** shows QB/RB/WR/TE gone by the end of rounds 2, 4, 6, 9 and 12
 round. It affects keeper values and assumed rival keepers, not the mock draft's
 rival picks. The line beside the switch says how many picks and keeper picks
 were read from each season. Code: `public/draft-lean.js`.
+
+**Next season's "Goes" uses the early 2027 estimate (the user, 2026-12-31).**
+August's ADP knows nothing of the season since. In **Show next season's keeper
+costs** for a football snake league, each position keeps its places on the board
+and its players fill them in the estimate's order
+(`public/next-season-prices.js`: the middle of the range; the 1QB table, or the
+superflex one for a superflex league). Players it does not cover follow in ADP
+order; kickers and defences are unchanged. The mix of positions still follows the
+league's past drafts when read, else ADP. It lapses with the estimate, back to
+ADP. The current season's "Goes" is unchanged.
 
 **AEO keeper habits (2026-12-31).** When likely keepers are picked (assumed
 rivals and **Auto-assign**), a running back counts 2 rounds more than his value,

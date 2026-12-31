@@ -4931,7 +4931,7 @@ function keeperDraftBoard(keepers,pickOwner,lean=activeLean(),adpOf=marketAdp){
       return mineOpen[i]||null;
     };
   }
-  const adps=PLAYERS.filter(p=>!gone.has(p.id)).map(p=>adpOf(p)).sort((a,b)=>a-b);
+  const adps=PLAYERS.filter(p=>!gone.has(p.id)).map(adpOf).sort((a,b)=>a-b);
   return player=>{
     const adp=adpOf(player);let lo=0,hi=adps.length;
     while(lo<hi){const mid=(lo+hi)>>1;if(adps[mid]<adp)lo=mid+1;else hi=mid;}
@@ -4950,7 +4950,7 @@ function projectKeepers(base,teams,pickOwner,habits=activeKeeperHabits(),adpOf=m
   let extra=[];
   const choice=byKeeperChoice(habits);
   for(let pass=0;pass<2;pass++){
-    const goes=keeperDraftBoard(base.concat(extra),pickOwner,activeLean(),adpOf);
+    const goes=keeperDraftBoard(base.concat(extra),pickOwner,undefined,adpOf);
     extra=teams.flatMap(t=>t.roster.map(r=>{
         const p=findPlayer(r.name);if(!p)return null;
         const pick=goes(p);return {name:r.name,team:t.slot,round:r.round,pick,pos:p.pos,val:r.round-roundOfPick(pick)};
@@ -7855,6 +7855,26 @@ async function yahooLeagueBoard(key,teamList,slot,{auction,rules,meta,keeperLeag
   });
   return {teams,rows,rostersRaw:lines.join('\n'),keepers:results.filter(r=>r.keeper).length,priced,lastSeason,notes};
 }
+// Next season's order for a football snake league (the user, 2026-12-31): each
+// position keeps its places on the ADP board, and its players fill them in the
+// order of the early next-season estimate. Those it doesn't cover follow, in ADP
+// order. Returns player -> the ADP to order him by, or null without an estimate.
+function nextSeasonAdp(){
+  const table=nextSeasonOrderTable();
+  if(!table)return null;
+  const adps=KeeperRules.nextSeasonAdp(PLAYERS.map(p=>({name:p.name,pos:p.pos,adp:marketAdp(p)})),table);
+  const out=new Map(PLAYERS.map((p,i)=>[p.id,adps[i]]));
+  return p=>out.has(p.id)?out.get(p.id):marketAdp(p);
+}
+// The estimate that orders next season, for a football league.
+function nextSeasonOrderTable(){
+  if(SPORT.id!=='nfl'||!globalThis.KeeperRules)return null;
+  return KeeperRules.priceTable(globalThis.NextSeasonPrices,KeeperRules.estimateLeague(LEAGUE.superflex),new Date().toISOString().slice(0,10));
+}
+// A snake keeper league with that estimate: where my round calls apply.
+const snakeEstimate=()=>LEAGUE.leagueType==='keeper'&&LEAGUE.keeperCostType==='round'?nextSeasonOrderTable():null;
+// My call of the round a player goes in, or null.
+const myRound=name=>snakeEstimate()&&myPrices()[KeeperRules.priceName(name)]||null;
 // Read-only: what each rostered player would cost to keep next season, worked
 // out from this season's Yahoo draft. The saved league is left alone.
 // The early price range for next season's auction, for the leagues it was built
@@ -7863,19 +7883,6 @@ function nextSeasonTable(){
   // Asked at boot, so a missing script must not stop the page loading.
   return globalThis.KeeperRules?KeeperRules.priceTable(globalThis.NextSeasonPrices,CURRENT_LEAGUE_ID,new Date().toISOString().slice(0,10)):null;
 }
-// A snake keeper league's early estimate of next season's draft: the one-QB
-// auction estimate orders players within a position.
-function snakeEstimate(){
-  if(!globalThis.KeeperRules||SPORT.id!=='nfl'||LEAGUE.leagueType!=='keeper'||LEAGUE.keeperCostType!=='round'||LEAGUE.superflex)return null;
-  return KeeperRules.priceTable(globalThis.NextSeasonPrices,KeeperRules.ONE_QB_ESTIMATE,new Date().toISOString().slice(0,10));
-}
-function nextSeasonAdpOf(table){
-  const slots=KeeperRules.nextSeasonAdp(PLAYERS.map(p=>({name:p.name,pos:p.pos,adp:marketAdp(p)})),table);
-  const byId=new Map(PLAYERS.map((p,i)=>[p.id,slots[i]]));
-  return p=>byId.has(p.id)?byId.get(p.id):marketAdp(p);
-}
-// My call of the round a player goes in, or null.
-const myRound=name=>snakeEstimate()&&myPrices()[KeeperRules.priceName(name)]||null;
 // My own price calls for this league, which replace the estimate.
 let MY_PRICES={league:'',prices:{}};
 const myPrices=()=>MY_PRICES.league===CURRENT_LEAGUE_ID?MY_PRICES.prices:{};
@@ -7919,14 +7926,14 @@ async function showYahooKeeperCosts(){
     const owners=[...new Set(board.rows.slice().sort((a,b)=>b.mine-a.mine||a.owner.localeCompare(b.owner)).map(r=>r.owner))];
     // Next season nobody has declared, so every team is assumed to keep its best.
     let goes=null;
-    const estimate=auction?null:snakeEstimate(), season=estimate&&globalThis.NextSeasonPrices.season;
+    const estimate=auction?null:nextSeasonAdp();
     if(!auction&&owners.length===LEAGUE.teams&&LEAGUE.maxKeepers>0){
       const own=ov=>slotForOverall(ov).slot;   // this season's pick trades don't carry over
       const teams=owners.map((o,i)=>({slot:OWNER_SLOT[o]||i+1,roster:board.rows.filter(r=>r.owner===o&&r.cost!=='NONE')
         .map(r=>({name:r.name,round:r.cost}))}));
       if(new Set(teams.map(t=>t.slot)).size!==teams.length)teams.forEach((t,i)=>t.slot=i+1);
-      const adpOf=estimate?nextSeasonAdpOf(estimate):marketAdp;
-      goes=keeperDraftBoard(projectKeepers([],teams,own,activeKeeperHabits(),adpOf),own,activeLean(),adpOf);
+      const adpOf=estimate||marketAdp;
+      goes=keeperDraftBoard(projectKeepers([],teams,own,undefined,adpOf),own,undefined,adpOf);
     }
     const showYears=!!rules.maxKeeperSeasons;
     const showPrice=auction&&!!nextSeasonTable();
@@ -7939,16 +7946,16 @@ async function showYahooKeeperCosts(){
       const card=document.createElement('div');card.className='card';
       const head=document.createElement('h2');head.textContent=owner;card.appendChild(head);
       const table=document.createElement('table');table.className='keeper-table';
-      addRow(table.createTHead(),['Player','Drafted',...(showYears?['Yrs kept']:[]),'Keep',...(goes?[season?season+' goes':'Goes','Val']:[]),...(showPrice?[globalThis.NextSeasonPrices.season+' price','Call']:[])],'th');
+      addRow(table.createTHead(),['Player','Drafted',...(showYears?['Yrs kept']:[]),'Keep',...(goes?['Goes','Val']:[]),...(showPrice?[globalThis.NextSeasonPrices.season+' price','Call']:[])],'th');
       const body=table.createTBody();
       const mine=board.rows.filter(r=>r.owner===owner).map(r=>{
         const p=goes&&r.cost!=='NONE'?findPlayer(r.name):null, pick=p?goes(p):null;
         const range=showPrice?nextSeasonPrice(r.name,r.pos):null;
         // With a price range, "value" is its middle over what keeping costs.
         // My own call of the round beats the estimate.
-        const call=goes&&r.cost!=='NONE'?myRound(r.name):null;
-        const val=call?r.cost-Math.round((call[0]+call[1])/2):p?r.cost-roundOfPick(pick):range&&r.cost!=='NONE'?(range[0]+range[1])/2-r.cost:null;
-        return {...r,p,pick,range,val,mine:call};
+        const mineCall=goes&&r.cost!=='NONE'?myRound(r.name):null;
+        const val=mineCall?r.cost-Math.round((mineCall[0]+mineCall[1])/2):p?r.cost-roundOfPick(pick):range&&r.cost!=='NONE'?(range[0]+range[1])/2-r.cost:null;
+        return {...r,p,pick,range,val,mine:mineCall};
       });
       // Best value first, then what can't be valued, then what can't be kept.
       const rank=r=>r.cost==='NONE'?2:r.val===null?1:0;
@@ -7972,7 +7979,9 @@ async function showYahooKeeperCosts(){
       card.appendChild(table);box.appendChild(card);
     });
     status.textContent=(board.priced?'Nothing saved. ✕ = can’t be kept.':'No costs to show.')
-      +(goes?' “Goes” assumes each team keeps its best '+LEAGUE.maxKeepers+', '+(season?'in an early, rough '+season+' order (dynasty rank and '+(season-1)+' scoring within each position)':'on last preseason’s ADP')+(activeLean()?', mixed by position the way this league drafts':'')+'.':'')
+      +(goes?' “Goes” assumes each team keeps its best '+LEAGUE.maxKeepers+(estimate
+        ?', and ranks players within a position by the early '+globalThis.NextSeasonPrices.season+' estimate (rankings and scoring as of '+globalThis.NextSeasonPrices.asOf+'). The mix of positions '+(activeLean()?'follows how this league drafts.':'is last preseason’s ADP.')
+        :', on last preseason’s ADP'+(activeLean()?', mixed by position the way this league drafts':'')+'.'):'')
       +(showPrice?' '+nextSeasonNote():'')
       +(board.notes.length?' ⚠ '+board.notes.join('; ')+'.':'');
   }catch(e){status.textContent='⚠ '+e.message;}

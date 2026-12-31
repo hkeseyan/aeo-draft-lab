@@ -77,11 +77,11 @@ const snake=async()=>{
   return {head:tables[0].tHead.textContent,late:row(ev('window.late')),first:row(ev('window.first'))};
 };
 let shown=await snake();
-assert.ok(shown.head.includes('2027 goes'),shown.head);
+assert.ok(shown.head.includes('Goes'),shown.head);
 // The estimate swaps them: the 26th back takes the first slot, the first drops.
 assert.equal(shown.late.at(-2),'R1',String(shown.late));
 assert.notEqual(shown.first.at(-2),'R1',String(shown.first));
-assert.ok(w.document.querySelector('#nextKeeperStatus').textContent.includes('early, rough 2027 order'));
+assert.ok(w.document.querySelector('#nextKeeperStatus').textContent.includes('early 2027 estimate'));
 ev(`MY_PRICES={league:CURRENT_LEAGUE_ID,prices:{[KeeperRules.priceName(window.late)]:[3,4]}}; window.loadMyPrices=async()=>{}`);
 shown=await snake();
 assert.deepEqual(shown.late.slice(-2),['R3–4 (mine)','+3']);

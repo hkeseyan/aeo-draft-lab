@@ -166,8 +166,8 @@ export function thisSeason({ profile, advice, ranks, now = Date.now() }) {
   };
 }
 
-// A snake league's early order for next season: the estimate within each
-// position, mixed the way the league drafts.
+// A snake league's early order for next season: the same rule as the keeper
+// table, mixed the way the league drafts.
 function estimatedOrder(profile, table) {
   const [head, ...rows] = String(profile.playersCsv || '').split('\n').map((l) => l.split(',').map((c) => c.trim()));
   const at = (c) => head.indexOf(c);
@@ -205,9 +205,9 @@ export async function keeperValuer({ kv, profile, advice, ranks, teamRosters, no
   // A snake league is ordered by the early estimate too, ahead of pasted ranks,
   // and my own round calls beat it.
   let calls = null;
-  if (profile?.keeperCostType === 'round' && (profile.sport || 'nfl') === 'nfl' && !profile.superflex) {
+  if (profile?.keeperCostType === 'round' && (profile.sport || 'nfl') === 'nfl') {
     const data = globalThis.NextSeasonPrices;
-    const table = Rules.priceTable(data, Rules.ONE_QB_ESTIMATE, new Date(now).toISOString().slice(0, 10));
+    const table = Rules.priceTable(data, Rules.estimateLeague(profile.superflex), new Date(now).toISOString().slice(0, 10));
     const names = table && estimatedOrder(profile, table);
     if (names) {
       ranks = { names, updatedAt: data.asOf, source: `the early ${data.season} draft estimate` };

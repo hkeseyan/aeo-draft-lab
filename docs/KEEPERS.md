@@ -83,12 +83,12 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
    measured against each season's ADP looked worse to them and was reverted the
    same day. Not built: the one-RB-one-WR habit in rounds 1-2 (needs a
    team-by-team simulation), and any habit for kickers and defences.
-   - **Built 2026-12-31** (the user chose "Build round estimates"): next
-     season's "Goes" is ordered by the early 2027 estimate within each position,
-     with the league's past drafts setting the mix (`SPECS.md` → "Early round
-     estimate"). Waiting on the user to correct players in **My round calls**.
-     The estimate moves Braelon Allen and Blake Corum up a lot, Sean Tucker only
-     a little. Its scoring half is full PPR, not AEO's half.
+   - **Next season's "Goes"** uses the early 2027 estimate for the order within
+     each position (the user's choice, 2026-12-31). The estimate rates Sean
+     Tucker low, so he still shows undrafted there, against the user's R8-12.
+     **My round calls** (private) sets the user's own round for a player, and
+     the server values AEO trades and bids on the same order. Its scoring half
+     is full PPR, not AEO's half.
 3. **Dynasty valuation:** talk it through with the user before building. Options
    are in `docs/DYNASTY_VALUATION.md`.
    An early 2027 price range with a keep or drop call is shown beside the cost
