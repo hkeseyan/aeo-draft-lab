@@ -128,15 +128,19 @@ export function sanitizeDeviceRecord(record) {
 function classifyIssue(code) {
   switch (String(code || '')) {
     case 'injured_starter_with_replacement':
+    case 'injured_starter_weekly':
       return { category: 'out_starter', prefKey: 'notifyOutStarter', urgent: true };
     case 'empty_starter_slot':
+    case 'empty_starter_slot_no_bench_fit':
       return { category: 'empty_slot', prefKey: 'notifyEmptySlot', urgent: true };
     case 'post_transaction_lineup_reset':
     case 'post_acquisition_benched':
     case 'dropped_player_in_lineup':
+    case 'sleeper_stuck_ir_blocks_lineup':
       return { category: 'lineup_reset', prefKey: 'notifyLineupReset', urgent: true };
     case 'idle_starter_with_playing_bench':
     case 'bye_starter_with_replacement':
+    case 'zero_game_starter_weekly':
       return { category: 'idle_swap', prefKey: 'notifyIdleSwap', urgent: false };
     case 'commissioner_settings_changed':
     case 'il_rule_drift_detected':
@@ -221,6 +225,12 @@ export async function buildPushDigest({
   for (const entry of leagues) {
     const leagueId = entry.leagueId;
     const leagueName = entry.leagueName || leagueId;
+
+    // Archive-only (eliminated / ended-season) leagues stay muted across all push dispatches.
+    if (entry.archiveOnly === true || entry.monitoringMode === 'archive_only') {
+      addSuppressed(`archive_only:${leagueId}`);
+      continue;
+    }
 
     // Deliberate IL stashes and games-cap/efficiency/intentionalBench advisories
     // stay quiet by design. Only `il_rule_drift_detected` surfaces as a pushable

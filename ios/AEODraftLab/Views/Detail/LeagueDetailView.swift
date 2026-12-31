@@ -279,6 +279,18 @@ struct LeagueDetailView: View {
                 )
             }
 
+            if let lockLabel = entry.locks?.nextLockLabel, !lockLabel.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "clock.badge.checkmark")
+                        .font(.caption2)
+                        .foregroundStyle(DLTheme.accent)
+                    Text(lockLabel)
+                        .font(.caption2)
+                        .foregroundStyle(DLTheme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
             // Quick Actions
             HStack(spacing: 10) {
                 Button {
