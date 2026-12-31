@@ -107,4 +107,28 @@ assert.ok(badQ.warnings.some((w) => w.code === 'protected_drop'));
 const usable = effectiveUsableDates(['2026-11-10', '2026-11-12', '2026-11-14'], '2026-11-11', '2026-11-15');
 assert.deepEqual(usable, ['2026-11-12', '2026-11-14']);
 
+// 6. validateClaimQueue edge cases.
+const noAdd = validateClaimQueue([{ priority: 1, dropPlayer: 'Drop A' }]);
+assert.equal(noAdd.ok, false);
+assert.ok(noAdd.errors.some((e) => e.code === 'missing_add'));
+
+const dupAdd = validateClaimQueue([
+  { priority: 1, addPlayer: 'Player A', dropPlayer: 'Drop A' },
+  { priority: 2, addPlayer: 'player a', dropPlayer: 'Drop B' },
+]);
+assert.ok(dupAdd.warnings.some((w) => w.code === 'duplicate_add'));
+
+const noDrop = validateClaimQueue([{ priority: 1, addPlayer: 'Player A' }], { hasEmptySlot: false });
+assert.equal(noDrop.ok, false);
+assert.ok(noDrop.errors.some((e) => e.code === 'missing_drop'));
+const emptySlot = validateClaimQueue([{ priority: 1, addPlayer: 'Player A' }], { hasEmptySlot: true });
+assert.equal(emptySlot.ok, true);
+assert.equal(emptySlot.emptySlotClaims, 1);
+
+// 7. effectiveUsableDates edge cases.
+assert.deepEqual(effectiveUsableDates(['2026-11-12', 'bad', '11/13/2026', null, '2026-11-14']), ['2026-11-12', '2026-11-14']);
+assert.deepEqual(effectiveUsableDates(['2026-11-12'], null), ['2026-11-12']);
+assert.deepEqual(effectiveUsableDates('2026-11-12'), []);
+assert.deepEqual(effectiveUsableDates(['2026-11-12', '2026-11-14', '2026-11-16'], null, '2026-11-14'), ['2026-11-12', '2026-11-14']);
+
 console.log('Valuation engine (4 layers + evidence/usage gates) & claim queue (REQ-18/REQ-30) passed.');
