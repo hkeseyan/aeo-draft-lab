@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import worker from '../worker.js';
 import {
-  MARKET_GRID, MARKET_KEY, blendedRate, buildDynastyBoard, dueMarketKeys, marketHistoryKey, marketKey,
+  MARKET_GRID, MARKET_KEY, availability, blendMine, blendedRate, blendedReplacement, buildDynastyBoard, dueMarketKeys, marketHistoryKey, marketKey,
   ownedPicks, projectYears, refreshMarket, replacementLevels, seasonPoints, settingsFromSleeper, uncountedScoring,
 } from '../dynasty-values.js';
 import { NFL_PRODUCTION } from '../nfl-production.js';
@@ -32,7 +32,27 @@ assert.deepEqual(uncountedScoring(league.scoring_settings), ['bonus_pass_yd_300'
 const pool = ['QB', 'QB', 'QB', 'RB', 'RB', 'RB'].map((pos, i) => ({ pos, ppg: 20 - i }));
 assert.deepEqual(replacementLevels(pool, ['QB', 'RB', 'SUPER_FLEX'], 1), { QB: 18, RB: 16, WR: 0, TE: 0 });
 const young = projectYears(20, 'RB', 22, 10), old = projectYears(20, 'RB', 30, 10);
-assert.ok(young[2] > young[0] && old[2] < old[0]);
+assert.ok(young[1] > young[0] && old[2] < old[0]);
+assert.equal(young.length, 7);
+// No growth for an established player below the peak age, and missed games count.
+const established = projectYears(20, 'WR', 25, 10);
+assert.equal(established[1], established[0]);
+assert.equal(projectYears(20, 'WR', 25, 10, 0.5)[0], established[0] / 2);
+const season = (games) => [games, ...Array(15).fill(0)];
+assert.ok(availability({ seasons: { 2026: season(7), 2025: season(16) } }, 2026, 16) < availability({ seasons: { 2026: season(16), 2025: season(17) } }, 2026, 16));
+assert.equal(availability({ seasons: { 2026: season(16) } }, 2026, 16), (1 + 0.85) / 2);
+// Replacement sits between the lineup level and what is unowned.
+assert.equal(blendedReplacement([{ id: 'a', pos: 'QB', ppg: 30 }, { id: 'b', pos: 'QB', ppg: 20, current: true }, { id: 'c', pos: 'QB', ppg: 10, current: true }],
+  ['QB'], 1, new Set(['a', 'b'])).QB, 15);
+// Mine starts from the market: stats move it, a player without stats keeps the
+// market value, and production never lifts a player with none above replacement.
+const flat = (n) => ({ contending: n, neutral: n, rebuilding: n });
+const mixed = blendMine({ a: { market: 1000, stats: flat(0) }, b: { market: 500, stats: flat(90) }, c: { market: 100, stats: flat(0) }, d: { market: 800, stats: null }, e: { market: null, stats: flat(50) } });
+assert.equal(mixed.b.mine.neutral, 650);
+assert.equal(mixed.a.mine.neutral, 850);
+assert.equal(mixed.c.mine.neutral, 100);
+assert.equal(mixed.d.mine.neutral, 800);
+assert.equal(mixed.e.mine, null);
 
 // Picks follow Sleeper's trades.
 const rosters = [{ roster_id: 1, owner_id: 'a', players: [] }, { roster_id: 2, owner_id: 'b', players: [] }];
@@ -41,7 +61,8 @@ assert.equal(picks.length, 3 * 3 * 2);
 assert.equal(picks.filter((p) => p.owner === 1 && p.name === '2027 1st').length, 2);
 
 // Market refresh: stale or missing combinations only, failures keep old values.
-const [starId, star] = Object.entries(NFL_PRODUCTION.players).find(([, p]) => p.pos === 'WR' && p.seasons[2026]?.[0] >= 12);
+const [starId, star] = Object.entries(NFL_PRODUCTION.players).filter(([, p]) => p.pos === 'WR' && p.seasons[2026])
+  .sort(([, a], [, b]) => b.seasons[2026][11] - a.seasons[2026][11])[0];
 const feed = [
   { player: { sleeperId: starId, name: star.name, position: 'WR', maybeAge: 25.2 }, value: 5000, trend30Day: 10 },
   { player: { sleeperId: null, name: '2027 1st', position: 'PICK' }, value: 3000 },
@@ -62,7 +83,8 @@ const board = buildDynastyBoard({ league, users: [{ user_id: 'a', display_name: 
   rosters: [{ roster_id: 1, owner_id: 'a', players: [starId, 'nobody'] }], store, production: NFL_PRODUCTION });
 assert.equal(board.teams[0].name, 'Alpha');
 assert.equal(board.players[starId].market, 5000);
-assert.equal(board.players[starId].years.length, 3);
+assert.ok(board.players[starId].stats.neutral > 0);
+assert.equal(board.players[starId].mine.neutral, 5000);
 assert.equal(board.teams[0].picks.find((p) => p.name === '2027 1st').market, 3000);
 assert.equal(board.unmatched, 1);
 
@@ -111,6 +133,15 @@ const body = await res.json();
 assert.equal(body.players[starId].market, 5000);
 assert.equal(body.market.url, 'https://fantasycalc.com');
 assert.equal((await get('/api/dynasty/board?league=nope')).status, 404);
+
+// Own adjustments: private, bounded, shared by every league, removed at zero.
+const put = (body, extra = {}) => worker.fetch(new Request('https://lab.test/api/dynasty/adjust', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }), { ...env, ...extra }, {});
+assert.equal((await put({ id: '123', pct: 10 }, { AUTH_TOKEN: 'fixture' })).status, 401);
+assert.equal((await put({ id: '123', pct: 90 })).status, 400);
+assert.equal((await put({ id: '__proto__', pct: 10 })).status, 400);
+assert.deepEqual((await (await put({ id: '123', pct: -20 })).json()).adjust, { 123: -20 });
+assert.deepEqual((await (await get('/api/dynasty/board?league=sl')).json()).adjust, { 123: -20 });
+assert.deepEqual((await (await put({ id: '123', pct: 0 })).json()).adjust, {});
 assert.ok(!calls.some((c) => c.includes('keeptradecut')));
 globalThis.fetch = native;
 console.log('Dynasty values: settings, scoring, projections, picks, market refresh schedule and private routes passed.');
