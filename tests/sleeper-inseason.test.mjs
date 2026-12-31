@@ -175,3 +175,19 @@ try {
 }
 
 console.log('Sleeper in-season sync: slot normalization, TAXI/SUPER_FLEX/IR handling, fail-closed owner matching, transaction diff normalization, and coverage route passed.');
+
+// The league import says which kind of league Sleeper has, so a dynasty league
+// is not saved as a keeper or redraft one.
+{
+  const { default: api } = await import('../worker.js');
+  const realFetch = globalThis.fetch;
+  const kvStub = { async get(key) { return key === 'sleeper:players:cache' ? {} : key === 'sleeper:players:ts' ? String(Date.now()) : null; }, async put() {} };
+  const imported = async settings => {
+    globalThis.fetch = async url => new Response(JSON.stringify(String(url).endsWith('/league/77') ? { name: 'L', sport: 'nfl', total_rosters: 2, settings } : []));
+    return (await api.fetch(new Request('http://localhost/api/import/sleeper/77'), { MOCKS: kvStub }, { waitUntil() {} })).json();
+  };
+  assert.deepEqual([(await imported({ type: 0 })).leagueType, (await imported({ type: 1 })).leagueType, (await imported({ type: 2 })).leagueType], ['redraft', 'keeper', 'dynasty']);
+  assert.equal((await imported(undefined)).leagueType, undefined);
+  globalThis.fetch = realFetch;
+  console.log('sleeper league import type: ok');
+}
