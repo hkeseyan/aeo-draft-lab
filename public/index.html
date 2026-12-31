@@ -7213,12 +7213,13 @@ async function saveCsvToLeague(){
 const LEAGUE_POSITIONS=['QB','RB','WR','TE','FLEX','SUPERFLEX','K','DST'];
 let editingLeagueId=null;
 let PENDING_LEAGUE_META={};
+function leagueListLabel(p){return typeof LeagueLinks==='object'?LeagueLinks.label(p):p.name+(p.mock?' (mock)':'');}
 function renderLeaguesTab(){
   const sel=el('leaguesList'); if(!sel)return;
-  sel.innerHTML=Object.values(LEAGUES).map(p=>`<option value="${p.id}">${LeagueLinks.label(p)}</option>`).join('');
+  sel.innerHTML=Object.values(LEAGUES).map(p=>`<option value="${p.id}">${leagueListLabel(p)}</option>`).join('');
   sel.value=LEAGUES[CURRENT_LEAGUE_ID]?CURRENT_LEAGUE_ID:(Object.keys(LEAGUES)[0]||'');
   if(sel.value)loadLeagueIntoForm(sel.value);
-  LeagueLinks.render(el('lgDuplicates'),LEAGUES,{headers:tokenHdr,done:message=>{
+  if(typeof LeagueLinks==='object')LeagueLinks.render(el('lgDuplicates'),LEAGUES,{headers:tokenHdr,done:message=>{
     fillLeagueSelect();
     if(!LEAGUES[CURRENT_LEAGUE_ID])switchLeague('aeo-keepers');
     renderLeaguesTab();
@@ -7227,7 +7228,7 @@ function renderLeaguesTab(){
 }
 function loadLeagueIntoForm(id){
   const p=LEAGUES[id]; if(!p)return;
-  el('lgLinkStatus').textContent=p.sleeperLeagueId?'Linked to Sleeper league '+p.sleeperLeagueId+((p.sport||'nfl')==='nfl'?'. Refreshes every 4 hours.':'.'):(LeagueLinks.source(p)?'Linked to '+LeagueLinks.source(p)+'.':'Not linked to a live source.');
+  el('lgLinkStatus').textContent=p.sleeperLeagueId?'Linked to Sleeper league '+p.sleeperLeagueId+((p.sport||'nfl')==='nfl'?'. Refreshes every 4 hours.':'.'):(typeof LeagueLinks==='object'&&LeagueLinks.source(p)?'Linked to '+LeagueLinks.source(p)+'.':'Not linked to a live source.');
   editingLeagueId=id; PENDING_LEAGUE_META={};
   el('lgName').value=p.name||'';
   el('lgTeams').value=p.teams||12;
@@ -7436,7 +7437,7 @@ async function saveLeagueForm(){
     // stays selected/visible — renderLeaguesTab() would reset selection back to
     // whichever league is currently active in the header, clobbering what you just saved.
     const listSel=el('leaguesList');
-    if(listSel){ listSel.innerHTML=Object.values(LEAGUES).map(p=>`<option value="${p.id}">${LeagueLinks.label(p)}</option>`).join(''); listSel.value=saved.id; }
+    if(listSel){ listSel.innerHTML=Object.values(LEAGUES).map(p=>`<option value="${p.id}">${leagueListLabel(p)}</option>`).join(''); listSel.value=saved.id; }
     el('leaguesStatus').textContent='☁ Saved '+new Date().toLocaleTimeString();
     renderLeagueBackupHistory(saved.id);
     if(saved.id===CURRENT_LEAGUE_ID)applyLeagueProfile(saved.id);
