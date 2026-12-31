@@ -76,6 +76,21 @@ assert.ok(log.sports.nhl.players['p.3']);
 const later = nextInjuryLog(log, { nba: [], nhl: [] }, Date.parse('2027-02-01T18:05:00Z'), 'down');
 assert.deepEqual([later.changes.length, later.checks], [0, log.checks + 1]);
 
+// Direct cases: note-only change, NHL change, and the 2000-entry cap.
+const raw = (status, notes) => [{ player_key: 'p.9', name: 'Player Z', team: 'TST', injury_status: status, notes }];
+const t0 = Date.parse('2026-12-26T18:05:00Z');
+const t1 = Date.parse('2026-12-26T18:20:00Z');
+const noteOnly = nextInjuryLog(nextInjuryLog(null, { nba: raw('GTD', 'Knee'), nhl: [] }, t0), { nba: raw('GTD', 'Ankle'), nhl: [] }, t1);
+assert.equal(noteOnly.changes.length, 1, 'a note-only change is logged');
+assert.deepEqual([noteOnly.changes[0].from, noteOnly.changes[0].to, noteOnly.changes[0].fromNote, noteOnly.changes[0].toNote], ['GTD', 'GTD', 'Knee', 'Ankle']);
+const nhlChange = nextInjuryLog(nextInjuryLog(null, { nba: [], nhl: raw('', '') }, t0), { nba: [], nhl: raw('IR', '') }, t1);
+assert.deepEqual([nhlChange.changes.length, nhlChange.changes[0].sport, nhlChange.changes[0].from, nhlChange.changes[0].to], [1, 'nhl', '', 'IR']);
+const full = { startedAt: t0, sports: { nba: { readAt: t0, players: { 'p.9': { name: 'Player Z', team: 'TST', status: 'GTD', note: '' } } } }, changes: Array.from({ length: 2000 }, (_, i) => ({ sport: 'nba', player: `Old ${i}`, seenAt: t0 })) };
+const capped = nextInjuryLog(full, { nba: raw('O', ''), nhl: [] }, t1);
+assert.equal(capped.changes.length, 2000);
+assert.equal(capped.changes[0].player, 'Old 1', 'the oldest entry is dropped');
+assert.equal(capped.changes[1999].to, 'O', 'the newest entry is kept');
+
 // The four-hour refresh doesn't touch the log, and nothing was sent anywhere.
 const saved = kv.data.get('injuryLog');
 await tick('2026-12-26T20:17:00Z', '17 */4 * * *');
