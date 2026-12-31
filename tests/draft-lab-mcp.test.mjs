@@ -118,7 +118,8 @@ res = await handleDraftLabMcp(rpc("initialize"), env, new URL(origin + "/mcp"), 
 assert.equal(res.status, 200);
 const initRes = (await res.json()).result;
 assert.ok(initRes.capabilities.tools);
-assert.equal(initRes.serverInfo.version, "1.3.0");
+assert.equal(initRes.serverInfo.version, "1.4.0");
+assert.match(initRes.instructions, /start-worthiness/i);
 assert.match(initRes.instructions, /guillotine FAAB history/i);
 assert.match(initRes.instructions, /Ranker valuation calibration/i);
 assert.match(initRes.instructions, /claim-queue validation/i);
@@ -260,6 +261,16 @@ const extDeps = {
     mutatesDefaultWeights: false,
     provenance: { readOnly: true, autoMutatesDefaults: false, source: "kv:rankings", sport: opts.sport, subject },
   }),
+  getRotoStartWorthiness: async (slug, subject) => ({
+    leagueId: slug,
+    leagueName: "Game of Zones",
+    sport: "nba",
+    subject,
+    capSummary: { paceStatus: "over_pace", surplusGames: 12 },
+    contestedCategories: ["PTS", "AST"],
+    evaluations: [{ name: "Nikola Jokic", verdict: "START", score: 94 }],
+    provenance: { readOnly: true, leagueId: slug, source: "kv:roto_worthiness", generatedAt: 1700000000000 },
+  }),
 };
 const extParams = new URLSearchParams(params);
 extParams.set("scope", "coverage:read analysis:read");
@@ -295,6 +306,7 @@ assert.deepEqual((await res.json()).result.tools.map(t => t.name),
     "get_auction_review",
     "get_guillotine_history",
     "get_ranker_calibration",
+    "get_roto_start_worthiness",
     "validate_claim_queue"
   ]);
 // Cannot call trades tool with only coverage:read + analysis:read.
@@ -306,6 +318,7 @@ assert.equal((await res.json()).error.code, -32602);
 for (const blockedTool of [
   { name: "get_guillotine_history", arguments: { league: "guillotine-2025" } },
   { name: "get_ranker_calibration", arguments: { sport: "nfl" } },
+  { name: "get_roto_start_worthiness", arguments: { league: "game-of-zones-2026" } },
   { name: "validate_claim_queue", arguments: { claims: [{ addPlayer: "Player A", dropPlayer: "Player B" }] } }
 ]) {
   res = await handleDraftLabMcp(rpc("tools/call", blockedTool, 620), env, new URL(origin + "/mcp"), extDeps);
@@ -363,6 +376,21 @@ for (const badCal of [
   { tePremium: 1 }
 ]) {
   res = await handleDraftLabMcp(extRpc("tools/call", { name: "get_ranker_calibration", arguments: badCal }, 661), env, new URL(origin + "/mcp"), extDeps);
+  assert.equal((await res.json()).error.code, -32602);
+}
+
+// New analysis:read tool 4: get_roto_start_worthiness
+res = await handleDraftLabMcp(extRpc("tools/call", {
+  name: "get_roto_start_worthiness",
+  arguments: { league: "game-of-zones-2026" }
+}, 665), env, new URL(origin + "/mcp"), extDeps);
+const worthOut = (await res.json()).result.structuredContent;
+assert.equal(worthOut.leagueId, "game-of-zones-2026");
+assert.equal(worthOut.subject, "owner-id");
+assert.equal(worthOut.evaluations[0].verdict, "START");
+assert.equal(worthOut.provenance.source, "kv:roto_worthiness");
+for (const badWorth of [{}, { league: "" }, { league: "BAD SLUG!" }, { league: 123 }]) {
+  res = await handleDraftLabMcp(extRpc("tools/call", { name: "get_roto_start_worthiness", arguments: badWorth }, 666), env, new URL(origin + "/mcp"), extDeps);
   assert.equal((await res.json()).error.code, -32602);
 }
 
@@ -484,7 +512,8 @@ const claudeRpc = new Request(origin + "/mcp", {
   body: JSON.stringify({ jsonrpc: "2.0", method: "tools/list", id: 70 })
 });
 const claudeTools = (await (await handleDraftLabMcp(claudeRpc, env, new URL(origin + "/mcp"), extDeps)).json()).result.tools;
-assert.equal(claudeTools.length, 12, "default multi-client consent grants all 12 read-only tools");
+assert.equal(claudeTools.length, 13, "default multi-client consent grants all 13 read-only tools");
+assert.ok(claudeTools.some(t => t.name === "get_roto_start_worthiness"));
 
 // Loopback registration (Antigravity / local desktop MCP) & Gemini trusted host metadata document work too.
 const localReg = await invoke("/oauth/register", {
@@ -622,6 +651,60 @@ assert.equal(evilGoogleUserContent.status, 400, "arbitrary googleusercontent.com
   assert.equal(wCal.provenance.autoMutatesDefaults, false);
   assert.equal(wCal.provenance.source, "kv:rankings");
   assert.equal(wCal.provenance.sport, "nfl");
+
+  // Worker integration for get_roto_start_worthiness: missing profile, unsupported sport, missing snapshot, and valid NBA roto league.
+  wRes = await callWorkerMcp("get_roto_start_worthiness", { league: "missing-league" }, 94);
+  wJson = await wRes.json();
+  assert.equal(wJson.result.isError, true);
+  assert.match(wJson.result.content[0].text, /league profile not found/i);
+
+  await wKv.put("league:nfl-league", JSON.stringify({ id: "nfl-league", name: "NFL League", sport: "nfl" }));
+  wRes = await callWorkerMcp("get_roto_start_worthiness", { league: "nfl-league" }, 95);
+  wJson = await wRes.json();
+  assert.equal(wJson.result.isError, true);
+  assert.match(wJson.result.content[0].text, /only supported for NBA and NHL/i);
+
+  await wKv.put("league:goz-roto", JSON.stringify({
+    id: "goz-roto",
+    name: "Game of Zones",
+    sport: "nba",
+    scoringMode: "roto",
+    maxGamesPlayed: 82,
+    starters: { G: 1, C: 1 }
+  }));
+  wRes = await callWorkerMcp("get_roto_start_worthiness", { league: "goz-roto" }, 96);
+  wJson = await wRes.json();
+  assert.equal(wJson.result.isError, true);
+  assert.match(wJson.result.content[0].text, /No cached roster snapshot/i);
+
+  await wKv.put("leagueSnapshot:goz-roto", JSON.stringify({
+    leagueId: "goz-roto",
+    syncedAt: Date.now() - 60_000,
+    roster: [
+      { player_key: "478.p.1", name: "Nikola Jokic", pos: "C", team: "DEN", roster_slot: "C" },
+      { player_key: "478.p.2", name: "Luka Doncic", pos: "PG/SG", team: "LAL", roster_slot: "G" }
+    ]
+  }));
+  await wKv.put("rotoCurrent:goz-roto", JSON.stringify({
+    fetchedAt: "2026-12-27T08:00:00Z",
+    teams: [
+      { id: "t1", name: "My Team", mine: true, values: { "FG%": 0.49, "FT%": 0.81, "3PM": 120, PTS: 1000, REB: 400, AST: 300, STL: 70, BLK: 30, TO: 110 } },
+      { id: "t2", name: "Rival", mine: false, values: { "FG%": 0.47, "FT%": 0.78, "3PM": 150, PTS: 950, REB: 460, AST: 260, STL: 65, BLK: 60, TO: 130 } }
+    ]
+  }));
+  await wKv.put("lineupAudit:goz-roto", JSON.stringify({ auditedAt: 1766820000000 }));
+  wRes = await callWorkerMcp("get_roto_start_worthiness", { league: "goz-roto" }, 97);
+  wJson = await wRes.json();
+  assert.equal(wJson.result.isError, undefined);
+  const wWorth = wJson.result.structuredContent;
+  assert.equal(wWorth.leagueId, "goz-roto");
+  assert.equal(wWorth.sport, "nba");
+  assert.equal(wWorth.evaluations.length, 2);
+  assert.equal(wWorth.lastLineupAuditAt, 1766820000000);
+  assert.equal(wWorth.provenance.readOnly, true);
+  assert.equal(wWorth.provenance.leagueId, "goz-roto");
+  assert.equal(wWorth.provenance.source, "kv:roto_worthiness");
+  assert.equal(typeof wWorth.provenance.generatedAt, "number");
 }
 
 console.log("Draft Lab MCP OAuth, multi-client DCR (ChatGPT/Claude/Gemini/Antigravity), independent consent, read-only tool and security tests passed.");

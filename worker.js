@@ -2332,27 +2332,54 @@ async function dynastyBoard(kv, sleeperLeagueId) {
 async function loadCoverageOverview(kv) {
   const covList = await kv.list({ prefix: "coverage:" });
   const entriesById = new Map();
+  const resolvedIds = new Set();
   for (const k of covList.keys) {
     const rec = await kv.get(k.name, { type: "json" });
     if (rec && rec.leagueId) entriesById.set(rec.leagueId, rec);
   }
   for (const pid of PILOT_LEAGUES) {
     if (entriesById.has(pid)) continue;
-    const profile = await kv.get(leagueProfileKey(pid), { type: "json" }) || { id: pid, name: pid, platform: "yahoo" };
-    const snapshot = await kv.get(leagueSnapshotKey(pid), { type: "json" });
-    const irState = await kv.get(irCheckKey(pid), { type: "json" });
-    const settingsRecord = await kv.get(settingsSnapshotKey(pid), { type: "json" });
-    const txnScan = await kv.get(txnScanKey(pid), { type: "json" });
-    const lineupAudit = await kv.get(lineupAuditKey(pid), { type: "json" });
-    entriesById.set(pid, buildCoverageEntry({ profile, snapshot, irState, settingsRecord, transactionScan: txnScan, lineupAudit }));
+    const [profileRaw, snapshot, irState, settingsRecord, txnScan, lineupAudit, sourceCfg] = await Promise.all([
+      kv.get(leagueProfileKey(pid), { type: "json" }),
+      kv.get(leagueSnapshotKey(pid), { type: "json" }),
+      kv.get(irCheckKey(pid), { type: "json" }),
+      kv.get(settingsSnapshotKey(pid), { type: "json" }),
+      kv.get(txnScanKey(pid), { type: "json" }),
+      kv.get(lineupAuditKey(pid), { type: "json" }),
+      kv.get(leagueSourceConfigKey(pid), { type: "json" })
+    ]);
+    const profile = profileRaw || { id: pid, name: pid, platform: "yahoo" };
+    const archiveOnly = Boolean(sourceCfg?.archiveOnly || profile?.monitoringMode === "archive_only");
+    const monitoringMode = profile?.monitoringMode || (archiveOnly ? "archive_only" : undefined);
+    entriesById.set(pid, {
+      ...buildCoverageEntry({ profile, snapshot, irState, settingsRecord, transactionScan: txnScan, lineupAudit, lineupMode: sourceCfg?.lineupMode || null }),
+      archiveOnly,
+      ...(monitoringMode ? { monitoringMode } : {})
+    });
+    resolvedIds.add(pid);
   }
-  return summarizeCoverage([...entriesById.values()]);
+  const enriched = await Promise.all([...entriesById.values()].map(async (entry) => {
+    if (resolvedIds.has(entry.leagueId)) return entry;
+    const [sourceCfg, profile] = await Promise.all([
+      kv.get(leagueSourceConfigKey(entry.leagueId), { type: "json" }),
+      kv.get(leagueProfileKey(entry.leagueId), { type: "json" })
+    ]);
+    const archiveOnly = Boolean(sourceCfg?.archiveOnly || profile?.monitoringMode === "archive_only");
+    const monitoringMode = profile?.monitoringMode || (archiveOnly ? "archive_only" : undefined);
+    return {
+      ...entry,
+      archiveOnly,
+      ...(monitoringMode ? { monitoringMode } : {})
+    };
+  }));
+  return summarizeCoverage(enriched);
 }
 __name(loadCoverageOverview, "loadCoverageOverview");
 async function buildCurrentDailyBriefing(kv) {
   const coverageSummary = await loadCoverageOverview(kv);
   const txnScansByLeague = {};
   for (const entry of coverageSummary.leagues) {
+    if (entry.archiveOnly || entry.monitoringMode === "archive_only") continue;
     const scan = await kv.get(txnScanKey(entry.leagueId), { type: "json" });
     if (scan) txnScansByLeague[entry.leagueId] = scan;
   }
@@ -2973,6 +3000,49 @@ var worker_default = {
               source: "kv:rankings",
               sport,
               generatedAt: Date.now()
+            }
+          };
+        },
+        getRotoStartWorthiness: async (slug) => {
+          const [profile, snapshot, settingsRecord, lineupAudit] = await Promise.all([
+            env.MOCKS.get(leagueProfileKey(slug), { type: "json" }),
+            env.MOCKS.get(leagueSnapshotKey(slug), { type: "json" }),
+            env.MOCKS.get(settingsSnapshotKey(slug), { type: "json" }),
+            env.MOCKS.get(lineupAuditKey(slug), { type: "json" })
+          ]);
+          if (!profile) {
+            throw new Error(`Draft Lab league profile not found for ${slug}.`);
+          }
+          const sport = String(profile.sport || "").toLowerCase();
+          if (sport !== "nba" && sport !== "nhl") {
+            throw new Error(`Roto start-worthiness is only supported for NBA and NHL leagues (got ${sport || "unknown"}).`);
+          }
+          const roster = Array.isArray(snapshot?.roster) ? snapshot.roster : [];
+          if (!snapshot || !roster.length) {
+            throw new Error(`No cached roster snapshot found for ${slug}. Sync the league snapshot first.`);
+          }
+          const { result, meta } = await computeRotoStartWorthinessForLeague(env.MOCKS, profile, roster, { settingsRecord });
+          const report = {
+            leagueId: slug,
+            leagueName: profile.name || slug,
+            sport,
+            capSummary: result.capSummary,
+            contestedCategories: result.contestedCategories,
+            evaluations: result.evaluations,
+            evaluationsByKey: result.evaluationsByKey,
+            evaluationsByName: result.evaluationsByName,
+            ...(lineupAudit?.auditedAt ? { lastLineupAuditAt: lineupAudit.auditedAt } : {})
+          };
+          return {
+            ...report,
+            provenance: {
+              readOnly: true,
+              leagueId: slug,
+              source: "kv:roto_worthiness",
+              evaluatedAt: result.evaluatedAt,
+              rosterSyncedAt: snapshot?.syncedAt || null,
+              generatedAt: Date.now(),
+              ...meta
             }
           };
         }
@@ -4579,25 +4649,7 @@ var worker_default = {
           const { entry } = await updateCoverageLedger(kv, profile, { snapshot, irState, settingsRecord, transactionScan: txnScan, lineupAudit });
           return J(entry);
         }
-        const covList = await kv.list({ prefix: "coverage:" });
-        const entriesById = new Map();
-        for (const k of covList.keys) {
-          const rec = await kv.get(k.name, { type: "json" });
-          if (rec && rec.leagueId) entriesById.set(rec.leagueId, rec);
-        }
-        // Always include the confirmed P1 pilot leagues, even before their first
-        // refresh completes, so an unconfigured/unsynced pilot is honestly UNVERIFIED.
-        for (const pid of PILOT_LEAGUES) {
-          if (entriesById.has(pid)) continue;
-          const profile = await kv.get(leagueProfileKey(pid), { type: "json" }) || { id: pid, name: pid, platform: "yahoo" };
-          const snapshot = await kv.get(leagueSnapshotKey(pid), { type: "json" });
-          const irState = await kv.get(irCheckKey(pid), { type: "json" });
-          const settingsRecord = await kv.get(settingsSnapshotKey(pid), { type: "json" });
-          const txnScan = await kv.get(txnScanKey(pid), { type: "json" });
-          const lineupAudit = await kv.get(lineupAuditKey(pid), { type: "json" });
-          entriesById.set(pid, buildCoverageEntry({ profile, snapshot, irState, settingsRecord, transactionScan: txnScan, lineupAudit }));
-        }
-        return J(summarizeCoverage([...entriesById.values()]));
+        return J(await loadCoverageOverview(kv));
       }
       if (path === "/api/inseason/coverage/ack-settings") {
         const denied = requireAdmin();
@@ -4824,7 +4876,10 @@ var worker_default = {
           note: b?.note !== undefined ? String(b.note || "").trim() : String(prevMode.note || ""),
           updatedAt: Date.now()
         };
-        const updatedCfg = { ...existingCfg, lineupMode };
+        const hasArchiveOnly = typeof b?.archiveOnly === "boolean";
+        const updatedCfg = hasArchiveOnly
+          ? { ...existingCfg, lineupMode, archiveOnly: b.archiveOnly }
+          : { ...existingCfg, lineupMode };
         await kv.put(leagueSourceConfigKey(lg), JSON.stringify(updatedCfg));
         const profile = await kv.get(leagueProfileKey(lg), { type: "json" }) || { id: lg, name: lg, platform: "yahoo" };
         const [snapshot, irState, settingsRecord, txnScan, lineupAudit] = await Promise.all([
@@ -4842,7 +4897,18 @@ var worker_default = {
           lineupAudit,
           lineupMode
         });
-        return J({ ok: true, leagueId: lg, lineupMode, coverage: entry });
+        const resolvedArchiveOnly = Boolean(updatedCfg.archiveOnly || profile?.monitoringMode === "archive_only");
+        return J({
+          ok: true,
+          leagueId: lg,
+          lineupMode,
+          archiveOnly: resolvedArchiveOnly,
+          coverage: {
+            ...entry,
+            archiveOnly: resolvedArchiveOnly,
+            ...(profile?.monitoringMode ? { monitoringMode: profile.monitoringMode } : (resolvedArchiveOnly ? { monitoringMode: "archive_only" } : {}))
+          }
+        });
       }
       if (path === "/api/inseason/coverage/il-rules") {
         const denied = requireAdmin();
