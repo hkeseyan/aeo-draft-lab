@@ -37,17 +37,9 @@
   const team = (rosterId) => board.teams.find((t) => t.rosterId === Number(rosterId));
   const myTeam = () => team(prefs.team) || board.teams[0];
 
-  // Positive gap: Mine ranks the player higher than the market does.
-  function gaps() {
-    const me = myTeam().rosterId;
-    const rated = Object.keys(board.players).filter((id) => board.players[id].market != null);
-    const rank = (value) => {
-      const sorted = rated.map(value).sort((a, b) => b - a);
-      return (id) => sorted.indexOf(value(id)) + 1;
-    };
-    const market = rank((id) => board.players[id].market), ours = rank((id) => mine(id, me));
-    return new Map(rated.map((id) => [id, market(id) - ours(id)]));
-  }
+  // Gap is the value difference: positive means Mine is above the market.
+  const gap = (id, rosterId) => (board.players[id].market == null ? null : mine(id, rosterId) - board.players[id].market);
+  const signed = (n) => `${n > 0 ? '+' : ''}${num(n)}`;
 
   const ADJUSTMENTS = [-50, -40, -30, -20, -10, 0, 10, 20, 30, 40, 50];
   const adjuster = (id) => {
@@ -93,14 +85,13 @@
         return { label: p.name, id: key, market: p.market };
       }
       const pick = team(owner).picks.find((x) => x.id === key);
-      return { label: pick.name + (pick.from === owner ? '' : ` (from ${team(pick.from)?.name || 'team ' + pick.from})`), market: pick.market };
+      return { label: pick.name + (pick.from === owner ? '' : ` (from ${team(pick.from)?.name || 'team ' + pick.from})`), market: pick.market, pick };
     };
     const give = trade.filter((t) => t.owner === me).map(item);
     const receive = trade.filter((t) => t.owner !== me).map(item);
-    // A pick has no stats, so its Mine is its market value.
-    const ours = (i, viewer) => (i.id ? mine(i.id, viewer) : i.market);
+    // A pick has no stats: its Mine is the market moved by the viewer's outlook.
+    const ours = (i, viewer) => (i.id ? mine(i.id, viewer) : i.pick.mine?.[direction(viewer)] ?? null);
     const list = (title, items, viewer) => `<div style="flex:1;min-width:220px"><b>${title}</b>${items.map((i) => `<div>${esc(i.label)} <span class="muted">· market ${num(i.market)} · Mine ${num(ours(i, viewer))}</span></div>`).join('') || '<div class="muted">nothing yet</div>'}</div>`;
-    const signed = (n) => `${n > 0 ? '+' : ''}${num(n)}`;
     const net = (incoming, outgoing, value) => {
       const values = (items) => items.map((i) => value(i) || 0);
       const sum = (items) => values(items).reduce((a, b) => a + b, 0);
@@ -121,22 +112,21 @@
   function renderPlayers() {
     const me = myTeam().rosterId;
     const scope = $('dynastyScope').value, pos = $('dynastyPos').value, sort = $('dynastySort').value;
-    const gap = gaps();
     const teams = scope === 'all' ? board.teams : [scope === 'mine' ? myTeam() : team(scope) || myTeam()];
     const rows = teams.flatMap((t) => t.players.map((id) => ({ id, t, p: board.players[id] })))
       .filter((r) => pos === 'all' || r.p.pos === pos);
     const by = {
       market: (r) => r.p.market ?? -1,
       mine: (r) => mine(r.id, me) ?? -1,
-      high: (r) => gap.get(r.id) ?? -1e9,
-      low: (r) => -(gap.get(r.id) ?? 1e9),
+      high: (r) => gap(r.id, me) ?? -1e9,
+      low: (r) => -(gap(r.id, me) ?? 1e9),
     }[sort];
     rows.sort((a, b) => by(b) - by(a));
-    $('dynastyPlayers').innerHTML = `<table><thead><tr><th>Player</th><th>Market</th><th>Mine</th><th title="Market rank minus Mine rank among rostered players. Positive: Mine rates the player higher.">Gap</th><th title="Your own adjustment to Mine">Adjust</th><th></th></tr></thead><tbody>${rows.map(({ id, t, p }) => {
-      const g = gap.get(id);
-      return `<tr><td style="white-space:normal;min-width:96px">${esc(p.name)} <span class="muted">${esc(p.pos)}${p.age != null ? ' · ' + p.age : ''}${scope === 'all' ? ' · ' + esc(t.name) : ''}</span></td><td>${num(p.market)}</td><td>${num(mine(id, me))}</td><td>${g == null ? '—' : (g > 0 ? '+' : '') + g}</td><td>${adjuster(id)}</td><td>${button(id, t.rosterId)}</td></tr>`;
+    $('dynastyPlayers').innerHTML = `<table><thead><tr><th>Player</th><th>Market</th><th>Mine</th><th title="Mine minus Market">Gap</th><th title="Your own adjustment to Mine">Adjust</th><th></th></tr></thead><tbody>${rows.map(({ id, t, p }) => {
+      const g = gap(id, me);
+      return `<tr><td style="white-space:normal;min-width:96px">${esc(p.name)} <span class="muted">${esc(p.pos)}${p.age != null ? ' · ' + p.age : ''}${scope === 'all' ? ' · ' + esc(t.name) : ''}</span></td><td>${num(p.market)}</td><td>${num(mine(id, me))}</td><td>${g == null ? '—' : signed(g)}</td><td>${adjuster(id)}</td><td>${button(id, t.rosterId)}</td></tr>`;
     }).join('')}</tbody></table>`;
-    $('dynastyPicks').innerHTML = teams.map((t) => `<div style="margin-bottom:6px"><b>${esc(t.name)}</b> ${t.picks.map((k) => `<span style="display:inline-block;margin:2px 10px 2px 0">${esc(k.name)}${k.from === t.rosterId ? '' : ' <span class="muted">from ' + esc(team(k.from)?.name || k.from) + '</span>'} <span class="muted">${num(k.market)}</span> ${button(k.id, t.rosterId)}</span>`).join('')}</div>`).join('');
+    $('dynastyPicks').innerHTML = teams.map((t) => `<div style="margin-bottom:6px"><b>${esc(t.name)}</b> ${t.picks.map((k) => `<span style="display:inline-block;margin:2px 10px 2px 0">${esc(k.name)}${k.from === t.rosterId ? '' : ' <span class="muted">from ' + esc(team(k.from)?.name || k.from) + '</span>'} <span class="muted" title="market · Mine">${num(k.market)} · ${num(k.mine?.[direction(me)])}</span> ${button(k.id, t.rosterId)}</span>`).join('')}</div>`).join('');
   }
 
   function render() {
@@ -157,8 +147,8 @@
     const s = board.league.settings;
     const when = board.market.fetchedAt ? new Date(board.market.fetchedAt).toLocaleString() : 'not yet pulled';
     $('dynastyNotes').innerHTML = `Market: <a href="${board.market.url}" target="_blank" rel="noopener" style="color:inherit">${board.market.source}</a> ${s.qbs === 2 ? 'superflex' : '1 QB'}, ${s.teams} teams, ${s.ppr} PPR, ${s.tep === 'none' ? 'no TE premium' : s.tep.toUpperCase()}, pulled ${esc(when)}.${board.league.passTd !== 4 ? ` It does not adjust for ${board.league.passTd}-point passing TDs.` : ''}${board.market.error ? ' Last pull failed: ' + esc(board.market.error) + '.' : ''}<br>
-      Mine: ${Math.round(board.marketShare * 100)}% market, ${Math.round((1 - board.marketShare) * 100)}% our stats rank priced on the same scale, then your adjustment. Under 6 games, it is the market.<br>
-      Our stats rank: points above replacement over the next seven seasons, later ones counting less, from ${board.production.season - 1}–${board.production.season} games under this league's scoring (from <a href="https://github.com/nflverse/nflverse-data" target="_blank" rel="noopener" style="color:inherit">nflverse</a>, through ${board.production.maxGames} games), adjusted for age and games missed. Picks are at market value.${board.uncounted.length ? ' Not counted: ' + esc(board.uncounted.join(', ')) + '.' : ''}${board.league.dynasty ? '' : ' Sleeper does not list this league as dynasty.'}`;
+      Mine: ${Math.round(board.marketShare * 100)}% market, ${Math.round((1 - board.marketShare) * 100)}% our stats rank priced on the same scale. Outlook then moves it by up to 30%: rebuilding raises what is worth more later than now (by FantasyCalc's single-season value, or age where it has none), contending the reverse. Your adjustment comes last. Gap is Mine minus Market. Picks show market · Mine.<br>
+      Our stats rank: points above replacement over the next seven seasons, later ones counting less, from ${board.production.season - 1}–${board.production.season} games under this league's scoring (from <a href="https://github.com/nflverse/nflverse-data" target="_blank" rel="noopener" style="color:inherit">nflverse</a>, through ${board.production.maxGames} games), adjusted for age and games missed.${board.uncounted.length ? ' Not counted: ' + esc(board.uncounted.join(', ')) + '.' : ''}${board.league.dynasty ? '' : ' Sleeper does not list this league as dynasty.'}`;
   }
 
   async function loadBoard(id) {

@@ -764,13 +764,17 @@ Each player has two values, built this way:
   the seasons. Production is `nfl-production.js`, rebuilt by hand with
   `node scripts/build-nfl-production.mjs <season>` (nflverse stats, CC-BY-4.0).
 
-**Gap** is market rank minus Mine rank among rostered players. **Trade check**
-totals Market and Mine for each side, under that side's outlook; picks count at
-market value. When one side has more pieces (2-for-1), its extra, smallest ones
-count only above 800, for the roster spot each takes; the plain sum is shown
-beside it. 800 was fitted on 39 uneven 2026 trades in the user's superflex
-leagues, using values from 2026-12-31: a rough check, not a model. Picks
-(next three drafts, after Sleeper's trades) carry market value only.
+**Outlook** (contending, neutral, rebuilding; set per team, kept in the browser)
+moves the blended Mine by up to 30%: rebuilding raises what is worth more later
+than now, contending the reverse. "Now" is FantasyCalc's single-season value
+(`redraftValue`); where it has none, age against a prime age (QB 29, RB 25, WR
+and TE 27) moves it up to 20%. Picks move the full 30%. **Gap** is Mine minus
+Market. **Trade check** totals Market and Mine for each side, under that side's
+outlook. When one side has more pieces (2-for-1), its extra, smallest ones count
+only above 800, for the roster spot each takes; the plain sum is shown beside it.
+800 was fitted on 39 uneven 2026 trades in the user's superflex leagues, using
+values from 2026-12-31: a rough check, not a model. Picks are the next three
+drafts, after Sleeper's trades.
 
 ## App shape
 
