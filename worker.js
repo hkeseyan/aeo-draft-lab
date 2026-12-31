@@ -2382,8 +2382,11 @@ async function dynastyBoard(kv, sleeperLeagueId) {
     await refreshMarket(store, [key], fetch, now);
     await kv.put(MARKET_KEY, JSON.stringify(store));
   }
-  return buildDynastyBoard({ league, rosters, users, traded, store, production: NFL_PRODUCTION });
+  const adjust = await kv.get(DYNASTY_ADJUST_KEY, { type: "json" }) || {};
+  return buildDynastyBoard({ league, rosters, users, traded, store, production: NFL_PRODUCTION, adjust });
 }
+// The user's own percentage adjustment per player, shared by every league.
+const DYNASTY_ADJUST_KEY = "dynasty:adjust";
 async function loadCoverageOverview(kv) {
   const covList = await kv.list({ prefix: "coverage:" });
   const entriesById = new Map();
@@ -3955,6 +3958,22 @@ var worker_default = {
         } catch (e) {
           return J({ error: "Sleeper import failed: " + e.message }, 502);
         }
+      }
+      if (path === "/api/dynasty/adjust") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "PUT") return J({ error: "method" }, 405);
+        let body;
+        try { body = await request.json(); } catch { return J({ error: "Invalid JSON body." }, 400); }
+        const id = String(body?.id || ""), pct = body?.pct;
+        if (!/^\d{1,12}$/.test(id) || !Number.isInteger(pct) || Math.abs(pct) > 50) {
+          return J({ error: "Need a player id and a whole percentage from -50 to 50." }, 400);
+        }
+        const adjust = await kv.get(DYNASTY_ADJUST_KEY, { type: "json" }) || {};
+        if (pct) adjust[id] = pct;
+        else delete adjust[id];
+        await kv.put(DYNASTY_ADJUST_KEY, JSON.stringify(adjust));
+        return J({ adjust });
       }
       if (path === "/api/dynasty/leagues" || path === "/api/dynasty/board") {
         const denied = requireAdmin();

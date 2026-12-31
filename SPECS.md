@@ -730,7 +730,7 @@ from Sleeper. Code: `dynasty-values.js`, `public/dynasty-ui.js`, routes
 `GET /api/dynasty/leagues` and `GET /api/dynasty/board?league=`. Background and
 open points: `docs/DYNASTY_VALUATION.md`.
 
-Each player has two separate numbers:
+Each player has two values, built this way:
 
 - **Market:** FantasyCalc's dynasty value for the league's QB format (1 or
   superflex), team count, PPR and TE premium (under 0.75 per catch = `te+`, else
@@ -739,19 +739,24 @@ Each player has two separate numbers:
   KV `market:dynasty:nfl`, with one dated copy a day. It does not reflect passing
   TD points. Only `GET /values/current` is called. Every page showing it carries
   a FantasyCalc credit link. KeepTradeCut is never pulled.
-- **Mine:** points per game over the last two seasons (latest counts double, at
-  least 6 games) under the league's scoring, moved along a simple position age
-  curve, minus the replacement starter for that league's lineups, times 15 games,
-  for each of the next three seasons. Each team's outlook (contending, neutral,
-  rebuilding; set on the page, kept in the browser) weights the three seasons.
-  Production is `nfl-production.js`, rebuilt by hand with
+- **Mine:** 70% Market, 30% the stats rank priced on Market's own curve, then the
+  user's adjustment (-50% to +50% per player, shared by all leagues, saved in KV
+  `dynasty:adjust` through `PUT /api/dynasty/adjust`). A player with under 6 games
+  is all Market. A player with no points above replacement can be lowered by the
+  stats, never raised.
+- **Stats rank:** players are ranked by projected points, from points per game over the last two seasons (latest counts
+  double) under the league's scoring, above a replacement halfway between the best
+  player no lineup needs and the best unowned ones, over seven seasons of 15
+  games. Only players up to 24 are projected to improve; decline starts after
+  QB 33, RB 25, WR 27, TE 28; games missed reduce the total. Each team's outlook
+  (contending, neutral, rebuilding; set on the page, kept in the browser) weights
+  the seasons. Production is `nfl-production.js`, rebuilt by hand with
   `node scripts/build-nfl-production.mjs <season>` (nflverse stats, CC-BY-4.0).
 
 **Gap** is market rank minus Mine rank among rostered players. **Trade check**
-totals Mine only, under each side's outlook; picks and unrated players are listed
-as left out. Market values are never totalled, because FantasyCalc's terms bar a
-substitute for its trade calculator. Picks (next three drafts, after Sleeper's
-trades) carry market value only.
+totals Market and Mine for each side, under that side's outlook; picks count at
+market value. They are plain sums with no package (2-for-1) adjustment. Picks
+(next three drafts, after Sleeper's trades) carry market value only.
 
 ## App shape
 

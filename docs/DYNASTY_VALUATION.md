@@ -102,11 +102,12 @@ search.
 - **C. Both, side by side (chosen):** Market and Mine stay separate, as Market $
   and Target $ do in auction leagues. The gap is the trade signal.
 
-Built: Market with its credit line, Mine, and a first trade check (it totals Mine
-only). The screen reads each league's type and scoring live from Sleeper, so the
-saved `redraft` setting does not affect it.
+Built: Market with its credit line, Mine, and a first trade check (it totals both). The
+screen reads each league's type and scoring live from Sleeper, so the saved
+`redraft` setting does not affect it. Mine now starts from the market (`SPECS.md`
+→ "Dynasty values").
 
-Not built: picks in Mine, a package adjustment for 2-for-1 trades, the
+Not built: stats-based values for picks, a package adjustment for 2-for-1 trades, the
 KeepTradeCut hand copy, cuts and rookie-draft views, basketball and contracts.
 
 ## Replicating KeepTradeCut
@@ -133,9 +134,10 @@ copy does not avoid that. If used anyway, keep it in private storage, never in
 this repository or on a public page. Working out its adjustment from its
 calculator's outputs falls under the same terms.
 
-**FantasyCalc limit.** Showing its value next to our own, with credit, fits its
-terms. A trade calculator of our own that runs on its numbers would not: ask
-first (fantasycalcff@gmail.com).
+**FantasyCalc limit.** Its terms bar using its data or derivatives to make a
+substitute for its trade calculator. The user decided on 2026-12-31 that this
+private tool is not recreating the site, so the trade check totals Market and
+Mine. Revisit that if the tool is ever opened to other people.
 
 ## Later: model how others value players
 

@@ -363,9 +363,10 @@
         <div class="row" style="margin-bottom:8px">
           <label class="small">Show <select id="dynastyScope"></select></label>
           <label class="small">Position <select id="dynastyPos"><option value="all">All</option><option>QB</option><option>RB</option><option>WR</option><option>TE</option></select></label>
-          <label class="small">Sort <select id="dynastySort"><option value="market">Market</option><option value="mine">Mine</option><option value="high">We like more than market</option><option value="low">Market likes more than we do</option></select></label>
+          <label class="small">Sort <select id="dynastySort"><option value="market">Market</option><option value="mine">Mine</option><option value="high">Mine higher than market</option><option value="low">Market higher than Mine</option></select></label>
         </div>
         <div id="dynastyPlayers" class="small" style="overflow-x:auto"></div>
+        <style>#dynastyPlayers th,#dynastyPlayers td{padding:4px 3px}</style>
         <h2 style="margin-top:14px">Picks</h2>
         <div id="dynastyPicks" class="small"></div>
       </div>

@@ -1,6 +1,6 @@
-// Football dynasty values (see docs/DYNASTY_VALUATION.md). Two numbers, never
-// merged: Market is FantasyCalc's trade-based value for the league's settings;
-// Mine is our own, scored from real production with the league's scoring.
+// Football dynasty values (see docs/DYNASTY_VALUATION.md). Market is FantasyCalc's
+// trade-based value for the league's settings. Mine starts from Market and moves
+// with our stats model, scored from real production with the league's scoring.
 // Pure except refreshMarket(), which takes its fetch as an argument.
 
 export const MARKET_KEY = 'market:dynasty:nfl';
@@ -115,6 +115,20 @@ export function blendedRate(player, latest, scoring) {
   return games >= MIN_GAMES ? points / weighted : null;
 }
 
+// Share of games the player has been available for, latest season counting
+// double, pulled halfway to a typical 85%. A latest season with no games counts
+// as missed; a missing earlier season is left out, since it may predate him.
+export function availability(player, latest, latestGames) {
+  let played = 0, possible = 0;
+  for (const [year, weight, games] of [[latest, 2, latestGames], [latest - 1, 1, 17]]) {
+    const row = player.seasons[year];
+    if (!row && year !== latest) continue;
+    played += weight * Math.min(row?.[0] || 0, games);
+    possible += weight * games;
+  }
+  return (played / possible + 0.85) / 2;
+}
+
 const FLEX_SLOTS = [
   ['REC_FLEX', ['WR', 'TE']], ['WRRB_FLEX', ['RB', 'WR']],
   ['FLEX', ['RB', 'WR', 'TE']], ['SUPER_FLEX', ['QB', 'RB', 'WR', 'TE']],
@@ -135,14 +149,35 @@ export function replacementLevels(pool, rosterPositions, teams) {
   return Object.fromEntries(['QB', 'RB', 'WR', 'TE'].map((pos) => [pos, left.find((p) => p.pos === pos)?.ppg || 0]));
 }
 
-// Starting guesses, to be tuned against disagreements.
+// Halfway between the best player no lineup needs and what is actually unowned
+// (the average of the three best), so scarce positions are not flattered by a
+// replacement nobody could pick up.
+export function blendedReplacement(pool, rosterPositions, teams, rostered) {
+  const lineup = replacementLevels(pool, rosterPositions, teams);
+  return Object.fromEntries(Object.entries(lineup).map(([pos, level]) => {
+    const free = pool.filter((p) => p.pos === pos && p.current && !rostered.has(p.id))
+      .map((p) => p.ppg).sort((a, b) => b - a).slice(0, 3);
+    return [pos, free.length ? (level + free.reduce((a, b) => a + b, 0) / free.length) / 2 : level];
+  }));
+}
+
+// Starting guesses, to be tuned against disagreements. Keeper advice reads
+// AGE_CURVE too, so dynasty-only changes go in DYNASTY_CURVE.
 export const AGE_CURVE = {
   QB: { peak: 30, rise: 0.05, fall: 0.05 }, RB: { peak: 25, rise: 0.06, fall: 0.15 },
   WR: { peak: 27, rise: 0.08, fall: 0.09 }, TE: { peak: 28, rise: 0.08, fall: 0.08 },
 };
+// Quarterbacks last longer over seven seasons. Only players up to
+// RISE_THROUGH_AGE are projected to improve; an established player is held flat
+// until the position's peak age, then declines.
+const DYNASTY_CURVE = { ...AGE_CURVE, QB: { peak: 33, rise: 0.03, fall: 0.07 } };
+const RISE_THROUGH_AGE = 24;
 export const SEASON_GAMES = 15;
+export const PROJECTION_YEARS = 7;
+const discount = (rate) => Array.from({ length: PROJECTION_YEARS }, (_, i) => rate ** i);
 export const DIRECTION_WEIGHTS = {
-  contending: [1, 0.55, 0.3], neutral: [1, 0.8, 0.65], rebuilding: [0.65, 0.85, 1],
+  contending: discount(0.6), neutral: discount(0.82),
+  rebuilding: discount(0.95).map((w, i) => w * ([0.7, 0.9][i] ?? 1)),
 };
 
 function ageAt(born, year) {
@@ -150,14 +185,44 @@ function ageAt(born, year) {
   return Number.isFinite(t) ? Math.floor((Date.UTC(year, 8, 1) - t) / (365.25 * 86400000)) : null;
 }
 
-// Points above replacement in each of the next three seasons, undiscounted.
-export function projectYears(ppg, pos, age, replacement) {
-  const curve = AGE_CURVE[pos];
+// Points above replacement in each coming season, undiscounted.
+export function projectYears(ppg, pos, age, replacement, available = 1) {
+  const curve = DYNASTY_CURVE[pos];
   let rate = ppg;
-  return [1, 2, 3].map((k) => {
-    if (curve && age != null) rate *= age + k <= curve.peak ? 1 + curve.rise : 1 - curve.fall;
-    return Math.round(Math.max(0, rate - replacement) * SEASON_GAMES);
+  return Array.from({ length: PROJECTION_YEARS }, (_, i) => {
+    if (curve && age != null) {
+      const then = age + i + 1;
+      if (then > curve.peak) rate *= 1 - curve.fall;
+      else if (then <= RISE_THROUGH_AGE) rate *= 1 + curve.rise;
+    }
+    return Math.max(0, rate - replacement) * SEASON_GAMES * available;
   });
+}
+
+// How much of Mine is the market; the rest is the stats rank priced on the
+// market's own curve, so both halves are on one scale.
+export const MARKET_SHARE = 0.7;
+
+export function blendMine(players) {
+  const list = Object.values(players);
+  for (const p of list) p.mine = p.market == null ? null : {};
+  for (const direction of Object.keys(DIRECTION_WEIGHTS)) {
+    const rated = list.filter((p) => p.market != null && p.stats);
+    const curve = rated.map((p) => p.market).sort((a, b) => b - a);
+    const points = rated.map((p) => p.stats[direction]).sort((a, b) => b - a);
+    const scoring = points.filter((v) => v > 0).length;
+    for (const p of list) {
+      if (p.market == null) continue;
+      let stats = p.market; // too few games: the market is all there is
+      if (p.stats) {
+        const own = p.stats[direction];
+        // All players at zero tie, so production can lower them but never lift.
+        stats = own > 0 ? curve[points.indexOf(own)] : Math.min(p.market, curve[scoring] ?? p.market);
+      }
+      p.mine[direction] = Math.round(MARKET_SHARE * p.market + (1 - MARKET_SHARE) * stats);
+    }
+  }
+  return players;
 }
 
 const ORDINAL = { 1: '1st', 2: '2nd', 3: '3rd', 4: '4th', 5: '5th' };
@@ -179,7 +244,7 @@ export function ownedPicks(league, rosters, traded = []) {
   return picks;
 }
 
-export function buildDynastyBoard({ league, rosters, users, traded, store, production }) {
+export function buildDynastyBoard({ league, rosters, users, traded, store, production, adjust = {} }) {
   const scoring = league.scoring_settings || {};
   const settings = settingsFromSleeper(league);
   const key = marketKey(settings);
@@ -192,8 +257,9 @@ export function buildDynastyBoard({ league, rosters, users, traded, store, produ
   }
   // Retired players would still hold a starting spot in the replacement pool.
   const pool = [...rates].filter(([id]) => production.players[id].seasons[production.season] || values[id])
-    .map(([id, ppg]) => ({ pos: production.players[id].pos, ppg }));
-  const replacement = replacementLevels(pool, league.roster_positions || [], Number(league.total_rosters) || rosters.length);
+    .map(([id, ppg]) => ({ id, pos: production.players[id].pos, ppg, current: (production.players[id].seasons[production.season]?.[0] || 0) >= MIN_GAMES }));
+  const rostered = new Set(rosters.flatMap((r) => r.players || []));
+  const replacement = blendedReplacement(pool, league.roster_positions || [], Number(league.total_rosters) || rosters.length, rostered);
 
   const userName = new Map((users || []).map((u) => [u.user_id, u.metadata?.team_name || u.display_name]));
   const players = {};
@@ -208,11 +274,14 @@ export function buildDynastyBoard({ league, rosters, users, traded, store, produ
       const pos = produced?.pos || listed[1];
       const age = ageAt(produced?.born, production.season) ?? (listed?.[2] != null ? Math.floor(listed[2]) : null);
       const ppg = rates.get(id);
+      const years = ppg == null ? null
+        : projectYears(ppg, pos, age, replacement[pos] ?? 0, availability(produced, production.season, production.maxGames));
       players[id] = {
         name: produced?.name || listed[0], pos, age,
         market: values[id]?.[0] ?? null, trend: values[id]?.[1] ?? null,
         ppg: ppg == null ? null : Math.round(ppg * 10) / 10,
-        years: ppg == null ? null : projectYears(ppg, pos, age, replacement[pos] ?? 0),
+        stats: years && Object.fromEntries(Object.entries(DIRECTION_WEIGHTS)
+          .map(([direction, weights]) => [direction, Math.round(years.reduce((sum, v, i) => sum + v * weights[i], 0))])),
       };
       ids.push(id);
     }
@@ -227,13 +296,15 @@ export function buildDynastyBoard({ league, rosters, users, traded, store, produ
     };
   });
 
+  blendMine(players);
   return {
     league: { name: league.name, season: league.season, dynasty: league.settings?.type === 2, settings,
       passTd: Number(scoring.pass_td) || 0, tePremium: Number(scoring.bonus_rec_te) || 0 },
     market: { ...MARKET_CREDIT, key, fetchedAt: store?.combos?.[key]?.fetchedAt || null, error: store?.combos?.[key]?.error || '' },
     production: { season: production.season, maxGames: production.maxGames, builtAt: production.builtAt },
     uncounted: uncountedScoring(scoring),
-    weights: DIRECTION_WEIGHTS,
+    marketShare: MARKET_SHARE,
+    adjust,
     teams,
     players,
     unmatched,
