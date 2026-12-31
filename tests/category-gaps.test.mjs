@@ -77,4 +77,35 @@ assert.equal(onlyGap.gapToAhead,null);assert.equal(onlyGap.cushionToBehind,null)
 // An unknown team id is an honest null, not a crash or a silent first-team fallback.
 assert.equal(G.categoryGaps(standings,cats,'nope'),null);
 
-console.log('Category gaps: ahead/behind/tie handling, lower-better direction, real tie-aware point math, first/last-place edges, and sparse-data safety passed.');
+// Scale normalization across mixed units (ratio FG%/FT% vs counting stats):
+// Leading FT% by 3.4% (.852 vs .818, >1.5 SD) is a SAFE cushion and must NOT
+// outrank a razor-thin 18-rebound or 8-steal cushion in mostAtRisk(), and small
+// FG% gaps (0.0046) keep 4-decimal precision instead of rounding to 0.
+const mixedCats=[
+  {key:'FG%',ratio:{numerator:'fgm',denominator:'fga'}},
+  {key:'FT%',ratio:{numerator:'ftm',denominator:'fta'}},
+  {key:'PTS'},
+  {key:'REB'},
+  {key:'STL'},
+];
+const mixedTeams=[
+  team('Me',true,{ 'FG%':0.4745,'FT%':0.8522,PTS:6583,REB:2113,STL:391 }),
+  team('T2',false,{'FG%':0.4791,'FT%':0.8179,PTS:7257,REB:2153,STL:398 }),
+  team('T3',false,{'FG%':0.4654,'FT%':0.8050,PTS:6521,REB:2095,STL:383 }),
+  team('T4',false,{'FG%':0.4580,'FT%':0.7900,PTS:5900,REB:1850,STL:330 }),
+  team('T5',false,{'FG%':0.4890,'FT%':0.8120,PTS:6900,REB:2350,STL:440 }),
+  team('T6',false,{'FG%':0.4710,'FT%':0.7980,PTS:6100,REB:1950,STL:355 }),
+];
+const mixedStandings=R.standings(mixedTeams,mixedCats);
+const mixedRes=G.categoryGaps(mixedStandings,mixedCats,'Me');
+const mixedByKey=Object.fromEntries(mixedRes.gaps.map(g=>[g.key,g]));
+assert.equal(mixedByKey['FG%'].gapToAhead,0.0046,'ratio gap preserves 4-decimal precision');
+assert.ok(mixedByKey['FT%'].normalizedCushionToBehind>1.2,'3.4% FT% lead is >1.2 SD safe cushion');
+assert.ok(mixedByKey.REB.normalizedCushionToBehind<0.2,'18-rebound cushion is tiny in SD units');
+const mixedRisk=G.mostAtRisk(mixedRes,3).map(g=>g.key);
+assert.ok(mixedRisk.includes('REB'),'18-rebound cushion ranks among mostAtRisk');
+assert.ok(mixedRisk.includes('PTS'),'62-point cushion ranks among mostAtRisk');
+assert.ok(mixedRisk.includes('STL'),'8-steal cushion ranks among mostAtRisk');
+assert.ok(!mixedRisk.includes('FT%'),'dominant 3.4% FT% lead is NOT misclassified as mostAtRisk');
+
+console.log('Category gaps: ahead/behind/tie handling, lower-better direction, real tie-aware point math, scale normalization across ratio vs counting stats, first/last-place edges, and sparse-data safety passed.');

@@ -181,7 +181,9 @@ function makeDateList(startIso, count, stepDays = 2) {
   assert.equal(worthiness.sport, 'nba');
   assert.equal(worthiness.capSummary.capPressure, 'tight', `expected tight cap, got ${JSON.stringify(worthiness.capSummary)}`);
   assert.ok(worthiness.capSummary.capFillRatio >= 0.95);
-  assert.ok(worthiness.contestedCategories.some((c) => c.key === 'FG%' && c.weight === 2), 'FG% sandwich should carry weight 2');
+  assert.ok(worthiness.contestedCategories.some((c) => c.key === 'FG%' && c.opportunity), 'FG% should be a top closest opportunity');
+  assert.ok(worthiness.contestedCategories.some((c) => c.key === 'TO' && c.atRisk), '1-turnover cushion should be in mostAtRisk');
+  assert.ok(worthiness.contestedCategories.some((c) => c.key === 'REB' && c.atRisk), '1-rebound cushion should be in mostAtRisk');
 
   const murray = worthiness.evaluationsByKey['478.p.11'];
   assert.ok(murray, 'Dejounte Murray evaluation present');
