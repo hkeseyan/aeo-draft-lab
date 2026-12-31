@@ -50,8 +50,8 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
 
 ## Next steps
 
-1. **Use keeper costs in trade and waiver decisions** (requested 2026-12-30, not
-   built).
+1. **Use keeper costs in trade and waiver decisions** (requested 2026-12-30;
+   labels built, not yet merged).
    - Done: the rules are in `public/keeper-rules.js`; Trade Lab's pending offers
      and MCP `get_pending_trades` show each player's cost and eligibility
      (`yahoo-keeper-costs.js`). Not yet checked on real Yahoo data.
