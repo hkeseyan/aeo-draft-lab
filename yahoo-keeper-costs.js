@@ -3,6 +3,7 @@
 // say what each player costs to keep next season. Read only. Yahoo access is
 // passed in as `read(path)` returning parsed JSON.
 import './public/keeper-rules.js';
+import './public/next-season-prices.js';
 
 const Rules = globalThis.KeeperRules;
 const CACHE_MS = 24 * 60 * 60 * 1000;
@@ -123,6 +124,21 @@ export function auctionCurve(profile, basis, slots) {
 const PROJECTION_MS = 24 * 60 * 60 * 1000;
 // value(player{name, key, pos}) for this league, or null when it can't be had.
 export async function keeperValuer({ kv, profile, advice, ranks, teamRosters, now = Date.now() }) {
+  // A league with an early price estimate for next season is judged on that, so
+  // bids and verdicts agree with its Keep / Close / Drop call.
+  const table = Rules.priceTable(globalThis.NextSeasonPrices, profile?.id, new Date(now).toISOString().slice(0, 10));
+  if (table) {
+    const { season, asOf } = globalThis.NextSeasonPrices;
+    return { from: { source: `the ${season} price estimate, middle of each range`, date: asOf },
+      value: (name, keeper, pos) => {
+        if (!keeper?.canKeep) return 0;
+        const position = String(pos || '').split(/[ ,/]+/)[0].toUpperCase();
+        // The estimate covers skill players; kickers and defences go for the minimum.
+        if (['K', 'DEF', 'DST'].includes(position)) return (Number(profile.minBid) || 1) - keeper.cost;
+        const range = Rules.priceRange(table, name, position);
+        return range ? Math.round((range[0] + range[1]) / 2) - keeper.cost : null;
+      } };
+  }
   if (!ranks) return { why: 'No rest-of-season ranks are loaded. Paste them in Waiver Lab.' };
   if (!advice?.basis || !Object.keys(advice.basis.picks).length) return { why: 'Keeper costs are not available.' };
   const auction = profile.keeperCostType === 'dollar';
@@ -143,7 +159,8 @@ export async function keeperValuer({ kv, profile, advice, ranks, teamRosters, no
     await kv.put(key, JSON.stringify(saved));
   }
   const value = Rules.nextSeasonValue({ ...options, kept: saved.kept });
-  return { value: (name, keeper) => keeper?.canKeep ? value({ name, cost: keeper.cost }) : 0 };
+  return { from: { source: ranks.source, date: String(ranks.updatedAt || '').slice(0, 10) },
+    value: (name, keeper) => keeper?.canKeep ? value({ name, cost: keeper.cost }) : 0 };
 }
 
 // Moves waiver bids (and, where there are none, the order) by what each pickup
@@ -156,7 +173,7 @@ export function weighKeepers(report, profile, mine) {
   for (const p of report.recommendations || []) {
     // A missing rank may only be a name mismatch, so it never moves a bid.
     if (p.keeper?.value == null) {
-      if (p.keeper?.canKeep) p.reasons = [...(p.reasons || []), 'no rest-of-season rank: not weighed for keeper value'];
+      if (p.keeper?.canKeep) p.reasons = [...(p.reasons || []), 'no next-season value: not weighed for keeper value'];
       continue;
     }
     const after = [...mine.filter((m) => m.name !== p.suggestedDrop).map((m) => known(m.value)), known(p.keeper.value)];
@@ -192,7 +209,7 @@ export function labelWaiverReport(report, input, advice, valuer) {
     if (hits.length > 1 && pos) hits = hits.filter((p) => String(p.pos || '').toUpperCase() === String(pos).toUpperCase());
     const keys = new Set(hits.map((p) => p.provider_player_id || p.player_key));
     const keeper = keys.size === 1 ? advice.player({ key: [...keys][0], pos: hits[0].pos }) : null;
-    if (keeper && valuer?.value) keeper.value = valuer.value(name, keeper);
+    if (keeper && valuer?.value) keeper.value = valuer.value(name, keeper, hits[0].pos);
     return keeper;
   };
   const label = (list) => (list || []).forEach((p) => {

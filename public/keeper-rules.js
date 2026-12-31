@@ -116,5 +116,10 @@
     const change=Math.round(budget*BID_RULE.perPoint*(auction?gain/BID_RULE.dollarsPerPoint:gain));
     return Math.max(-cap,Math.min(cap,change));
   }
-  root.KeeperRules={LEAGUE_DEFAULTS,rulesFor,cost,yearsKept,outcome,nameKey,parseRanks,nextSeasonValue,best,projectKept,BID_RULE,bidChange};
+  // ---------- EARLY NEXT-SEASON PRICES ----------
+  // The price ranges built for some auction leagues
+  // (public/next-season-prices.js): that league's table, or null once expired.
+  const priceTable=(data,leagueId,today)=>data&&today<=data.expires?data.leagues[leagueId]||null:null;
+  const priceRange=(table,name,pos)=>table&&table[String(name||'').toLowerCase().replace(/\b(jr|sr|ii|iii|iv|v)\b\.?/g,'').replace(/[^a-z]/g,'')+'|'+pos]||null;
+  root.KeeperRules={priceTable,priceRange,LEAGUE_DEFAULTS,rulesFor,cost,yearsKept,outcome,nameKey,parseRanks,nextSeasonValue,best,projectKept,BID_RULE,bidChange};
 })(typeof globalThis==='object'?globalThis:this);

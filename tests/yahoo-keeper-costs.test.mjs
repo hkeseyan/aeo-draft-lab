@@ -126,7 +126,19 @@ try {
     advice: { basis: { picks: { 1: {} }, leagueKey: 'k' }, player: () => null }, teamRosters: async () => [] });
   assert.equal(valuer.value('Ranked 2', { canKeep: true, cost: 12 }), 18);
   assert.equal(valuer.value('Ranked 2', { canKeep: false }), 0);
-  assert.match((await keeperValuer({ ranks: null })).why, /rest-of-season/);
+  assert.match((await keeperValuer({ ranks: null, profile: {}, advice: {} })).why, /rest-of-season/);
+
+  // Fantastic and AEOK are judged on the early price estimate, without ranks.
+  const prices = globalThis.NextSeasonPrices;
+  globalThis.NextSeasonPrices = { season: 2027, asOf: '2026-12-31', expires: '2027-08-01', leagues: { 'aeok-auction': { 'gem|RB': [20, 31] } } };
+  try {
+    const at = Date.parse('2026-12-31'), priced = await keeperValuer({ ranks: null, profile: { id: 'aeok-auction' }, now: at });
+    assert.deepEqual(priced.from, { source: 'the 2027 price estimate, middle of each range', date: '2026-12-31' });
+    assert.deepEqual([['Gem', { canKeep: true, cost: 6 }, 'RB'], ['Gem', { canKeep: false }, 'RB'], ['Nobody', { canKeep: true, cost: 2 }, 'WR'], ['Seattle', { canKeep: true, cost: 2 }, 'DEF']]
+      .map(([name, keeper, pos]) => priced.value(name, keeper, pos)), [20, 0, null, -1]);
+    const lapsed = await keeperValuer({ ranks: null, profile: { id: 'aeok-auction' }, advice: {}, now: Date.parse('2027-08-02') });
+    assert.match(lapsed.why, /rest-of-season/);
+  } finally { globalThis.NextSeasonPrices = prices; }
 
   // A pickup that betters my kept three raises the bid; dropping a keeper lowers it.
   const bids = weighKeepers({ startingBudget: 100, remainingBudget: 80, claimOrderRule: 'bid_descending', recommendations: [
