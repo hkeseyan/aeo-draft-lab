@@ -348,44 +348,78 @@ struct AlertPreferencesView: View {
                                 }
                             }
 
-                            Button {
-                                Task {
-                                    if await appState.saveEmailConfig(
-                                        enabled: emailEnabled,
-                                        to: emailTo.trimmingCharacters(in: .whitespacesAndNewlines),
-                                        hourPt: emailHourPt,
-                                        cadence: emailCadence,
-                                        nightHourPt: emailNightHourPt
-                                    ) {
-                                        savedBanner = emailEnabled
-                                            ? (emailCadence == "morning_and_night" ? "Morning & nightly email briefing saved." : "Morning email briefing saved.")
-                                            : "Temporary email briefing turned off."
-                                        Task {
-                                            try? await Task.sleep(for: .seconds(2.5))
-                                            savedBanner = nil
+                            HStack(spacing: 10) {
+                                Button {
+                                    Task {
+                                        if await appState.saveEmailConfig(
+                                            enabled: emailEnabled,
+                                            to: emailTo.trimmingCharacters(in: .whitespacesAndNewlines),
+                                            hourPt: emailHourPt,
+                                            cadence: emailCadence,
+                                            nightHourPt: emailNightHourPt
+                                        ) {
+                                            DLHaptics.success()
+                                            savedBanner = emailEnabled
+                                                ? (emailCadence == "morning_and_night" ? "Morning & nightly email briefing saved." : "Morning email briefing saved.")
+                                                : "Temporary email briefing turned off."
+                                            Task {
+                                                try? await Task.sleep(for: .seconds(2.5))
+                                                savedBanner = nil
+                                            }
                                         }
                                     }
+                                } label: {
+                                    Text("Save Email Setting")
+                                        .font(.caption.weight(.semibold))
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 7)
+                                        .background(RoundedRectangle(cornerRadius: 8).fill(DLTheme.surfaceElevated))
+                                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(DLTheme.border, lineWidth: 1))
+                                        .foregroundStyle(DLTheme.accent)
                                 }
-                            } label: {
-                                Text("Save Email Setting")
-                                    .font(.caption.weight(.semibold))
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 7)
-                                    .background(RoundedRectangle(cornerRadius: 8).fill(DLTheme.surfaceElevated))
-                                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(DLTheme.border, lineWidth: 1))
-                                    .foregroundStyle(DLTheme.accent)
+                                .disabled(appState.isLoadingPush)
+
+                                Button {
+                                    Task {
+                                        let trimmed = emailTo.trimmingCharacters(in: .whitespacesAndNewlines)
+                                        let res = await appState.sendBriefingEmailNow(to: trimmed.isEmpty ? nil : trimmed)
+                                        if res.ok {
+                                            DLHaptics.success()
+                                            savedBanner = res.message
+                                            Task {
+                                                try? await Task.sleep(for: .seconds(3.0))
+                                                savedBanner = nil
+                                            }
+                                        } else {
+                                            DLHaptics.warning()
+                                            if appState.pushError == nil {
+                                                appState.pushError = res.message
+                                            }
+                                        }
+                                    }
+                                } label: {
+                                    Label("Send Now", systemImage: "paperplane.fill")
+                                        .font(.caption.weight(.semibold))
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 7)
+                                        .background(RoundedRectangle(cornerRadius: 8).fill(DLTheme.accent.opacity(0.18)))
+                                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(DLTheme.accent.opacity(0.5), lineWidth: 1))
+                                        .foregroundStyle(DLTheme.accent)
+                                }
+                                .disabled(appState.isLoadingPush)
                             }
-                            .disabled(appState.isLoadingPush)
                         }
                         .padding(.top, 8)
                     } label: {
                         HStack {
-                            Label("Temporary Morning Email", systemImage: "envelope.fill")
+                            Label("Temporary Briefing Email", systemImage: "envelope.fill")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(DLTheme.ink)
                             Spacer()
                             MetaTagPill(
-                                text: appState.emailConfig.enabled ? "On" : "Off",
+                                text: appState.emailConfig.enabled
+                                    ? (appState.emailConfig.cadence == "morning_and_night" ? "2× Daily" : "Morning")
+                                    : "Off",
                                 tint: appState.emailConfig.enabled ? DLTheme.warning : DLTheme.muted
                             )
                         }

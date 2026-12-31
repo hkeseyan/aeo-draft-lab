@@ -61,7 +61,7 @@ struct LeaguesView: View {
                                             }
                                             Text(
                                                 appState.isBatchCheckingFlagged
-                                                    ? "Checking…"
+                                                    ? (appState.batchCheckProgress ?? "Checking…")
                                                     : "Re-check Flagged (\(appState.flaggedLeagueIds.count))"
                                             )
                                             .font(.caption2.weight(.semibold))
@@ -89,6 +89,8 @@ struct LeaguesView: View {
                                     Button("Clear Filters") {
                                         appState.statusFilter = nil
                                         appState.sportFilter = "all"
+                                        appState.platformFilter = "all"
+                                        appState.hideArchivedLeagues = false
                                     }
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(DLTheme.accent)
@@ -178,6 +180,53 @@ struct LeaguesView: View {
                             .background(Capsule().fill(selected ? DLTheme.accent : DLTheme.surface))
                             .overlay(Capsule().strokeBorder(selected ? DLTheme.accent : DLTheme.border, lineWidth: 1))
                             .foregroundStyle(selected ? .white : DLTheme.muted)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if appState.availablePlatforms.count > 1 {
+                    Divider()
+                        .frame(height: 18)
+                        .overlay(DLTheme.border)
+
+                    ForEach(appState.availablePlatforms, id: \.self) { plat in
+                        let selected = appState.platformFilter == plat
+                        Button {
+                            DLHaptics.selection()
+                            appState.platformFilter = selected ? "all" : plat
+                        } label: {
+                            Text(plat.capitalized)
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(Capsule().fill(selected ? DLTheme.accent : DLTheme.surface))
+                                .overlay(Capsule().strokeBorder(selected ? DLTheme.accent : DLTheme.border, lineWidth: 1))
+                                .foregroundStyle(selected ? .white : DLTheme.muted)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                if appState.hasArchivedLeagues {
+                    Divider()
+                        .frame(height: 18)
+                        .overlay(DLTheme.border)
+
+                    Button {
+                        DLHaptics.selection()
+                        appState.hideArchivedLeagues.toggle()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: appState.hideArchivedLeagues ? "eye.slash.fill" : "archivebox")
+                                .font(.caption2)
+                            Text(appState.hideArchivedLeagues ? "Archived Hidden" : "Hide Archived")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(Capsule().fill(appState.hideArchivedLeagues ? DLTheme.accent.opacity(0.22) : DLTheme.surface))
+                        .overlay(Capsule().strokeBorder(appState.hideArchivedLeagues ? DLTheme.accent : DLTheme.border, lineWidth: 1))
+                        .foregroundStyle(appState.hideArchivedLeagues ? DLTheme.accent : DLTheme.muted)
                     }
                     .buttonStyle(.plain)
                 }

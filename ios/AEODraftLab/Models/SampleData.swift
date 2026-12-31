@@ -234,6 +234,42 @@ enum SampleData {
             lineupHorizonChecked: LineupHorizon(days: 1, dates: ["2026-12-30"], complete: true),
             checkedAt: nowMs
         ),
+        CoverageLeagueEntry(
+            leagueId: "fantrax-classic-nhl",
+            leagueName: "TRAX50 Classic NHL 76",
+            platform: "fantrax",
+            sport: "nhl",
+            format: "Points / Weekly",
+            pilot: false,
+            status: .partial,
+            lastSuccessfulReadAt: twelveMinAgoMs,
+            lineupHorizonChecked: LineupHorizon(days: 7, dates: ["2026-12-29"], complete: true),
+            locks: CoverageLocksSummary(
+                lineupPeriod: "weekly",
+                nextLockLabel: "Weekly — locks Mon before first game (PT)"
+            ),
+            uncertainty: ["Fantrax transactions and FA wire are not scanned; weekly pre-lock audit active."],
+            weeklyGames: [
+                WeeklyStarterGame(name: "Connor McDavid", slot: "F", team: "EDM", status: nil, gamesInWindow: 4),
+                WeeklyStarterGame(name: "Cale Makar", slot: "D", team: "COL", status: nil, gamesInWindow: 3),
+                WeeklyStarterGame(name: "Matthew Tkachuk", slot: "F", team: "FLA", status: "Q", gamesInWindow: 2),
+                WeeklyStarterGame(name: "Jake Oettinger", slot: "G", team: "DAL", status: nil, gamesInWindow: 0),
+            ],
+            checkedAt: nowMs
+        ),
+        CoverageLeagueEntry(
+            leagueId: "guillotine-archived-2026",
+            leagueName: "Off With Their Heads",
+            platform: "yahoo",
+            sport: "nfl",
+            format: "Guillotine / FAAB",
+            pilot: false,
+            archiveOnly: true,
+            monitoringMode: "archive_only",
+            status: .verifiedSafe,
+            lastSuccessfulReadAt: twelveMinAgoMs,
+            checkedAt: nowMs
+        ),
     ]
 
     static var coverageSummary: CoverageSummaryResponse {
@@ -241,7 +277,7 @@ enum SampleData {
             generatedAt: nowMs,
             total: coverageLeagues.count,
             pilotCount: coverageLeagues.filter(\.pilot).count,
-            counts: CoverageCounts(verifiedSafe: 3, actionRequired: 2, partial: 1, unverified: 0, error: 0),
+            counts: CoverageCounts(verifiedSafe: 4, actionRequired: 2, partial: 2, unverified: 0, error: 0),
             actionRequiredLeagues: ["yahoo-exhibit-10", "fantastic-auction"],
             errorLeagues: [],
             leagues: coverageLeagues
@@ -566,6 +602,14 @@ enum SampleData {
                 RosterPlayerRow(playerKey: "p5", name: "Jauan Jennings", pos: "WR", team: "SF", rosterSlot: "BN"),
                 RosterPlayerRow(playerKey: "p6", name: "Rashee Rice", pos: "WR", team: "KC", rosterSlot: "IR", injuryStatus: "IR"),
             ]
+        case "fantrax-classic-nhl":
+            return [
+                RosterPlayerRow(playerKey: "n1", name: "Connor McDavid", pos: "C", team: "EDM", rosterSlot: "F"),
+                RosterPlayerRow(playerKey: "n2", name: "Matthew Tkachuk", pos: "LW/RW", team: "FLA", rosterSlot: "F", injuryStatus: "Q"),
+                RosterPlayerRow(playerKey: "n3", name: "Cale Makar", pos: "D", team: "COL", rosterSlot: "D"),
+                RosterPlayerRow(playerKey: "n4", name: "Jake Oettinger", pos: "G", team: "DAL", rosterSlot: "G"),
+                RosterPlayerRow(playerKey: "n5", name: "Logan Cooley", pos: "C", team: "UTA", rosterSlot: "BN"),
+            ]
         default:
             return [
                 RosterPlayerRow(playerKey: "b1", name: "Stephen Curry", pos: "PG", team: "GSW", rosterSlot: "PG", injuryStatus: "Q"),
@@ -576,6 +620,47 @@ enum SampleData {
                 RosterPlayerRow(playerKey: "b6", name: "Tari Eason", pos: "SF/PF", team: "HOU", rosterSlot: "IL+", injuryStatus: "O"),
             ]
         }
+    }
+
+    static func samplePortfolioExposure(for leagueId: String) -> PortfolioExposureResponse {
+        if leagueId == "fantastic-auction" || leagueId.contains("dynasty") || leagueId.contains("guillotine") {
+            return PortfolioExposureResponse(
+                denominator: 4,
+                counts: [
+                    "josh allen": 2,
+                    "saquon barkley": 1,
+                    "jauan jennings": 2,
+                ],
+                leagues: [
+                    .init(id: "aeok-auction", name: "AEOK Auction", rostered: 18),
+                    .init(id: "peak-d23-dynasty-25", name: "Peak D23 Dynasty", rostered: 26),
+                ]
+            )
+        }
+        if leagueId.contains("nhl") || leagueId.contains("3175") {
+            return PortfolioExposureResponse(
+                denominator: 2,
+                counts: [
+                    "connor mcdavid": 1,
+                    "logan cooley": 1,
+                ],
+                leagues: [
+                    .init(id: "yahoo-prize-cat-3175", name: "Yahoo Prize H2H-Cat 3175", rostered: 16),
+                ]
+            )
+        }
+        return PortfolioExposureResponse(
+            denominator: 3,
+            counts: [
+                "stephen curry": 2,
+                "jayson tatum": 1,
+                "tari eason": 2,
+            ],
+            leagues: [
+                .init(id: "game-of-zones-dynasty", name: "Game of Zones", rostered: 14),
+                .init(id: "yahoo-showtime-league", name: "Showtime League", rostered: 13),
+            ]
+        )
     }
 
     static func samplePendingTrades(for leagueId: String) -> PendingYahooTradesResponse {

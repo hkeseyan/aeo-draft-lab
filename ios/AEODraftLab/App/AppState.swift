@@ -50,8 +50,11 @@ final class AppState {
     var coverageError: String?
     var checkingLeagueIds: Set<String> = []
     var isBatchCheckingFlagged = false
+    var batchCheckProgress: String?
     var statusFilter: CoverageStatus?
     var sportFilter: String = "all"
+    var platformFilter: String = "all"
+    var hideArchivedLeagues: Bool = false
     var leagueSearchText: String = ""
 
     // MARK: - Opinions State
@@ -77,13 +80,27 @@ final class AppState {
         self.cache = cache
     }
 
+    var hasArchivedLeagues: Bool {
+        (coverageSummary?.leagues ?? []).contains(where: \.isArchiveOnly)
+    }
+
+    var availablePlatforms: [String] {
+        let seen = Set((coverageSummary?.leagues ?? []).map { $0.platform.lowercased() }.filter { !$0.isEmpty })
+        let preferred = ["yahoo", "sleeper", "fantrax"]
+        let ordered = preferred.filter { seen.contains($0) }
+        let extras = seen.subtracting(preferred).sorted()
+        return ordered + extras
+    }
+
     var sortedLeagues: [CoverageLeagueEntry] {
         let all = coverageSummary?.leagues ?? []
         let query = leagueSearchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return all
             .filter { entry in
+                if hideArchivedLeagues && entry.isArchiveOnly { return false }
                 if let statusFilter, entry.status != statusFilter { return false }
                 if sportFilter != "all" && entry.sport.lowercased() != sportFilter { return false }
+                if platformFilter != "all" && entry.platform.lowercased() != platformFilter { return false }
                 if !query.isEmpty {
                     let haystack = "\(entry.leagueName) \(entry.leagueId) \(entry.sport) \(entry.platform) \(entry.format)".lowercased()
                     if !haystack.contains(query) { return false }
@@ -233,10 +250,14 @@ final class AppState {
             return
         }
         isBatchCheckingFlagged = true
-        defer { isBatchCheckingFlagged = false }
+        defer {
+            isBatchCheckingFlagged = false
+            batchCheckProgress = nil
+        }
 
-        // Sequential to respect Yahoo/Sleeper rate limits and Worker CPU limits.
-        for id in targets {
+        // Sequential to respect Yahoo/Sleeper/Fantrax rate limits and Worker CPU limits.
+        for (idx, id) in targets.enumerated() {
+            batchCheckProgress = "Checking \(idx + 1)/\(targets.count)…"
             checkingLeagueIds.insert(id)
             _ = try? await api.runLeagueLiveCheck(leagueId: id)
             checkingLeagueIds.remove(id)
@@ -388,6 +409,25 @@ final class AppState {
         } catch {
             pushError = error.localizedDescription
             return false
+        }
+    }
+
+    func sendBriefingEmailNow(to: String? = nil) async -> (ok: Bool, message: String) {
+        if auth.isDemoMode {
+            return (true, "Sample Preview — no live email sent.")
+        }
+        isLoadingPush = true
+        pushError = nil
+        defer { isLoadingPush = false }
+        do {
+            let res = try await api.sendBriefingEmailNow(to: to)
+            if res.ok {
+                return (true, "Sent briefing email (\(res.actionCount ?? 0) action item(s)).")
+            }
+            return (false, res.reason ?? "Email send failed.")
+        } catch {
+            pushError = error.localizedDescription
+            return (false, error.localizedDescription)
         }
     }
 
@@ -545,6 +585,8 @@ final class AppState {
         selectedBriefingDate = "live"
         statusFilter = nil
         sportFilter = "all"
+        platformFilter = "all"
+        hideArchivedLeagues = false
         leagueSearchText = ""
     }
 }
