@@ -61,9 +61,22 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
    - **The bid rule is a first guess** (1% of budget per round, or per $2; cap
      10%). The user wants it tested against many examples and more data, then
      modelled. Change `BID_RULE` in `public/keeper-rules.js`.
-   - **Later: a separate future-year projection.** ROS rank says how good a
-     player is now, not next year (age, role, contracts, rookies). Fantastic
-     and AEOK have an early price estimate for it; the other leagues don't.
+   - **Proposed next, not built: multi-year keeper value** (the user wants a mix
+     of dynasty and ROS rankings, without free or endless keeping). Value = the
+     sum, over only the seasons the player can still be kept, of (what he would
+     be worth that season minus what he would cost then), never below zero since
+     he can be dropped, with later seasons counted less.
+     - Cost each season comes from the league rules: +$1 a year, or one round
+       earlier a year; AEO stops at 3 keeper seasons and at round 1.
+     - Worth: next season from ROS rank (Fantastic and AEOK: the 2027 price
+       estimate), the season after half ROS and half dynasty, the third from
+       dynasty rank. Three seasons at most, weighted 1, 0.6, 0.36.
+     - Those weights and the mix are guesses, to be tested on examples.
+       Contending or rebuilding would change them
+       (`docs/TRADE_ANALYSIS_IDEAS.md`).
+     - Dynasty rankings would be pasted like ROS ones (source terms:
+       `docs/DYNASTY_VALUATION.md`). `keeperBreakEvenBid` in
+       `public/index.html` already does a simpler version for auction targets.
    - To consider: have the model avoid suggesting a keeper-worthy player as the
      drop; today the bid only goes down for it.
    - Decided 2026-12-31: Fantastic and AEOK bids and trade verdicts use the

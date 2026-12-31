@@ -152,6 +152,7 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
 
 ## Entries
 
+- 🆕 2026-12-31 — **Keeper value should mix dynasty and rest-of-season rankings:** keep the multi-year view of dynasty rankings without assuming a player can be kept for free or forever. Proposed design in `docs/KEEPERS.md`; waiting on a go-ahead.
 - 🆕 2026-12-31 — **Later: the unbuilt trade-analysis ideas from PR #93** ("make sure we also capture the unfinished ideas"). Not being built now; written up with what each needs in `docs/TRADE_ANALYSIS_IDEAS.md`.
 - ✅ 2026-12-31 — **Tighten the Yahoo sign-in using the check from PR #93, then close that PR** ("Port fix then close"). Done: the Yahoo connection is saved only for a sign-in the signed-in admin started in the same browser.
 - 🔧 2026-12-31 — **Fantastic and AEOK: judge keeper value from the early 2027 price estimate** ("Use 2027 estimate"), not rest-of-season rank, so bids and trade verdicts agree with the Keep / Close / Drop call. Follow-up to the ROS-rank entry. **Built the same day**; not checked on real data.
