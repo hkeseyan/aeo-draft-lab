@@ -759,6 +759,15 @@
         <button class="btn ghost" id="faabSourceSync">Refresh now</button>
       </div>
       <div class="small muted" id="faabSourceStatus" style="margin-top:8px">No source refresh has run yet.</div>
+      <details id="rosRanksPanel" style="margin-top:12px"><summary><b>Rest-of-season rankings</b> <span class="small muted">· for keeper value</span></summary>
+        <p class="small muted">Paste a rest-of-season ranking, best first: a CSV with a player column, or one name per line. Keeper value, bids and trade verdicts use it in place of preseason ADP. Basketball uses the synced Hashtag table when nothing is pasted. Save it empty to remove it.</p>
+        <textarea id="rosRanksText" spellcheck="false" style="min-height:110px;font-family:monospace" aria-label="Rest-of-season rankings"></textarea>
+        <div class="row" style="margin-top:6px">
+          <label class="small"><input type="checkbox" id="rosRanksLeagueOnly"> this league only</label>
+          <button class="btn ghost" id="rosRanksSave">Save rankings</button>
+          <span class="small muted" id="rosRanksStatus"></span>
+        </div>
+      </details>
       <div id="hockeyYahooExportPanel" style="display:none;margin-top:12px">
         <h3 style="margin:0 0 6px">Yahoo NHL: verified live waiver snapshot</h3>
         <p class="small muted">For your Yahoo points/categories hockey leagues. Refreshes this league's Yahoo roster, available waiver/free-agent pool and official scoring/roster settings via the existing connection. Copy or download the result for a ChatGPT add/drop review. The JSON is private league data; it is not a public share link. The export does not place claims or verify remaining weekly adds.</p>
@@ -8088,6 +8097,7 @@ async function loadYahooPendingTrades(){
         '<p style="margin:8px 0 4px"><b>You receive:</b> '+names(o.receiving)+'</p>'+
         '<p style="margin:4px 0"><b>You send:</b> '+names(o.giving)+'</p>'+
         keeperTotals(d.keeper,o)+
+        keeperVerdictLine(d.keeper,o)+
         (o.note?'<p class="muted">Note: '+faabEsc(o.note)+'</p>':'')+caution+'</div>';
     }).join('');
   }catch(e){
@@ -8118,11 +8128,47 @@ function keeperTotals(info,o){
   const get=side(o.receiving),give=side(o.giving);
   return get&&give?'<p class="muted" style="margin:4px 0">To keep them all next season: '+faabEsc('receive '+get+' · send '+give)+'</p>':'';
 }
+// What an offer does to next season: the keeper value of the best players I
+// could keep, before and after it. Values come from rest-of-season ranks.
+function keeperVerdict(info,o,max){
+  if(!info?.roster||!o.complete||info.valueNote)return null;
+  const worth=p=>p.keeper?.canKeep?p.keeper.value:0;
+  const unknown=[...o.giving,...o.receiving].filter(p=>!p.keeper||worth(p)==null).map(p=>p.name);
+  if(unknown.length)return {unknown};
+  const best=list=>KeeperRules.best(list.map(p=>worth(p)||0),max);
+  const gone=new Set(o.giving.map(p=>p.key));
+  return {before:best(info.roster),after:best([...info.roster.filter(p=>!gone.has(p.key)),...o.receiving])};
+}
+function keeperVerdictLine(info,o){
+  const dollars=info?.costType==='dollar';
+  const v=keeperVerdict(info,o,info?.maxKeepers??LEAGUE.maxKeepers);
+  if(!v)return info?.valueNote?'<p class="muted" style="margin:4px 0">Next season: can’t judge. '+faabEsc(info.valueNote)+'</p>':'';
+  let text;
+  if(v.unknown)text='Next season: can’t judge, no rank for '+v.unknown.join(', ')+'.';
+  else{
+    const change=v.after-v.before, size=dollars?'$'+Math.abs(change):Math.abs(change)+' round'+(Math.abs(change)===1?'':'s');
+    text='Next season: '+(change>0?'better for you by '+size:change<0?'worse for you by '+size:'no change')+' of keeper value.';
+  }
+  const from=info.ros?'From '+info.ros.source+', '+new Date(info.ros.updatedAt).toLocaleDateString()+'; ':'';
+  return '<p style="margin:4px 0"><b>'+faabEsc(text)+'</b> <span class="muted">'+faabEsc(from+'this season’s games aren’t scored.')+'</span></p>';
+}
 async function copyYahooPendingTrades(){
   if(!YAHOO_PENDING_TRADES)return;
   const json=JSON.stringify(YAHOO_PENDING_TRADES,null,2);
   try{await navigator.clipboard.writeText(json);el('yahooTradeStatus').textContent='✓ Copied verified Yahoo proposals for analysis.';}
   catch(e){el('yahooTradeStatus').textContent='Clipboard unavailable; please use your browser clipboard permissions.';}
+}
+// Rest-of-season ranks behind keeper value. GET with no body, PUT with one.
+async function rosRanks(body){
+  const status=el('rosRanksStatus');if(!status)return;
+  const league=CURRENT_LEAGUE_ID;
+  try{
+    const r=await fetch('/api/ros-ranks?league='+encodeURIComponent(league),body?{method:'PUT',headers:{...tokenHdr(),'Content-Type':'application/json'},body:JSON.stringify(body)}:{headers:tokenHdr(),cache:'no-store'});
+    const d=await r.json();if(!r.ok)throw new Error(d.error||('HTTP '+r.status));
+    if(league!==CURRENT_LEAGUE_ID)return;
+    status.textContent=d.count?d.source+': '+d.count+' players for '+d.scope+', saved '+new Date(d.updatedAt).toLocaleDateString()+' ('+d.top.join(', ')+'…)':'Nothing loaded.';
+    if(body)el('rosRanksText').value='';
+  }catch(e){status.textContent='⚠ '+e.message;}
 }
 function faabCsvCell(v){const s=String(v==null?'':v);return /[",\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;}
 function faabRowsCsv(rows,headers){return headers.join(',')+'\n'+(rows||[]).map(r=>headers.map(h=>faabCsvCell(r[h])).join(',')).join('\n');}
@@ -8565,6 +8611,7 @@ async function loadInSeasonState(){
   WAIVER_TICKETS=[];renderWaiverTickets();
   try{const r=await fetch('/api/inseason/state?league='+encodeURIComponent(CURRENT_LEAGUE_ID),{headers:tokenHdr()});const d=await r.json();applyFaabState(r.ok?d:{});}catch(e){applyFaabState({});}
   loadFaabSources();
+  if(ME.admin)rosRanks();
   loadFaabCalibration();
   loadFaabHistory(true);
   loadWaiverTickets();
@@ -8897,6 +8944,7 @@ el('faabManualRun').onclick=()=>runFaab(false);
 el('faabSave').onclick=()=>saveFaabState().catch(e=>el('faabStatus').textContent='⚠ '+e.message);
 el('faabSourceSave').onclick=saveFaabSources;
 el('faabSourceSync').onclick=syncFaabSources;
+el('rosRanksSave').onclick=()=>rosRanks({text:el('rosRanksText').value,leagueOnly:el('rosRanksLeagueOnly').checked});
  el('hockeyYahooRefresh').onclick=refreshHockeyYahooExport;
  el('hockeyYahooCopy').onclick=copyHockeyYahooExport;
  el('hockeyYahooDownload').onclick=downloadHockeyYahooExport;

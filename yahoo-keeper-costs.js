@@ -90,16 +90,110 @@ export function playerKeeper(basis, profile, player) {
     label: canKeep ? `keep ${auction ? '$' : 'R'}${cost}` : `can't keep: ${why}` };
 }
 
+// ---------- Next-season value ----------
+export const rosRanksKey = (sport, leagueId) => `rosRanks:${sport}${leagueId ? ':' + leagueId : ''}`;
+
+// The league's own list, else the sport's; basketball falls back to the synced
+// Hashtag rest-of-season table, which is in Hashtag's order.
+export async function rosRanks(kv, profile, hashtagKey) {
+  const sport = profile.sport || 'nfl';
+  for (const [key, scope] of [[rosRanksKey(sport, profile.id), 'this league'], [rosRanksKey(sport), 'all ' + sport.toUpperCase() + ' leagues']]) {
+    const saved = await kv.get(key, { type: 'json' });
+    if (saved?.names?.length) return { names: saved.names, source: 'Pasted ranks', scope, updatedAt: saved.updatedAt };
+  }
+  const synced = sport === 'nba' && hashtagKey ? await kv.get(hashtagKey, { type: 'json' }) : null;
+  return synced?.rows?.length ? { names: synced.rows.map((r) => r.name), source: 'Hashtag rest-of-season', scope: 'all NBA leagues', updatedAt: synced.updatedAt } : null;
+}
+
+// What the n-th ranked player costs at auction: the profile's own player values,
+// else the prices paid in this league's last draft.
+export function auctionCurve(profile, basis, slots) {
+  const rows = String(profile.playersCsv || '').split('\n').map((l) => l.split(','));
+  const columns = (rows[0] || []).map((c) => c.trim());
+  const wanted = ['custom_value', 'fp_value', 'ds_value', 'rotowire_value'].map((c) => columns.indexOf(c)).filter((i) => i >= 0);
+  const valued = rows.slice(1).map((r) => {
+    const found = wanted.map((i) => Number(r[i])).filter((v) => v > 0);
+    return found.length ? found.reduce((a, b) => a + b, 0) / found.length : 0;
+  }).filter((v) => v > 0);
+  const paid = Object.values(basis?.picks || {}).map((p) => p.cost).filter((v) => v > 0);
+  const pick = valued.length >= slots / 2 ? valued : paid.length >= slots / 2 ? paid : null;
+  return pick && pick.map(Math.round).sort((a, b) => b - a);
+}
+
+const PROJECTION_MS = 24 * 60 * 60 * 1000;
+// value(player{name, key, pos}) for this league, or null when it can't be had.
+export async function keeperValuer({ kv, profile, advice, ranks, teamRosters, now = Date.now() }) {
+  if (!ranks) return { why: 'No rest-of-season ranks are loaded. Paste them in Waiver Lab.' };
+  if (!advice?.basis || !Object.keys(advice.basis.picks).length) return { why: 'Keeper costs are not available.' };
+  const auction = profile.keeperCostType === 'dollar';
+  const teams = Number(profile.teams) || 12, rounds = Number(profile.rounds || profile.rosterSize) || 16;
+  const curve = auction ? auctionCurve(profile, advice.basis, teams * rounds) : [];
+  if (!curve) return { why: 'No auction values to price players with.' };
+  const options = { names: ranks.names, teams, rounds, auction, curve, minBid: Number(profile.minBid) || 1 };
+  // Other teams' rosters take one Yahoo read each, so their likely keepers are
+  // worked out once a day, and again when new ranks are saved.
+  const key = `keeperProjection:${profile.id}`;
+  let saved = await kv.get(key, { type: 'json' });
+  if (!saved || saved.ranksAt !== ranks.updatedAt || saved.leagueKey !== advice.basis.leagueKey || now - saved.at >= PROJECTION_MS) {
+    const lists = (await teamRosters()).map((team) => team.players.map((p) => {
+      const keep = advice.player({ key: p.player_key, pos: p.pos });
+      return keep?.canKeep ? { name: p.name, cost: keep.cost } : null;
+    }).filter(Boolean));
+    saved = { at: now, ranksAt: ranks.updatedAt, leagueKey: advice.basis.leagueKey, kept: Rules.projectKept(lists, profile.maxKeepers, options) };
+    await kv.put(key, JSON.stringify(saved));
+  }
+  const value = Rules.nextSeasonValue({ ...options, kept: saved.kept });
+  return { value: (name, keeper) => keeper?.canKeep ? value({ name, cost: keeper.cost }) : 0 };
+}
+
+// Moves waiver bids (and, where there are none, the order) by what each pickup
+// does to the best players I could keep, net of the player dropped for him.
+export function weighKeepers(report, profile, mine) {
+  const auction = profile.keeperCostType === 'dollar';
+  const max = profile.maxKeepers;
+  const known = (v) => (v > 0 ? v : 0);
+  const before = Rules.best(mine.map((p) => known(p.value)), max);
+  for (const p of report.recommendations || []) {
+    // A missing rank may only be a name mismatch, so it never moves a bid.
+    if (p.keeper?.value == null) {
+      if (p.keeper?.canKeep) p.reasons = [...(p.reasons || []), 'no rest-of-season rank: not weighed for keeper value'];
+      continue;
+    }
+    const after = [...mine.filter((m) => m.name !== p.suggestedDrop).map((m) => known(m.value)), known(p.keeper.value)];
+    p.keeperGain = Rules.best(after, max) - before;
+    if (typeof p.recommendedBid !== 'number' || p.bidFixed || !p.keeperGain) continue;
+    const bid = Math.max(0, Math.min(report.remainingBudget, p.recommendedBid + Rules.bidChange(p.keeperGain, auction, report.startingBudget)));
+    if (bid === p.recommendedBid) continue;
+    p.reasons = [...(p.reasons || []), `keeper value ${p.keeperGain > 0 ? '+' : ''}${p.keeperGain}${auction ? ' dollars' : ' rounds'}: bid $${p.recommendedBid} to $${bid}`];
+    p.recommendedBid = bid;
+    p.stretchBid = Math.max(p.stretchBid || 0, bid);
+    if (bid > 0) p.claimAction = 'bid';
+    else if (p.claimAction === 'bid') p.claimAction = 'pass';
+  }
+  const gain = (p) => p.keeperGain || 0;
+  if (report.planner === 'schedule') {
+    // Keeper value reorders players within a group, never across groups.
+    const lanes = [...new Set(report.recommendations.map((p) => p.lane))];
+    report.recommendations.sort((a, b) => lanes.indexOf(a.lane) - lanes.indexOf(b.lane) || gain(b) - gain(a));
+  } else if (report.claimOrderRule === 'bid_descending') {
+    report.recommendations.sort((a, b) => b.recommendedBid - a.recommendedBid || gain(b) - gain(a));
+    report.recommendations.forEach((p, i) => { p.claimOrder = i + 1; });
+  }
+  return report;
+}
+
 // Waiver reports name players, so match each back to the synced row that carries
 // his Yahoo key. A pasted CSV has none, and two players sharing a name and
 // position are left unlabelled rather than guessed.
-export function labelWaiverReport(report, input, advice) {
+export function labelWaiverReport(report, input, advice, valuer) {
   const rows = [...(input.roster || []), ...(input.available || [])].filter((p) => playerId(p.provider_player_id || p.player_key));
   const find = (name, pos) => {
     let hits = rows.filter((p) => p.name === name);
     if (hits.length > 1 && pos) hits = hits.filter((p) => String(p.pos || '').toUpperCase() === String(pos).toUpperCase());
     const keys = new Set(hits.map((p) => p.provider_player_id || p.player_key));
-    return keys.size === 1 ? advice.player({ key: [...keys][0], pos: hits[0].pos }) : null;
+    const keeper = keys.size === 1 ? advice.player({ key: [...keys][0], pos: hits[0].pos }) : null;
+    if (keeper && valuer?.value) keeper.value = valuer.value(name, keeper);
+    return keeper;
   };
   const label = (list) => (list || []).forEach((p) => {
     p.keeper = find(p.name, p.pos);
@@ -108,6 +202,10 @@ export function labelWaiverReport(report, input, advice) {
   label(report.recommendations);
   label(report.rosterOpportunity);
   report.keeper = advice.summary;
+  if (valuer?.value) {
+    const mine = (input.roster || []).map((p) => ({ name: p.name, value: find(p.name, p.pos)?.value }));
+    weighKeepers(report, advice.profile, mine);
+  }
   return report;
 }
 
@@ -118,12 +216,13 @@ export async function keeperAdvice(options) {
   try {
     const basis = await keeperBasis(options);
     return {
+      basis, profile,
       summary: { costType: profile.keeperCostType === 'dollar' ? 'dollar' : 'round',
         maxKeepers: profile.maxKeepers ?? null, season: basis.season, notes: basis.notes },
       player: (p) => playerKeeper(basis, profile, p)
     };
   } catch (e) {
     // Keeper costs are extra context: never fail the advice over them.
-    return { summary: { notes: [`Keeper costs could not be read (${e.message}).`] }, player: () => null };
+    return { profile, summary: { notes: [`Keeper costs could not be read (${e.message}).`] }, player: () => null };
   }
 }

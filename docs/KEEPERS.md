@@ -51,24 +51,23 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
 
 ## Next steps
 
-1. **Use keeper costs in trade and waiver decisions** (requested 2026-12-30;
-   labels live once PR #187 merges).
-   - Done: the rules are in `public/keeper-rules.js`; Trade Lab's pending offers
-     and MCP `get_pending_trades` show each player's cost and eligibility
-     (`yahoo-keeper-costs.js`). Not yet checked on real Yahoo data.
-   - Done: Waiver Lab reports label pickups and drops the same way. Also not
-     checked on real data.
-   - Questions for the user, with the recommended answer:
-     1. Should keeper cost change bids, rankings or trade verdicts? Recommended:
-        not yet. Keep labels until next-season values exist (item 4).
-     2. Close PR #93? Recommended: yes. Its cost rules are covered; its market
-        value and projection analysis can be read from the branch later.
-   - [PR #93](https://github.com/hkeseyan/aeo-draft-lab/pull/93) is **open,
-     unmerged and conflicting with `main`**. It has server-side keeper costs and
-     trade analysis for the two NFL auction leagues (`yahoo-auction-draft.js`,
-     `yahoo-trade-analysis.js`, `docs/YAHOO_TRADE_ANALYSIS.md`, tests). Its cost
-     rules match the table above. Reuse the parts rather than merging the branch
-     as is, and don't write a third copy of the rules.
+1. **Keeper cost in trade and waiver decisions** (built 2026-12-31; `SPECS.md` →
+   "Next-season keeper value"). Rules and values are in `public/keeper-rules.js`,
+   the server side in `yahoo-keeper-costs.js`. Nothing is checked against real
+   Yahoo data.
+   - Waiting on the user: paste a football ROS ranking in Waiver Lab. Check that
+     the basketball Hashtag sync has run.
+   - **The bid rule is a first guess** (1% of budget per round, or per $2; cap
+     10%). The user wants it tested against many examples and more data, then
+     modelled. Change `BID_RULE` in `public/keeper-rules.js`.
+   - **Later: a separate future-year projection.** ROS rank says how good a
+     player is now, not next year (age, role, contracts, rookies). For auction
+     leagues this is the same gap as the `FEEDBACK.md` entry on estimating next
+     season's price.
+   - To consider: have the model avoid suggesting a keeper-worthy player as the
+     drop; today the bid only goes down for it.
+   - Question for the user: close PR #93? Recommended: yes. Its cost rules are
+     covered, and its analysis code stays readable on the branch.
 2. **League-specific lean for "Goes"**: built 2026-12-31 (`SPECS.md` → "League
    draft habit"). **Waiting on the user, once per league:** sign in, open the
    league, Draft → Teams & Keepers → **Read past drafts from Yahoo**. Until then

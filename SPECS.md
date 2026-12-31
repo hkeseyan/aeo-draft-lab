@@ -373,10 +373,34 @@ renewed league has not drafted) and any keeper history, cached a day in KV
 kept, or why he can't be kept; auction offers also total each side. Waiver Lab
 reports (and the scheduled FAAB email) label pickups, suggested drops and, for
 basketball, the roster table the same way, for synced Yahoo players only; only
-the admin's reports carry them, and bids and rankings ignore them. A player
+the admin's reports carry them. A player
 whose price is unknown gets no label, and a failed read adds a note without
 failing the offers. The labels are information only: they accept or reject
 nothing.
+
+**Next-season keeper value (2026-12-31).** Judged from rest-of-season (ROS)
+ranks, not preseason ADP. The ranks are pasted under In-season → Waiver Lab →
+League data sources (`GET/PUT /api/ros-ranks`, admin only; for one league or all
+leagues of that sport); basketball otherwise uses the synced Hashtag table. A
+player's value is the rounds saved (snake: cost round minus the round his rank
+would go, with other teams' likely keepers off the board and a keeper taken to
+use the middle of his round) or dollars saved (auction: the price of that rank
+on the profile's player values, else on the last draft's prices, minus cost;
+keeper inflation is not modelled). Without ranks nothing is valued, and there is
+no fall-back to preseason numbers.
+
+- **Trade offers:** each pending offer says whether the best players you could
+  keep, up to the league's limit, are worth more or less after it. This season
+  is not scored. It says it can't judge when a traded player has no rank or the
+  offer includes draft picks.
+- **FAAB bids (first pass, not fitted to data):** the suggested bid moves by 1%
+  of the season budget per round of keeper value gained (auction: per $2),
+  capped at 10% either way, net of the suggested drop, and claims are reordered
+  by the new bid. A pickup who would not crack your keepers adds nothing. A bid
+  or verdict set by hand, and a player with no rank, are left alone.
+- **Basketball waiver reports** have no suggested bid, so keeper value only
+  reorders players within their group.
+- The MCP trade result carries each player's value but not the verdict.
 
 **Yahoo NBA import (2026-10-17).** The Leagues tab's Yahoo card lists **NBA**
 leagues too; its sport dropdown starts on the active sport. An NBA league is
