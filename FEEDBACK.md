@@ -533,7 +533,7 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
   versioned-backup pattern as `/api/setup`/`/api/leagues`. Scoped per league
   like everything else. Hidden entirely in guest mode. First pass — no
   polish pass on what fields matter most yet, revisit if asked.*
-- 🆕 2026-08-25 — **Multiple people logging in with separate save files** —
+- ✅ 2026-08-25 — **Multiple people logging in with separate save files** —
   user's friend is now testing the app (via the guest link) and this came up
   as a "maybe later" idea: real multi-user accounts, each with their own
   save data, rather than one shared setup per league. Explicitly low
@@ -541,6 +541,7 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
   has none beyond the optional `AUTH_TOKEN` env var that gates the whole
   API, not per-user) — a bigger lift than guest mode's UI-only trick. Not
   started.
+  *Checked in the code, 2026-12-31: built. With Google sign-in, each user has their own setup and mocks.*
 - ✅ 2026-08-25 — **AEO-Keepers draft order was wrong: Edward/Aren slots
   swapped** — user's friend (testing via the guest link) caught that Edward
   should be slot 9 and Aren slot 8, not the reverse. Real keepers and pick
@@ -623,12 +624,13 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
   export, so every player comes back FA/NONE — set keepers on Teams &
   Keepers after saving, same limitation Sleeper import already has. New UI
   card on the Leagues tab, right below the Sleeper one.*
-- 🆕 2026-08-24 — **Live draft assistance synced to an external platform**
+- 🔧 2026-08-24 — **Live draft assistance synced to an external platform**
   (Yahoo/Sleeper/MFL) — during an actual draft happening on one of those
   sites, refresh in this app to pull the live picks so far and use it as a
   real-time companion (not just a one-time structure import). User
   explicitly deprioritized this ("can probably make do without it") —
   curious whether it's possible, not asking for it now.
+  *Checked in the code, 2026-12-31: built for Yahoo, Sleeper and Fantrax, not yet verified against a live draft (see the 2026-12-25 live draft sync entry). MFL has no live sync.*
 - 🆕 2026-08-24 — **ESPN / FanTracks import** — no current leagues on either
   platform; might join one in the next week or two. Explicitly deferred,
   lowest priority of the platform-import requests.
@@ -692,7 +694,7 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
   engine (trades, board, Strategy Lab) is built on those three functions, so
   it inherited linear support automatically. Selectable in the Leagues tab.*
 
-- 🆕 2026-08-24 — **Player headshots** — next to drafted picks, possibly in
+- ✅ 2026-08-24 — **Player headshots** — next to drafted picks, possibly in
   Best Available too, for faster visual scanning. User explicitly deferred
   this themselves, anticipating it's a bigger lift — correctly: our player
   list is name-keyed with no image source. Would likely need a name→image
@@ -703,6 +705,7 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
   to start with team colors plus initials, which need no license. Wikimedia
   photos are a later extra; how many players they cover was not checked. Key
   players by league and ID, not name, before adding any image.
+  *Checked in the code, 2026-12-31: built, loading photos directly from the Sleeper, NHL and NBA image hosts. The licensing concern in the note above still applies before the app is shared or sold.*
 
 - ✅ 2026-08-24 — **Incident: Sleeper import overwrote the AEO-Keepers league
   profile.** User was viewing AEO-Keepers in the Leagues tab, used "Import
@@ -750,12 +753,13 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
   reads `→<Owner Name>` instead of `→T4`. Not restructuring where traded
   picks physically appear on the board — that idea was already shelved by
   the user pending this fix, and this fix was enough.*
-- 🆕 2026-08-24 — **Can't see a rival's roster without scrolling, and can only
+- ✅ 2026-08-24 — **Can't see a rival's roster without scrolling, and can only
   see "my" roster** — wants a dropdown to pull up any owner's roster (not
   just mine), and wants the roster panel repositioned/prioritized ahead of
   "My picks & projected availability" so it's visible without scrolling —
   specifically so they can check the on-the-clock team's roster/needs while
   deciding a pick.
+  *Checked in the code, 2026-12-31: built. The Roster card has an owner dropdown (see "Roster panel rework").*
 - ✅ 2026-08-24 — **ADP/ECR data feels stale** — user has specific players in
   mind whose ADP should have dropped and ECR should have changed due to
   recent injuries, but the app doesn't reflect it. CLAUDE.md says a Cowork
@@ -819,11 +823,12 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
   User plans to hand-edit individual owner values for now and says that's
   fine; would only want tooling here if hand-editing across a whole league
   becomes too much work. Explicitly deferred, revisit if asked.
-- 🆕 2026-08-24 — **Rookie flag on players** — wants to see rookie status
+- ✅ 2026-08-24 — **Rookie flag on players** — wants to see rookie status
   alongside position, not just POS tags. No data source for this in the
   current CSV pipeline (`players-2026.csv` has no rookie/experience column)
   — would need sourcing (FantasyPros data often carries this) before this
   can be built, not just a UI change.
+  *Checked in the code, 2026-12-31: built. The pool has a `rookie` column and rookies show an RK chip.*
 
 - 🆕 2026-08-20 — **Planned: live walkthrough.** User offered to run a draft
   on-screen and talk through how they actually use the features. Worth doing
@@ -844,10 +849,11 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
   once that player is drafted (by anyone) and reappear automatically on
   undo, since it's a display filter over the live pool, not a one-time
   removal. Persists via /api/setup like keepers/trades/tendencies.*
-- 🆕 2026-08-20 — **Tiers** — group players into tiers with a visible break
+- ✅ 2026-08-20 — **Tiers** — group players into tiers with a visible break
   in the pool list, plus a "N left in this tier" counter that turns red as a
   tier empties. Currently `players-2026.csv` has a `tier` column that the app
   parses but never displays.
+  *Checked in the code, 2026-12-31: built. Best Available breaks into tiers with an "N left" count, red at 3 or fewer.*
 - ✅ 2026-08-20 — **Smarter rival pick logic** — today rivals pick randomly
   within an ADP noise window. Draft Wizard weighs roster needs + positional
   scarcity per team, and offers Basic vs Advanced modes. Wants: rivals
@@ -867,16 +873,19 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
   the new opponent model.
   *Done 2026-08-24 — pool extended to 250, see the "ADP/ECR data feels
   stale" entry above.*
-- 🆕 2026-08-20 — **Post-draft analysis / draft grade** — after a mock: grade,
+- ✅ 2026-08-20 — **Post-draft analysis / draft grade** — after a mock: grade,
   projected standings/finish vs the other 11 rosters, positional ranks,
   strengths & weaknesses, and biggest steals/reaches vs ADP.
-- 🆕 2026-08-20 — **Pick-value & scarcity cues on the clock** — show runs
+  *Checked in the code, 2026-12-31: built (Draft Room → Draft analysis): grades, team order by value, positional ranks, biggest steals and reaches. No written strengths or weaknesses; snake drafts only.*
+- ✅ 2026-08-20 — **Pick-value & scarcity cues on the clock** — show runs
   ("4 RBs gone since your last pick"), positional scarcity warnings, and
   who's likely gone before your next pick (already partly present as
   "projected availability" — wants to be more prominent).
-- 🆕 2026-08-20 — **Redo / rewind to any point** — Draft Wizard can restart a
+  *Checked in the code, 2026-12-31: built. Above the board: what has gone since your last pick by position, how many are left in the top tier at each, and who is likely gone before your next pick.*
+- ✅ 2026-08-20 — **Redo / rewind to any point** — Draft Wizard can restart a
   mock from any earlier pick to test a different branch. Today there's only a
   single-step `undo()`.
+  *Checked in the code, 2026-12-31: built. Click a filled cell on the draft board to rewind to that pick; keepers stay.*
 - ✅ 2026-08-20 — **Keeper cost/value view** — a dedicated read on each
   keeper: cost round vs ADP round, surplus value, and which rival keepers are
   bargains. The math exists (`keepValue`) but isn't surfaced as its own view.

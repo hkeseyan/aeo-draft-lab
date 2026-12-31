@@ -1242,12 +1242,12 @@ entries in `FEEDBACK.md`.
 |---|---|---|
 | **Mock Draft Simulator** | Fast mocks vs simulated opponents, no waiting between picks | ✅ Have it — Draft Room |
 | **Keeper support** | Enter keepers per team with the round each costs; mocks account for them | ✅ Have it, and ours is more specific (real rosters + locked keepers) |
-| **Opponent pick logic** | Weighs rankings + team needs + positional scarcity; Basic vs Advanced modes | ⚠️ Partial — ours picks randomly within an ADP noise window; no roster-need or scarcity awareness |
-| **Draft Intel** | Analyzes leaguemates' past drafts for tendencies; toggle per team into mocks | ❌ Missing — but high value here since it's the same 12 owners yearly |
-| **Player queue** | Shortlist of targets, surfaced when you're on the clock | ❌ Missing |
-| **Tiers** | Tier breaks in rankings + "players left in tier" counter that reddens | ❌ Missing (CSV already carries a `tier` column, unused) |
-| **Draft Analyzer** | Post-draft grade, projected standings, positional ranks, strengths/weaknesses, steals & reaches | ❌ Missing |
-| **Redo / restart from any pick** | Branch a mock from an earlier point to test alternatives | ⚠️ Partial — single-step `undo()` only |
+| **Opponent pick logic** | Weighs rankings + team needs + positional scarcity; Basic vs Advanced modes | ✅ Have it — ADP, roster need and per-owner tendencies (see "Opponent model"); no Basic/Advanced modes |
+| **Draft Intel** | Analyzes leaguemates' past drafts for tendencies; toggle per team into mocks | ⚠️ Partial — per-owner tendencies are set by hand; "Goes" can learn how the league drafts by position, not owner by owner |
+| **Player queue** | Shortlist of targets, surfaced when you're on the clock | ✅ Have it — queued players are starred when likely gone |
+| **Tiers** | Tier breaks in rankings + "players left in tier" counter that reddens | ✅ Have it — tier breaks with an "N left" count in Best Available |
+| **Draft Analyzer** | Post-draft grade, projected standings, positional ranks, strengths/weaknesses, steals & reaches | ✅ Mostly — grades, order by value, positional ranks, steals & reaches; snake only |
+| **Redo / restart from any pick** | Branch a mock from an earlier point to test alternatives | ✅ Have it — click a filled board cell to rewind there |
 | **Cheat Sheet Creator** | Import/blend rankings from any source, drag-drop reorder, custom tiers | ⚠️ Partial — Data tab imports a CSV; no reordering or blending UI |
 | **Strategy comparison** | — (not a distinct DW tool) | ✅ Ours already exceeds this — Strategy Lab compares draft paths over N sims |
 
