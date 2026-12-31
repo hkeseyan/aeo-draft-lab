@@ -1,7 +1,7 @@
 // Server-side keeper costs, with made-up Yahoo responses.
 import assert from 'node:assert/strict';
 import worker from '../worker.js';
-import { auctionCurve, isKeeperLeague, keeperAdvice, keeperValuer, labelWaiverReport, playerKeeper, weighKeepers } from '../yahoo-keeper-costs.js';
+import { auctionCurve, isKeeperLeague, keeperAdvice, keeperValuer, labelWaiverReport, playerKeeper, thisSeason, weighKeepers } from '../yahoo-keeper-costs.js';
 
 class MemoryKv {
   constructor(entries = {}) { this.data = new Map(Object.entries(entries).map(([k, v]) => [k, JSON.stringify(v)])); }
@@ -136,9 +136,33 @@ try {
     assert.deepEqual(priced.from, { source: 'the 2027 price estimate, middle of each range', date: '2026-12-31' });
     assert.deepEqual([['Gem', { canKeep: true, cost: 6 }, 'RB'], ['Gem', { canKeep: false }, 'RB'], ['Nobody', { canKeep: true, cost: 2 }, 'WR'], ['Seattle', { canKeep: true, cost: 2 }, 'DEF']]
       .map(([name, keeper, pos]) => priced.value(name, keeper, pos)), [20, 0, null, -1]);
+    // A young player also gets credit for the season after; an old one less.
+    const { NFL_PRODUCTION } = await import('../nfl-production.js');
+    const aged = (born, pos) => Object.values(NFL_PRODUCTION.players).find((p) => p.pos === pos && born(p.born));
+    const young = aged((b) => b > '2004-01-01', 'WR'), old = aged((b) => b && b < '1995-01-01', 'WR');
+    for (const p of [young, old]) globalThis.NextSeasonPrices.leagues['aeok-auction'][p.name.toLowerCase().replace(/\b(jr|sr|ii|iii|iv|v)\b\.?/g, '').replace(/[^a-z]/g, '') + '|WR'] = [30, 30];
+    const [rising, falling] = [young, old].map((p) => priced.parts(p.name, { canKeep: true, cost: 10 }, 'WR'));
+    assert.deepEqual([rising.next, rising.later, rising.value], [20, 21, 26]);
+    assert.deepEqual([falling.next, falling.later, falling.value], [20, 16, 25]);
     const lapsed = await keeperValuer({ ranks: null, profile: { id: 'aeok-auction' }, advice: {}, now: Date.parse('2027-08-02') });
     assert.match(lapsed.why, /rest-of-season/);
   } finally { globalThis.NextSeasonPrices = prices; }
+
+  // The season after counts a little, and only if he'd be kept next season.
+  assert.deepEqual([Rules.keeperTotal(10, 20), Rules.keeperTotal(10, -5), Rules.keeperTotal(-2, 20), Rules.keeperTotal(10, null)], [16, 10, -2, 10]);
+  // Season left: 17 weeks from the Thursday after Labor Day.
+  assert.equal(Rules.seasonLeft(2026, Date.parse('2026-09-01')), 1);
+  assert.equal(Rules.seasonLeft(2026, Date.parse('2027-03-01')), 0);
+  assert.ok(Math.abs(Rules.seasonLeft(2026, Date.UTC(2026, 8, 10) + 59.5 * 864e5) - 0.5) < 0.001);
+
+  // This season in auction dollars above the minimum, scaled by what's left.
+  const live = { profile: { id: 'x', keeperCostType: 'dollar', teams: 1, rounds: 2, playersCsv: 'name,custom_value\nA,51\nB,31' },
+    advice: { basis: { season: '2026', picks: { 1: {} } } }, ranks: { names: ['Ranked 1', 'Ranked 2'] } };
+  const inWeekOne = thisSeason({ ...live, now: Date.parse('2026-09-10') });
+  assert.deepEqual([['Ranked 1', 'RB'], ['Ranked 2', 'WR'], ['Unranked', 'TE'], ['Seattle', 'DEF']].map(([name, pos]) => inWeekOne(name, pos)), [50, 30, null, 0]);
+  assert.equal(thisSeason({ ...live, now: Date.parse('2027-03-01') }), null, 'season over');
+  assert.equal(thisSeason({ ...live, ranks: null }), null);
+  assert.equal(thisSeason({ ...live, profile: { ...live.profile, keeperCostType: 'round' } }), null, 'auction only for now');
 
   // A pickup that betters my kept three raises the bid; dropping a keeper lowers it.
   const bids = weighKeepers({ startingBudget: 100, remainingBudget: 80, claimOrderRule: 'bid_descending', recommendations: [

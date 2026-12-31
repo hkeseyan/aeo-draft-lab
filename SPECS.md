@@ -396,9 +396,21 @@ kicker or defence counts at the minimum bid; a skill player outside the estimate
 has no value. After the estimate expires these leagues fall back to ROS ranks.
 
 - **Trade offers:** each pending offer says whether the best players you could
-  keep, up to the league's limit, are worth more or less after it. This season
-  is not scored. It says it can't judge when a traded player has no rank or the
-  offer includes draft picks.
+  keep, up to the league's limit, are worth more or less after it. It says it
+  can't judge when a traded player has no value or the offer includes draft
+  picks.
+- **The season after next (2026-12-31, football auction leagues):** next
+  season's price, moved a step by age (the dynasty age curve), less the cost a
+  year on. It adds 30% of any gain to keeper value, and only when the player is
+  worth keeping next season. No value without a known age. A verdict says when
+  this is what decides the keeping side.
+- **This season (football auction leagues):** while the season priced by the
+  draft is under way and ROS ranks are pasted, each traded player is worth the
+  auction price of his rank, above the minimum, times the share of 17 weeks
+  left. The verdict then reads overall: this season in full plus keeping at
+  half; with **My season: out of it** (kept in the browser, per league) this
+  season counts a quarter. These weights are starting choices, not fitted.
+  Snake and basketball verdicts cover keeping only.
 - **FAAB bids (first pass, not fitted to data):** the suggested bid moves by 1%
   of the season budget per round of keeper value gained (auction: per $2),
   capped at 10% either way, net of the suggested drop, and claims are reordered

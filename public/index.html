@@ -334,6 +334,7 @@
       <div class="row" style="margin-bottom:10px">
         <button class="btn" id="yahooTradeRefresh">Refresh pending offers</button>
         <button class="btn ghost" id="yahooTradeCopy" disabled>Copy JSON for analysis</button>
+        <label class="small">My season <select id="tradeStance"><option value="contending">contending</option><option value="out">out of it</option></select></label>
         <span class="small muted" id="yahooTradeStatus">Select a connected Yahoo league.</span>
       </div>
       <div id="yahooTradeList" class="small"></div>
@@ -8146,6 +8147,7 @@ async function loadYahooPendingTrades(){
   if(!status||!list||!refresh||!copy)return;
   const selected=CURRENT_LEAGUE_ID,profile=LEAGUES[selected]||{};
   YAHOO_PENDING_TRADES=null;copy.disabled=true;list.textContent='';
+  el('tradeStance').value=tradeStance();
   if(!ME.admin){refresh.disabled=true;status.textContent='Private trade offers are available only to the Draft Lab admin.';return;}
   if(profile.platform!=='yahoo'&&!profile.yahooLeagueId&&!profile.yahooLeagueKey){
     refresh.disabled=true;status.textContent='This league profile has no Yahoo connection.';return;
@@ -8212,19 +8214,43 @@ function keeperVerdict(info,o,max){
   const gone=new Set(o.giving.map(p=>p.key));
   return {before:best(info.roster),after:best([...info.roster.filter(p=>!gone.has(p.key)),...o.receiving])};
 }
+// This season's gain from an offer, or why it can't be judged.
+function thisSeasonGain(o){
+  const unknown=[...o.giving,...o.receiving].filter(p=>p.now==null).map(p=>p.name);
+  if(unknown.length)return {unknown};
+  const sum=list=>list.reduce((total,p)=>total+p.now,0);
+  return {gain:sum(o.receiving)-sum(o.giving)};
+}
+const tradeStance=()=>localStorage.getItem('aeoTradeStance:'+CURRENT_LEAGUE_ID)==='out'?'out':'contending';
 function keeperVerdictLine(info,o){
   const dollars=info?.costType==='dollar';
   const v=keeperVerdict(info,o,info?.maxKeepers??LEAGUE.maxKeepers);
   if(!v)return info?.valueNote?'<p class="muted" style="margin:4px 0">Next season: can’t judge. '+faabEsc(info.valueNote)+'</p>':'';
+  const size=n=>dollars?'$'+Math.abs(n):Math.abs(n)+' round'+(Math.abs(n)===1?'':'s');
+  const signed=n=>(n>0?'+':n<0?'−':'')+size(n);
+  const better=n=>n>0?'better for you by '+size(n):n<0?'worse for you by '+size(n):'no change';
+  const notes=[];
   let text;
-  if(v.unknown)text='Next season: can’t judge, no rank for '+v.unknown.join(', ')+'.';
+  if(v.unknown)text='Next season: can’t judge, no value for '+v.unknown.join(', ')+'.';
   else{
-    const change=v.after-v.before, size=dollars?'$'+Math.abs(change):Math.abs(change)+' round'+(Math.abs(change)===1?'':'s');
-    text='Next season: '+(change>0?'better for you by '+size:change<0?'worse for you by '+size:'no change')+' of keeper value.';
+    const keep=v.after-v.before, season=info.thisSeason?thisSeasonGain(o):null;
+    if(season&&!season.unknown){
+      const w=KeeperRules.TRADE_WEIGHTS[tradeStance()];
+      const counted=x=>x===1?'':x===0.5?' (counted half)':x===0.25?' (counted a quarter)':' (counted '+Math.round(x*100)+'%)';
+      text='Overall: '+better(Math.round(w.now*season.gain+w.keep*keep))+'. This season '+signed(season.gain)+counted(w.now)+', keeping '+signed(keep)+counted(w.keep)+'.';
+    }else{
+      text='Next season: '+better(keep)+' of keeper value.';
+      notes.push(season?'This season isn’t counted: no rank for '+season.unknown.join(', ')+'.':'This season isn’t counted.');
+    }
+    // The season after is the least certain part, so say when it decides.
+    const first=keeperVerdict({...info,roster:info.roster.map(nextOnly)},{...o,giving:o.giving.map(nextOnly),receiving:o.receiving.map(nextOnly)},info.maxKeepers??LEAGUE.maxKeepers);
+    if(first&&!first.unknown&&Math.sign(first.after-first.before)!==Math.sign(keep))notes.push('The keeping side turns on the season after next.');
   }
-  const from=info.valueFrom?'From '+info.valueFrom.source+' ('+info.valueFrom.date+'); ':'';
-  return '<p style="margin:4px 0"><b>'+faabEsc(text)+'</b> <span class="muted">'+faabEsc(from+'this season’s games aren’t scored.')+'</span></p>';
+  if([...o.giving,...o.receiving].some(x=>x.keeper?.later!=null))notes.push('Keeping includes the season after, at a small weight.');
+  if(info.valueFrom)notes.push('From '+info.valueFrom.source+' ('+info.valueFrom.date+').');
+  return '<p style="margin:4px 0"><b>'+faabEsc(text)+'</b> <span class="muted">'+faabEsc(notes.join(' '))+'</span></p>';
 }
+const nextOnly=p=>p.keeper&&p.keeper.next!==undefined?{...p,keeper:{...p.keeper,value:p.keeper.next}}:p;
 async function copyYahooPendingTrades(){
   if(!YAHOO_PENDING_TRADES)return;
   const json=JSON.stringify(YAHOO_PENDING_TRADES,null,2);
@@ -9014,6 +9040,7 @@ document.querySelectorAll('#workspaceNav [data-area]').forEach(b=>b.onclick=()=>
 el('openPlayerRanker').onclick=()=>{if(SPORT.id!=='nfl')switchSport('nfl');showAppPage('ranker');};
 el('faabYahooRun').onclick=()=>runFaab(true);
 el('yahooTradeRefresh').onclick=loadYahooPendingTrades;
+el('tradeStance').onchange=()=>{localStorage.setItem('aeoTradeStance:'+CURRENT_LEAGUE_ID,el('tradeStance').value);loadYahooPendingTrades();};
 el('yahooTradeCopy').onclick=copyYahooPendingTrades;
 el('faabManualRun').onclick=()=>runFaab(false);
 el('faabSave').onclick=()=>saveFaabState().catch(e=>el('faabStatus').textContent='⚠ '+e.message);
