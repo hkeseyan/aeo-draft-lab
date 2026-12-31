@@ -1,5 +1,7 @@
 - 🔧 2026-12-30 — **Fix iOS `@Observable` auth state transition bug keeping Glacier stuck on `SignInView` after Google sign-in.** `AuthManager.currentAccessToken` was a computed property reading Keychain directly instead of a stored `@Observable` property, so `RootView` never observed `isAuthenticated` flipping to `true` after `persist(tokenResponse:)` (or back to `false` on `signOut()`). Promoted `currentAccessToken` to an `@Observable` stored property synced with Keychain and added `withObservationTracking` regression test in `AEODraftLabTests` (17/17 passing).
 
+- ✅ 2026-12-31 — **Dynasty values: Gap and outlook were misleading.** Gap (a rank difference) read as a value difference; switching rebuilding/contending barely moved a rookie like Fernando Mendoza, whom a rebuilding team values far more. Fixed: Gap is now Mine minus Market, and outlook moves Mine by up to 30% using FantasyCalc's single-season value (age where it has none), picks included.
+
 - ✅ 2026-12-31 — **Dynasty values: Mine showed blank** the morning after it had looked right. Cause: a tab still running the previous night's script, which reads a field the server no longer sends. Reloading the page fixes it.
 
 - 🔧 2026-12-31 — **Duplicate Sleeper leagues (made by hand, imported later).** Wants to know which copy is linked for live refresh, keep that one and remove duplicates. Built: link status on the Leagues tab, a one-tap removal of unlinked copies (settings carried over), and linked Sleeper football leagues now refresh by default.

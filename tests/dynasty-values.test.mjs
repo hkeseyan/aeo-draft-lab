@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import worker from '../worker.js';
 import {
-  MARKET_GRID, MARKET_KEY, availability, blendMine, blendedRate, blendedReplacement, buildDynastyBoard, dueMarketKeys, marketHistoryKey, marketKey,
-  ownedPicks, projectYears, refreshMarket, replacementLevels, seasonPoints, settingsFromSleeper, uncountedScoring,
+  MARKET_GRID, MARKET_KEY, OUTLOOK_LIMIT, availability, blendMine, blendedRate, blendedReplacement, buildDynastyBoard, dueMarketKeys, marketHistoryKey, marketKey,
+  outlookFactor, ownedPicks, projectYears, refreshMarket, replacementLevels, seasonPoints, settingsFromSleeper, uncountedScoring,
 } from '../dynasty-values.js';
 import { NFL_PRODUCTION } from '../nfl-production.js';
 
@@ -56,6 +56,15 @@ assert.equal(availability({ seasons: { 2026: season(16) } }, 2026, 16), (1 + 0.8
 // Replacement sits between the lineup level and what is unowned.
 assert.equal(blendedReplacement([{ id: 'a', pos: 'QB', ppg: 30 }, { id: 'b', pos: 'QB', ppg: 20, current: true }, { id: 'c', pos: 'QB', ppg: 10, current: true }],
   ['QB'], 1, new Set(['a', 'b'])).QB, 15);
+// Outlook: a rebuilding team pays up for later value, a contender for now.
+assert.equal(outlookFactor({ market: 1000, redraft: 200, pos: 'QB', age: 23 }, 'neutral'), 1);
+assert.equal(outlookFactor({ market: 1000, redraft: 800, pos: 'QB', age: 23 }, 'rebuilding'), 1.15);
+assert.equal(outlookFactor({ market: 1000, redraft: 800, pos: 'QB', age: 23 }, 'contending'), 0.85);
+assert.equal(outlookFactor({ market: 1000, redraft: 2500, pos: 'RB', age: 31 }, 'contending'), 1 + OUTLOOK_LIMIT);
+assert.equal(outlookFactor({ market: 1000, redraft: 0, pos: 'RB', age: 33 }, 'rebuilding'), 0.8);
+assert.equal(outlookFactor({ market: 1000, redraft: null, pos: 'WR', age: 22 }, 'rebuilding'), 1.2);
+assert.equal(outlookFactor({ market: 1000, pos: 'PICK' }, 'contending'), 1 - OUTLOOK_LIMIT);
+
 // Mine starts from the market: stats move it, a player without stats keeps the
 // market value, and production never lifts a player with none above replacement.
 const flat = (n) => ({ contending: n, neutral: n, rebuilding: n });
@@ -83,8 +92,8 @@ const feed = [
 const ok = async () => ({ ok: true, json: async () => feed });
 const now = Date.parse('2027-01-01T00:00:00Z');
 const store = await refreshMarket({}, ['q2-t12-p1-te+'], ok, now);
-assert.deepEqual(store.combos['q2-t12-p1-te+'].values[starId], [5000, 10]);
-assert.deepEqual(store.combos['q2-t12-p1-te+'].values['pick:2027 1st'], [3000, 0]);
+assert.deepEqual(store.combos['q2-t12-p1-te+'].values[starId], [5000, 10, 0]);
+assert.deepEqual(store.combos['q2-t12-p1-te+'].values['pick:2027 1st'], [3000, 0, 0]);
 assert.equal(dueMarketKeys(store, now + 3600000, 99).includes('q2-t12-p1-te+'), false);
 assert.equal(dueMarketKeys(store, now + 5 * 3600000, 99).includes('q2-t12-p1-te+'), true);
 await refreshMarket(store, ['q2-t12-p1-te+'], async () => ({ ok: false, status: 500 }), now + 5 * 3600000);
@@ -98,6 +107,7 @@ assert.equal(board.players[starId].market, 5000);
 assert.ok(board.players[starId].stats.neutral > 0);
 assert.equal(board.players[starId].mine.neutral, 5000);
 assert.equal(board.teams[0].picks.find((p) => p.name === '2027 1st').market, 3000);
+assert.deepEqual(board.teams[0].picks.find((p) => p.name === '2027 1st').mine, { contending: 2100, neutral: 3000, rebuilding: 3900 });
 assert.equal(board.unmatched, 1);
 
 // Worker: the schedule pulls a few combinations per tick from GET values/current
