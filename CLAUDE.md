@@ -144,6 +144,11 @@ For auction leagues, never collapse opponent behavior and Hovo valuation into on
 
 The embedded 2026 auction inputs use authenticated Yahoo **League Value** plus Yahoo **Average Salary** for Market $, separately captured inside each league. Target $ uses FantasyPros Salary Cap Calculator results configured to the actual budget, team count, roster size, and flex/superflex slots for each league. The available FantasyPros account does not unlock Custom Scoring, so FantasyPros uses its default full-PPR scoring (including 4-point passing TDs); Draft Lab's league-specific roster economics and remaining-budget rescaling still apply. Do not label that component as exact custom-scoring output. RotoWire is omitted when authenticated data is unavailable.
 
+## Keeper leagues
+Before touching keeper costs, or player value in trades or waivers for a keeper
+league, read `docs/KEEPERS.md`: rules per league, where the code is, what is not
+yet checked on real data, next steps, and the unmerged PR #93.
+
 ## Roadmap
 Check `FEEDBACK.md` for unaddressed 🆕 items first — that's the live backlog, more
 current than this list.
