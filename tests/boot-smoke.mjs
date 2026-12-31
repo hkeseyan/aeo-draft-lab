@@ -1222,7 +1222,7 @@ ok &= check('no errors in NBA auction',()=>errors.slice(0,3).join(' | '),'');
   ok &= check('the switch turns the assumption off', () => ev('PROJECT_KEEPERS=false; const n = valuationKeepers().assumed; PROJECT_KEEPERS=true; n'), 0);
   ok &= check('team cards head their columns once', () => w.document.querySelector('#teamsWrap .keeper-head').textContent, 'PlayerCostGoesVal');
   // The league's own draft habit: here every quarterback goes before anyone else.
-  ev('var qbs = ranked.filter(p => p.pos === "QB"); var habit = {teams:12, seasons:["2026"], method:"adp", factors:{QB:{early:.001, mid:.001, late:.001}}}; LEAGUE.draftLean = null;');
+  ev('var qbs = ranked.filter(p => p.pos === "QB"); var habit = {teams:12, seasons:["2026"], curve:{QB:qbs.map((p,i)=>(i+1)/1000)}}; LEAGUE.draftLean = null;');
   ev('var plainBoard = keeperDraftBoard([]); LEAGUE.draftLean = habit; var lb = keeperDraftBoard([]);');
   ok &= check('a league habit moves quarterbacks up', 'lb(qbs[0])', 1);
   ok &= check('ADP only is still available beside it', () => ev('keeperDraftBoard([], undefined, null)(qbs[0]) === plainBoard(qbs[0])'), true);
@@ -1230,7 +1230,7 @@ ok &= check('no errors in NBA auction',()=>errors.slice(0,3).join(' | '),'');
   ok &= check('a kept player is priced by the habit too', () => ev('keeperDraftBoard([{name:qbs[0].name, team:1, round:10}])(qbs[0])'), 1);
   ev('renderTeams()');
   ok &= check('the habit is visible with what it changes', () => w.document.getElementById('draftLeanBox').textContent,
-    v => v.includes('From the 2026 draft') && v.includes('QB (league / ADP)') && /change round|No rostered/.test(v));
+    v => v.includes('From the 2026 draft') && v.includes('past drafts · this board · ADP only') && /change round|No rostered/.test(v));
   ev('var cb = document.getElementById("draftLeanOn"); cb.checked = false; cb.onchange({target:cb})');
   ok &= check('switching it off goes back to ADP only', () => ev('keeperDraftBoard([])(qbs[0]) === plainBoard(qbs[0])'), true);
   ev('LEAGUE.draftLean = {...habit, counts:[{season:"2026", picks:180, keepers:30}]}; renderTeams()');

@@ -156,6 +156,12 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
 
 ## Entries
 
+- 🔧 2026-12-31 — **"Gone by end of" looks worse after the Re-read, and next season's "Goes" has head-scratchers** (the user).
+  - **QBs:** the first QB (Josh Allen) in round 2, maybe slipping to 3, was right. Expected 2-3 QBs gone by the end of R4 and 5-6 by the end of R6, not counting a couple kept.
+  - **TEs:** none through R2 may be fine when they're kept, but none through R4 is unlikely.
+  - **Next season's "Goes":** Braelon Allen should go well before R12, Sean Tucker about R8-12 at worst (not R15), and Blake Corum much higher than R8, given the seasons they have had. "It may be possible it's correct from the sources you mentioned, but I would check it."
+  - *Table, fixed the same day:* the ADP-based measure was reverted and the past-draft counts are shown again beside this board's.
+  - *Next season, checked:* it is the input, August's ADP. Which source to use instead is the user's call (see docs/KEEPERS.md).
 - 🔧 2026-12-31 — **"Goes" for AEO looks right, but only while the usual keepers are kept** (the user, after reading the real past drafts):
   - **TE:** late TEs in past drafts mostly mean the best ones (McBride, Bowers) were kept. An elite TE who is not kept is still valued highly and can go in rounds 1-2.
   - **TE keepers:** a TE needs tremendous value to take one of the 3 keeper spots. A tier-2 TE (about TE3-7, e.g. Warren or Fannin) at about a 10th is kept mainly when the team has no 3 better options and can't trade for them.

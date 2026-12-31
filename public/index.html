@@ -6861,12 +6861,9 @@ function renderDraftLean(keepers){
   };
   // What was read, per season, so a short or unmarked draft stands out.
   const counts=(lean&&lean.counts)||[];
-  const read=counts.map(c=>`${c.season}: ${c.picks} picks, ${c.keepers} of them keepers`+(c.adp!=null?`, ADP for ${c.adp}`:'')).join('; ');
-  const how=!lean?'':lean.method==='adp'?' Each pick is compared with that season’s ADP.'
-    :counts.some(c=>c.adp!=null)?' Yahoo gave too little ADP for those drafts, so pick positions are compared, moving a player at most 2 rounds early or 1 late.'
-    :' Press Re-read to compare with each season’s ADP.';
+  const read=counts.map(c=>`${c.season}: ${c.picks} picks, ${c.keepers} of them keepers`).join('; ');
   const habitText=habits?` Likely keepers: an RB counts ${habits.rbExtra} rounds extra; a TE worth under ${habits.teFull} rounds counts ${habits.teShort} less.`:'';
-  el('draftLeanStatus').textContent=(lean?'From the '+lean.seasons.join(', ')+' draft'+(lean.seasons.length>1?'s':'')+'; keeper picks not counted.'+(read?' Read '+read+'.':'')+how:linked?'ADP only until the past drafts are read.':'')+habitText;
+  el('draftLeanStatus').textContent=(lean?'From the '+lean.seasons.join(', ')+' draft'+(lean.seasons.length>1?'s':'')+'; keeper picks not counted.'+(read?' Read '+read+'.':''):linked?'ADP only until the past drafts are read.':'')+habitText;
   if(lean||habits)renderDraftLeanDiff(lean,keepers);
 }
 // League habit against ADP: how many of each position are gone by a round, and
@@ -6890,11 +6887,16 @@ function renderDraftLeanDiff(lean,keepers){
   const rounds=[2,4,6,9,12].filter(r=>r<=LEAGUE.rounds);
   const table=document.createElement('table');table.className='keeper-table';
   const row=(cells,tag)=>{const tr=table.insertRow();cells.forEach(c=>{const td=document.createElement(tag||'td');td.textContent=c;tr.appendChild(td);});};
-  row(['Gone by end of',...rounds.map(r=>'R'+r)],'th');
-  // Of this board, kept players aside: only the picks keepers have not used are drafted.
-  ['QB','RB','WR','TE'].forEach(pos=>row([pos+' (league / ADP)',...rounds.map(r=>{
+  const positions=['QB','RB','WR','TE'];
+  row(['Gone by',...positions],'th');   // rounds down the side, so it fits a phone
+  // Past drafts as they happened; then this board, where kept players are aside
+  // and only the picks keepers have not used are drafted; then ADP on it.
+  rounds.forEach(r=>{
     let n=0;for(let o=1;o<=r*LEAGUE.teams;o++)if(!used.has(o))n++;
-    return [theirs,free].map(list=>list.slice(0,n).filter(p=>p.pos===pos).length).join(' / ');})]));
+    row(['R'+r,...positions.map(pos=>[DraftLean.goneBy(lean,pos,r*LEAGUE.teams),...[theirs,free].map(list=>list.slice(0,n).filter(p=>p.pos===pos).length)].join(' · '))]);
+  });
+  const key=document.createElement('div');key.textContent='Each cell: past drafts · this board · ADP only. Keeper picks are not counted.';
+  wrap.appendChild(key);
   const plain=keeperDraftBoard(keepers,undefined,null), leaned=keeperDraftBoard(keepers,undefined,lean);
   const moved=[...new Set(OWNERS.flatMap(o=>effRoster(o).filter(r=>r.keeper!=null).map(r=>findPlayer(r.player)).filter(Boolean)))]
     .map(p=>({p,a:roundOfPick(plain(p)),b:roundOfPick(leaned(p))}))
