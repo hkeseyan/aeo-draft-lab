@@ -309,7 +309,8 @@ same tested reference settings, places the user in slot 4, and starts with a bla
 Custom/bangers formats are imported rather than guessed.
 
 **Yahoo NFL import (2026-12-27).** **Add to Draft Lab** also builds a football
-league from its own Yahoo settings. Not yet tried against a live league.
+league from its own Yahoo settings. Two real redraft leagues imported fine
+(2026-12-29); what is still unchecked for keeper leagues is in `docs/KEEPERS.md`.
 - **Slots:** QB, RB, WR, TE, K; DEF → DST; W/R/T, W/R and W/T → FLEX (eligible
   positions follow the slot types); Q/W/R/T → SUPERFLEX; BN → bench; IR → IR.
   Other slots (IDP) are warned about and left out.

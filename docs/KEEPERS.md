@@ -1,0 +1,66 @@
+# Keeper leagues: where things stand and what's next
+
+Pick-up notes, last updated 2026-12-31. Behavior is specified in `SPECS.md`
+("Yahoo NFL import" and "Keeper-adjusted round values"). Open requests are in
+`FEEDBACK.md`.
+
+## Rules, per league
+
+Only the season's draft sets a player's cost. Adds, drops and trades never change
+it. Every league may have its own rules; dynasty and redraft leagues get no
+keeper costs.
+
+| League | Draft | Cost to keep next season | Limits |
+|---|---|---|---|
+| Alpha Epsilon Omega (NFL) | snake | one round earlier; undrafted = 10th; a 1st-rounder can't be kept | 3 per team; 3 keeper seasons per player, not counting the one drafted or added; resets after a year not kept |
+| Fantastic (NFL) | auction | price + $1; undrafted $2 | roster spots and $200, holding $1 per empty non-IR spot |
+| AEOK (NFL) | auction | price + $1; undrafted $2, **QB $6** | same as Fantastic |
+| Game of Zones (NBA) | auction | price + $1; undrafted $2 | same as Fantastic |
+
+## Where the code is
+
+In `public/index.html`:
+
+- `yahooKnownKeeperLeague`, `yahooKeeperCost`, `yahooLeagueBoard`: rules and
+  costs from Yahoo's draft results.
+- `showYahooKeeperCosts`: the next-season table on Draft → Teams & Keepers.
+- `keeperDraftBoard`, `projectKeepers`, `valuationKeepers`, `keepValue`: the
+  "Goes" round and value.
+- `payKeepers`: which pick each keeper uses up.
+- `roundColor`, `roundChip`: the round color scale.
+
+In `worker.js`: `/api/yahoo/league-rosters`, `/api/yahoo/draft-results`,
+`/api/yahoo/keeper-history`. Tests: `tests/yahoo-nfl.test.mjs` and the keeper
+checks in `tests/boot-smoke.mjs`.
+
+## Checked on real data, and not
+
+- **Checked (at a glance, by the user):** AEO's next-season costs, including
+  players already kept 3 seasons. Two redraft leagues imported fine.
+- **Not checked:** auction keeper costs (Fantastic, AEOK, Game of Zones); the
+  "Yrs kept" column player by player; pricing a renewed league from last
+  season's draft before its own draft (only possible once Yahoo opens the next
+  season).
+- **Known gap:** a newly imported Game of Zones season does not carry over the
+  league's custom auction values.
+
+## Next steps
+
+1. **Use keeper costs in trade and waiver decisions** (requested 2026-12-30, not
+   built).
+   - Today the costs are worked out only in the browser (`yahooKeeperCost`), so
+     the server-side trade, waiver and MCP tools can't use them. Suggested first
+     step: move the rules into one pure module that both the browser and the
+     Worker load. `public/keeper-analysis.js` already holds an auction surplus
+     function that nothing loads yet.
+   - [PR #93](https://github.com/hkeseyan/aeo-draft-lab/pull/93) is **open,
+     unmerged and conflicting with `main`**. It has server-side keeper costs and
+     trade analysis for the two NFL auction leagues (`yahoo-auction-draft.js`,
+     `yahoo-trade-analysis.js`, `docs/YAHOO_TRADE_ANALYSIS.md`, tests). Its cost
+     rules match the table above. Reuse the parts rather than merging the branch
+     as is, and don't write a third copy of the rules.
+2. **League-specific lean for "Goes"** (for example, QBs going early). Deferred:
+   ECR and ADP are good enough for now. "Goes" orders by ADP only today.
+3. **Dynasty valuation:** talk it through with the user before building.
+4. **Per-league auction values:** part of the valuation models; see `CLAUDE.md`
+   → "Auction pricing architecture".
