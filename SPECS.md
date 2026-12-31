@@ -355,7 +355,10 @@ league from its own Yahoo settings. Two real redraft leagues imported fine
 renewed league has not drafted) and any keeper history, cached a day in KV
 (`keeperBasis:<league>`). Trade Lab's pending offers, and the MCP
 `get_pending_trades` result, give each player's cost to keep next season, years
-kept, or why he can't be kept; auction offers also total each side. A player
+kept, or why he can't be kept; auction offers also total each side. Waiver Lab
+reports (and the scheduled FAAB email) label pickups, suggested drops and, for
+basketball, the roster table the same way, for synced Yahoo players only; only
+the admin's reports carry them, and bids and rankings ignore them. A player
 whose price is unknown gets no label, and a failed read adds a note without
 failing the offers. The labels are information only: they accept or reject
 nothing.
