@@ -130,6 +130,7 @@ struct TodayView: View {
 
                         Button {
                             UIPasteboard.general.string = summary
+                            DLHaptics.lightImpact()
                             copiedToast = true
                             Task {
                                 try? await Task.sleep(for: .seconds(1.8))

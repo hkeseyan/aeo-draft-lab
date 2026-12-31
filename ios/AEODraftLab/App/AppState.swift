@@ -49,6 +49,7 @@ final class AppState {
     var isLoadingCoverage = false
     var coverageError: String?
     var checkingLeagueIds: Set<String> = []
+    var isBatchCheckingFlagged = false
     var statusFilter: CoverageStatus?
     var sportFilter: String = "all"
     var leagueSearchText: String = ""
@@ -213,6 +214,33 @@ final class AppState {
         } catch {
             coverageError = error.localizedDescription
         }
+    }
+
+    var flaggedLeagueIds: [String] {
+        (coverageSummary?.leagues ?? [])
+            .filter { $0.status == .actionRequired || $0.status == .error }
+            .map(\.leagueId)
+    }
+
+    func recheckAllFlaggedLeagues() async {
+        let targets = flaggedLeagueIds
+        guard !targets.isEmpty, !isBatchCheckingFlagged else { return }
+        if auth.isDemoMode {
+            DLHaptics.success()
+            return
+        }
+        isBatchCheckingFlagged = true
+        defer { isBatchCheckingFlagged = false }
+
+        // Sequential to respect Yahoo/Sleeper rate limits and Worker CPU limits.
+        for id in targets {
+            checkingLeagueIds.insert(id)
+            _ = try? await api.runLeagueLiveCheck(leagueId: id)
+            checkingLeagueIds.remove(id)
+        }
+        await loadCoverage()
+        await loadBriefing(date: selectedBriefingDate)
+        DLHaptics.success()
     }
 
     @discardableResult

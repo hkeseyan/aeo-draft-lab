@@ -525,6 +525,66 @@ enum SampleData {
         )
     }
 
+    static func sampleWaiverReport(for leagueId: String) -> WaiverReportDetail? {
+        if leagueId == "fantastic-auction" {
+            return WaiverReportDetail(
+                id: "rep-wk17",
+                createdAt: twelveMinAgoMs,
+                week: 17,
+                planner: "faab",
+                recommendations: [
+                    WaiverRecommendationRow(
+                        name: "Jauan Jennings",
+                        pos: "WR",
+                        team: "SF",
+                        recommendedBid: 16,
+                        suggestedDrop: "Romeo Doubs",
+                        verdict: "Strong FLEX upgrade for championship week.",
+                        keeper: PlayerKeeperInfo(cost: 2, canKeep: true, label: "keep $2"),
+                        dropKeeper: PlayerKeeperInfo(cost: 5, canKeep: true, label: "keep $5")
+                    ),
+                ]
+            )
+        }
+        if leagueId == "yahoo-exhibit-10" {
+            return WaiverReportDetail(
+                id: "rep-nba-1",
+                createdAt: twelveMinAgoMs,
+                week: nil,
+                planner: "schedule",
+                recommendations: [
+                    WaiverRecommendationRow(
+                        name: "Tari Eason",
+                        pos: "SF/PF",
+                        team: "HOU",
+                        usableGames: 4,
+                        netGames: 2,
+                        suggestedDrop: "Caleb Martin",
+                        reason: "4 usable off-night games this week."
+                    ),
+                ]
+            )
+        }
+        return nil
+    }
+
+    static func sampleWaiverTickets(for leagueId: String) -> [WaiverTicketSummary] {
+        guard leagueId == "fantastic-auction" else { return [] }
+        return [
+            WaiverTicketSummary(
+                id: "tkt-1",
+                status: "approved",
+                action: "add",
+                player: "Jauan Jennings",
+                pos: "WR",
+                team: "SF",
+                suggestedDrop: "Romeo Doubs",
+                recommendedBid: 16,
+                deadline: "Tue 11:59 PM PT"
+            ),
+        ]
+    }
+
     static var samplePushPreview: MobilePushPreviewResponse {
         MobilePushPreviewResponse(
             ok: true,

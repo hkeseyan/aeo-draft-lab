@@ -46,9 +46,38 @@ struct LeaguesView: View {
                                     .font(.caption)
                                     .foregroundStyle(DLTheme.muted)
                                 Spacer()
-                                Text("Updated \(DLTimeFormat.relativeOrShort(ms: summary.generatedAt))")
-                                    .font(.caption)
-                                    .foregroundStyle(DLTheme.muted)
+                                if !appState.flaggedLeagueIds.isEmpty {
+                                    Button {
+                                        Task { await appState.recheckAllFlaggedLeagues() }
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            if appState.isBatchCheckingFlagged {
+                                                ProgressView()
+                                                    .controlSize(.mini)
+                                                    .tint(DLTheme.accent)
+                                            } else {
+                                                Image(systemName: "bolt.shield.fill")
+                                                    .font(.caption2)
+                                            }
+                                            Text(
+                                                appState.isBatchCheckingFlagged
+                                                    ? "Checking…"
+                                                    : "Re-check Flagged (\(appState.flaggedLeagueIds.count))"
+                                            )
+                                            .font(.caption2.weight(.semibold))
+                                        }
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 4)
+                                        .background(Capsule().fill(DLTheme.surfaceElevated))
+                                        .overlay(Capsule().strokeBorder(DLTheme.accent.opacity(0.6), lineWidth: 1))
+                                        .foregroundStyle(DLTheme.accent)
+                                    }
+                                    .disabled(appState.isBatchCheckingFlagged)
+                                } else {
+                                    Text("Updated \(DLTimeFormat.relativeOrShort(ms: summary.generatedAt))")
+                                        .font(.caption)
+                                        .foregroundStyle(DLTheme.muted)
+                                }
                             }
                             .padding(.horizontal, 16)
 
@@ -139,6 +168,7 @@ struct LeaguesView: View {
                 ForEach(sports, id: \.self) { sport in
                     let selected = appState.sportFilter == sport
                     Button {
+                        DLHaptics.selection()
                         appState.sportFilter = sport
                     } label: {
                         Text(sport == "all" ? "All Sports" : sport.uppercased())
@@ -159,6 +189,7 @@ struct LeaguesView: View {
                 ForEach(CoverageStatus.allCases) { status in
                     let selected = appState.statusFilter == status
                     Button {
+                        DLHaptics.selection()
                         appState.statusFilter = selected ? nil : status
                     } label: {
                         HStack(spacing: 5) {
