@@ -8,6 +8,7 @@ struct TodayView: View {
     @State private var copiedToast = false
     @State private var showWaivers = true
     @State private var showDropped = true
+    @State private var showCatalysts = true
     @State private var showInjuryWatch = false
     @State private var showAdvisories = false
     @State private var showUncertainty = false
@@ -61,13 +62,22 @@ struct TodayView: View {
                                     .font(.caption)
                                     .foregroundStyle(DLTheme.muted)
                                     Spacer()
-                                    Text("\(briefing.coverage.total) leagues tracked")
-                                        .font(.caption.weight(.medium))
-                                        .foregroundStyle(DLTheme.muted)
+                                    Text(
+                                        briefing.coverage.archivedCount > 0
+                                            ? "\(briefing.coverage.total) active · \(briefing.coverage.archivedCount) archive"
+                                            : "\(briefing.coverage.total) leagues tracked"
+                                    )
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(DLTheme.muted)
                                 }
 
                                 // 1. Action Required Hero Section
                                 actionRequiredSection(briefing)
+
+                                // 1a. Opinion Catalysts / Review Queue (auto-scanned from drops, waivers, injuries, live stats)
+                                if !briefing.opinionCatalysts.isEmpty {
+                                    opinionCatalystsSection(briefing.opinionCatalysts)
+                                }
 
                                 // 1b. Live 15-min Yahoo Injury Watch (last 24h)
                                 let recentInjuries = appState.injuryLog?.recentChanges(withinHours: 24) ?? []
@@ -264,6 +274,69 @@ struct TodayView: View {
         }
     }
 
+    private func opinionCatalystsSection(_ items: [BriefingOpinionCatalyst]) -> some View {
+        let excludedCount = items.filter(\.excluded).count
+
+        return DisclosureGroup(isExpanded: $showCatalysts) {
+            VStack(spacing: 8) {
+                ForEach(items.prefix(12)) { item in
+                    Button {
+                        DLHaptics.selection()
+                        appState.openOpinionReview(sport: item.sport, player: item.player)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(spacing: 6) {
+                                Text(item.player)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(DLTheme.ink)
+                                    .lineLimit(1)
+                                SportBadge(sport: item.sport)
+                                if item.excluded {
+                                    MetaTagPill(text: "EXCLUDED", tint: DLTheme.danger)
+                                } else if !item.stance.isEmpty {
+                                    MetaTagPill(text: item.stance.uppercased(), tint: DLTheme.accent)
+                                }
+                                Spacer()
+                                MetaTagPill(text: OpinionCatalystType.displayName(for: item.catalystType))
+                            }
+                            Text(item.summary)
+                                .font(.caption)
+                                .foregroundStyle(DLTheme.ink.opacity(0.9))
+                                .fixedSize(horizontal: false, vertical: true)
+                            HStack {
+                                if !item.leagueName.isEmpty {
+                                    Text(item.leagueName)
+                                        .font(.caption2)
+                                        .foregroundStyle(DLTheme.muted)
+                                }
+                                Spacer()
+                                Text("Review in Opinions ›")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(DLTheme.accent)
+                            }
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DLTheme.surfaceElevated))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.top, 8)
+        } label: {
+            HStack(spacing: 8) {
+                Label("Opinion Catalysts (\(items.count))", systemImage: "bolt.badge.clock.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(DLTheme.ink)
+                if excludedCount > 0 {
+                    MetaTagPill(text: "\(excludedCount) excluded", tint: DLTheme.danger)
+                }
+            }
+        }
+        .tint(DLTheme.muted)
+        .dlCard(borderColor: excludedCount > 0 ? DLTheme.actionOrange.opacity(0.5) : DLTheme.border)
+    }
+
     private func injuryWatchSection(_ changes: [InjuryChangeRecord]) -> some View {
         let ruledOutCount = changes.filter { $0.severity == .ruledOut }.count
 
@@ -415,9 +488,17 @@ struct TodayView: View {
                                             .foregroundStyle(DLTheme.muted)
                                     }
                                 }
-                                Text(d.leagueName)
-                                    .font(.caption)
-                                    .foregroundStyle(DLTheme.muted)
+                                HStack(spacing: 6) {
+                                    Text(d.leagueName)
+                                        .font(.caption)
+                                        .foregroundStyle(DLTheme.muted)
+                                    if let label = d.clearLabel, !label.isEmpty {
+                                        MetaTagPill(
+                                            text: label,
+                                            tint: (d.waiverLocked == true) ? DLTheme.warning : DLTheme.positive
+                                        )
+                                    }
+                                }
                             }
                             Spacer()
                             if let sport = d.sport {

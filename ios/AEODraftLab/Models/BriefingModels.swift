@@ -7,12 +7,35 @@ struct DailyBriefingResponse: Codable, Sendable {
     let newlyDropped: [BriefingDroppedPlayer]
     let actionItems: [BriefingActionItem]
     let advisories: [BriefingAdvisory]
+    let opinionCatalysts: [BriefingOpinionCatalyst]
     let uncertainty: [BriefingUncertainty]
     let textSummary: String
 
     struct BriefingCoverageOverview: Codable, Sendable {
         let total: Int
         let counts: CoverageCounts
+        let archivedCount: Int
+        let archivedLeagues: [BriefingArchivedLeague]
+
+        init(
+            total: Int,
+            counts: CoverageCounts,
+            archivedCount: Int = 0,
+            archivedLeagues: [BriefingArchivedLeague] = []
+        ) {
+            self.total = total
+            self.counts = counts
+            self.archivedCount = archivedCount
+            self.archivedLeagues = archivedLeagues
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            total = try c.decodeIfPresent(Int.self, forKey: .total) ?? 0
+            counts = try c.decodeIfPresent(CoverageCounts.self, forKey: .counts) ?? CoverageCounts()
+            archivedCount = try c.decodeIfPresent(Int.self, forKey: .archivedCount) ?? 0
+            archivedLeagues = try c.decodeIfPresent([BriefingArchivedLeague].self, forKey: .archivedLeagues) ?? []
+        }
     }
 
     init(
@@ -22,6 +45,7 @@ struct DailyBriefingResponse: Codable, Sendable {
         newlyDropped: [BriefingDroppedPlayer],
         actionItems: [BriefingActionItem],
         advisories: [BriefingAdvisory],
+        opinionCatalysts: [BriefingOpinionCatalyst] = [],
         uncertainty: [BriefingUncertainty],
         textSummary: String
     ) {
@@ -31,6 +55,7 @@ struct DailyBriefingResponse: Codable, Sendable {
         self.newlyDropped = newlyDropped
         self.actionItems = actionItems
         self.advisories = advisories
+        self.opinionCatalysts = opinionCatalysts
         self.uncertainty = uncertainty
         self.textSummary = textSummary
     }
@@ -44,8 +69,59 @@ struct DailyBriefingResponse: Codable, Sendable {
         newlyDropped = try c.decodeIfPresent([BriefingDroppedPlayer].self, forKey: .newlyDropped) ?? []
         actionItems = try c.decodeIfPresent([BriefingActionItem].self, forKey: .actionItems) ?? []
         advisories = try c.decodeIfPresent([BriefingAdvisory].self, forKey: .advisories) ?? []
+        opinionCatalysts = try c.decodeIfPresent([BriefingOpinionCatalyst].self, forKey: .opinionCatalysts) ?? []
         uncertainty = try c.decodeIfPresent([BriefingUncertainty].self, forKey: .uncertainty) ?? []
         textSummary = try c.decodeIfPresent(String.self, forKey: .textSummary) ?? ""
+    }
+}
+
+struct BriefingArchivedLeague: Codable, Sendable, Identifiable, Hashable {
+    var id: String { leagueId }
+    let leagueId: String
+    let leagueName: String
+}
+
+struct BriefingOpinionCatalyst: Codable, Sendable, Identifiable, Hashable {
+    var id: String { "\(sport)|\(player)|\(catalystType)|\(summary)|\(leagueName)" }
+    let sport: String
+    let player: String
+    let stance: String
+    let excluded: Bool
+    let catalystType: String
+    let summary: String
+    let proposedAction: String
+    let leagueName: String
+
+    init(
+        sport: String,
+        player: String,
+        stance: String = "neutral",
+        excluded: Bool = false,
+        catalystType: String = "usage_trend",
+        summary: String,
+        proposedAction: String = "review_opinion",
+        leagueName: String = ""
+    ) {
+        self.sport = sport
+        self.player = player
+        self.stance = stance
+        self.excluded = excluded
+        self.catalystType = catalystType
+        self.summary = summary
+        self.proposedAction = proposedAction
+        self.leagueName = leagueName
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sport = try c.decodeIfPresent(String.self, forKey: .sport) ?? "nba"
+        player = try c.decodeIfPresent(String.self, forKey: .player) ?? ""
+        stance = try c.decodeIfPresent(String.self, forKey: .stance) ?? "neutral"
+        excluded = try c.decodeIfPresent(Bool.self, forKey: .excluded) ?? false
+        catalystType = try c.decodeIfPresent(String.self, forKey: .catalystType) ?? "usage_trend"
+        summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        proposedAction = try c.decodeIfPresent(String.self, forKey: .proposedAction) ?? "review_opinion"
+        leagueName = try c.decodeIfPresent(String.self, forKey: .leagueName) ?? ""
     }
 }
 
@@ -186,6 +262,35 @@ struct BriefingDroppedPlayer: Codable, Sendable, Identifiable, Hashable {
     let team: String?
     let timestamp: Double?
     let byMe: Bool?
+    let clearDate: String?
+    let waiverLocked: Bool?
+    let clearLabel: String?
+
+    init(
+        leagueId: String,
+        leagueName: String,
+        sport: String? = nil,
+        name: String,
+        pos: String? = nil,
+        team: String? = nil,
+        timestamp: Double? = nil,
+        byMe: Bool? = nil,
+        clearDate: String? = nil,
+        waiverLocked: Bool? = nil,
+        clearLabel: String? = nil
+    ) {
+        self.leagueId = leagueId
+        self.leagueName = leagueName
+        self.sport = sport
+        self.name = name
+        self.pos = pos
+        self.team = team
+        self.timestamp = timestamp
+        self.byMe = byMe
+        self.clearDate = clearDate
+        self.waiverLocked = waiverLocked
+        self.clearLabel = clearLabel
+    }
 }
 
 struct SavedBriefingsIndexResponse: Codable, Sendable {

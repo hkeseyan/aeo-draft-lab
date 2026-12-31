@@ -699,4 +699,221 @@ final class AEODraftLabTests: XCTestCase {
         XCTAssertFalse(auth.isAuthenticated)
         XCTAssertNil(auth.currentAccessToken)
     }
+
+    @MainActor
+    func testBriefingOpinionCatalystsClearLabelsAndArchiveOnlySorting() throws {
+        let json = """
+        {
+          "generatedAt": 1798650000000,
+          "coverage": {
+            "total": 13,
+            "counts": { "VERIFIED_SAFE": 11, "ACTION_REQUIRED": 2 },
+            "archivedCount": 2,
+            "archivedLeagues": [{ "leagueId": "old-guil", "leagueName": "Chopped 2026" }]
+          },
+          "waiverOutcomes": [],
+          "newlyDropped": [
+            {
+              "leagueId": "yahoo-exhibit-10",
+              "leagueName": "Exhibit 10",
+              "sport": "nba",
+              "name": "Tari Eason",
+              "pos": "SF/PF",
+              "team": "HOU",
+              "clearDate": "2027-01-02",
+              "waiverLocked": true,
+              "clearLabel": "Clears Jan 2"
+            }
+          ],
+          "actionItems": [],
+          "advisories": [],
+          "opinionCatalysts": [
+            {
+              "sport": "nba",
+              "player": "Zion Williamson",
+              "stance": "exclude",
+              "excluded": true,
+              "catalystType": "usage_trend",
+              "summary": "Scoring breakout in Game of Zones (28.2 vs 20.4 pts/g)",
+              "proposedAction": "review_opinion",
+              "leagueName": "Game of Zones"
+            }
+          ],
+          "uncertainty": [],
+          "textSummary": "Fantasy briefing"
+        }
+        """
+        let brief = try JSONDecoder().decode(DailyBriefingResponse.self, from: Data(json.utf8))
+        XCTAssertEqual(brief.coverage.archivedCount, 2)
+        XCTAssertEqual(brief.newlyDropped.first?.clearLabel, "Clears Jan 2")
+        XCTAssertEqual(brief.newlyDropped.first?.waiverLocked, true)
+        XCTAssertEqual(brief.opinionCatalysts.count, 1)
+        XCTAssertTrue(brief.opinionCatalysts.first?.excluded == true)
+
+        // Archive-only leagues sort after active leagues and are skipped by Re-check Flagged.
+        let archivedFlagged = CoverageLeagueEntry(
+            leagueId: "archived-flagged",
+            leagueName: "Eliminated Guillotine",
+            platform: "yahoo",
+            sport: "nfl",
+            format: "Guillotine",
+            pilot: false,
+            archiveOnly: true,
+            monitoringMode: "archive_only",
+            status: .actionRequired
+        )
+        let activeSafe = CoverageLeagueEntry(
+            leagueId: "active-safe",
+            leagueName: "Active League",
+            platform: "yahoo",
+            sport: "nba",
+            format: "Roto",
+            pilot: false,
+            status: .verifiedSafe
+        )
+        let state = AppState()
+        state.coverageSummary = CoverageSummaryResponse(
+            generatedAt: nil,
+            total: 2,
+            pilotCount: 0,
+            counts: CoverageCounts(verifiedSafe: 1, actionRequired: 1),
+            actionRequiredLeagues: ["archived-flagged"],
+            errorLeagues: [],
+            leagues: [archivedFlagged, activeSafe]
+        )
+        XCTAssertEqual(state.sortedLeagues.map(\.leagueId), ["active-safe", "archived-flagged"])
+        XCTAssertEqual(state.flaggedLeagueIds, [])
+    }
+
+    func testWaiverOpportunitiesDecodingWithKeeperHoldsAndPairings() throws {
+        let json = """
+        {
+          "leagueId": "yahoo-exhibit-10",
+          "leagueName": "Exhibit 10",
+          "sport": "nba",
+          "format": "H2H Cat",
+          "dropCost": {
+            "activeRosterCount": 13,
+            "activeCapacity": 13,
+            "openRosterSpots": 0,
+            "stuckIrCount": 1,
+            "requiredDropsForOneAdd": 2,
+            "warning": "1 player in IR may no longer qualify: adding 1 requires 2 drops."
+          },
+          "suggestedDrops": [
+            {
+              "name": "Cameron Johnson",
+              "pos": "SF",
+              "team": "DEN",
+              "rosterSlot": "BN",
+              "tier": "replaceable",
+              "stuckIr": false,
+              "dropScore": 24.5,
+              "liveStats": { "gp": 28, "mpg": 24.5, "recentGp": 6, "recentMpg": 17.8 },
+              "reasons": ["low minutes (17.8 mpg)"]
+            }
+          ],
+          "keeperHolds": ["Jayson Tatum", "Stephen Curry"],
+          "pairings": [
+            {
+              "addPlayer": "Tari Eason",
+              "clearLabel": "Clears Jan 2",
+              "requiredDrops": 2,
+              "suggestedDrops": ["Cameron Johnson", "Donovan Clingan"],
+              "usableGames7d": 4,
+              "helpsCategories": ["STL", "BLK"]
+            }
+          ],
+          "candidates": [
+            {
+              "name": "Tari Eason",
+              "pos": "SF/PF",
+              "team": "HOU",
+              "availabilityStatus": "W",
+              "newlyDropped": true,
+              "clearDate": "2027-01-02",
+              "clearLabel": "Clears Jan 2",
+              "rosterPct": 58,
+              "usableGames7d": 4,
+              "injuredLongTerm": false,
+              "helpsCategories": ["STL", "BLK"],
+              "score": 74.2,
+              "reasons": ["newly dropped (Clears Jan 2)"]
+            }
+          ],
+          "recommendation": "CANDIDATES_FOUND",
+          "recommendationReason": "1 candidate ranked; top target is Tari Eason."
+        }
+        """
+        let decoded = try JSONDecoder().decode(WaiverOpportunitiesResponse.self, from: Data(json.utf8))
+        XCTAssertFalse(decoded.isNoMoveRecommended)
+        XCTAssertEqual(decoded.dropCost.requiredDropsForOneAdd, 2)
+        XCTAssertEqual(decoded.keeperHolds, ["Jayson Tatum", "Stephen Curry"])
+        XCTAssertEqual(decoded.suggestedDrops.first?.liveStats?.recentMpg, 17.8)
+        XCTAssertEqual(decoded.pairings.first?.suggestedDrops.count, 2)
+        XCTAssertEqual(decoded.candidates.first?.usableGames7d, 4)
+    }
+
+    func testServerRotoProgressionAndStartWorthinessDecoding() throws {
+        let progJSON = """
+        {
+          "tool": "roto_progression",
+          "leagueId": "game-of-zones-dynasty",
+          "data": {
+            "asOfDate": "2026-12-31",
+            "seasonEndDate": "2027-04-12",
+            "pacing": {
+              "weekly": false,
+              "totalCapacity": 820,
+              "used": 774,
+              "unfilled": 46,
+              "plannedTotal": 782,
+              "overUnder": -38,
+              "daysRemaining": 102,
+              "phase": "ramp",
+              "phaseNote": "Mid-season ramp",
+              "tightSlots": ["PG"],
+              "openSlots": [{ "key": "UTIL", "unfilled": 24 }]
+            },
+            "buckets": {
+              "sureStarts": [{ "name": "Stephen Curry", "gamesRemaining": 48 }],
+              "selective": [{ "name": "Cameron Johnson" }],
+              "avoidOverstarting": [{ "name": "Donovan Clingan" }],
+              "injured": []
+            },
+            "fillerTarget": {
+              "fillerGames": 46,
+              "categories": [
+                { "key": "FG%", "isContested": true, "isRatio": true, "lowerBetter": false, "target": 0.484, "direction": "at least", "note": "Contested ratio" },
+                { "key": "BLK", "isContested": true, "isRatio": false, "lowerBetter": false, "target": 1.2, "direction": "at least", "note": "Contested" }
+              ]
+            },
+            "summaryText": "Hovo — Rank 2/6"
+          }
+        }
+        """
+        let prog = try JSONDecoder().decode(RotoProgressionToolResponse.self, from: Data(progJSON.utf8))
+        XCTAssertEqual(prog.data.pacing?.phase, "ramp")
+        XCTAssertEqual(prog.data.buckets?.sureStarts.first?.name, "Stephen Curry")
+        XCTAssertEqual(prog.data.fillerTarget?.categories.first?.compactTargetLabel, "FG% ≥48.4%")
+
+        let worthJSON = """
+        {
+          "leagueId": "game-of-zones-dynasty",
+          "leagueName": "Game of Zones",
+          "sport": "nba",
+          "capSummary": { "capPressure": "tight", "capFillRatio": 0.96, "totalSlots": 10 },
+          "contestedCategories": [{ "key": "BLK", "opportunity": true, "atRisk": false }],
+          "evaluations": [
+            { "playerKey": "p1", "name": "Curry", "verdict": "START_WORTHY", "score": 88, "threshold": 52, "tier": "Core", "reasons": ["Elite"] },
+            { "playerKey": "p2", "name": "Clingan", "verdict": "SKIP_CAP_PRESERVE", "score": 41, "threshold": 52, "tier": "Streamer", "reasons": ["Tight cap"] }
+          ]
+        }
+        """
+        let worth = try JSONDecoder().decode(RotoStartWorthinessResponse.self, from: Data(worthJSON.utf8))
+        XCTAssertEqual(worth.capSummary?.capPressure, "tight")
+        let sorted = worth.evaluations.sorted { $0.sortPriority < $1.sortPriority }
+        XCTAssertEqual(sorted.first?.name, "Clingan")
+        XCTAssertEqual(sorted.first?.verdict, "SKIP_CAP_PRESERVE")
+    }
 }
