@@ -120,7 +120,20 @@
   // The price ranges built for some auction leagues
   // (public/next-season-prices.js): that league's table, or null once expired.
   const priceTable=(data,leagueId,today)=>data&&today<=data.expires?data.leagues[leagueId]||null:null;
-  const priceRange=(table,name,pos)=>table&&table[String(name||'').toLowerCase().replace(/\b(jr|sr|ii|iii|iv|v)\b\.?/g,'').replace(/[^a-z]/g,'')+'|'+pos]||null;
+  const priceName=name=>String(name||'').toLowerCase().replace(/\b(jr|sr|ii|iii|iv|v)\b\.?/g,'').replace(/[^a-z]/g,'');
+  // `mine` (my own price calls, by priceName) replaces the estimate.
+  const priceRange=(table,name,pos,mine)=>mine&&mine[priceName(name)]||table&&table[priceName(name)+'|'+pos]||null;
+  // "Jane Doe 12-20" or "Jane Doe $35", one per line.
+  function parsePrices(text){
+    const prices={},bad=[];
+    String(text||'').split(/\r?\n/).map(l=>l.trim()).filter(Boolean).forEach(line=>{
+      const m=/^(.+?)[\s:,]+\$?(\d+)(?:\s*(?:-|–|to)\s*\$?(\d+))?$/i.exec(line);
+      if(!m||!priceName(m[1])){bad.push(line);return;}
+      const ends=[Number(m[2]),Number(m[3]!=null?m[3]:m[2])].sort((a,b)=>a-b);
+      prices[priceName(m[1])]=ends;
+    });
+    return {prices,bad};
+  }
   // ---------- MORE THAN NEXT SEASON ----------
   // Starting weights (the user's direction, not fitted): this season matters
   // most, then next season; the season after matters little, and only if he
@@ -135,5 +148,5 @@
     const opener=Date.UTC(year,8,1+(8-first)%7+3), length=17*7*864e5;
     return Math.max(0,Math.min(1,(opener+length-now)/length));
   }
-  root.KeeperRules={LATER_WEIGHT,keeperTotal,TRADE_WEIGHTS,seasonLeft,priceTable,priceRange,LEAGUE_DEFAULTS,rulesFor,cost,yearsKept,outcome,nameKey,parseRanks,nextSeasonValue,best,projectKept,BID_RULE,bidChange};
+  root.KeeperRules={LATER_WEIGHT,keeperTotal,TRADE_WEIGHTS,seasonLeft,priceTable,priceName,priceRange,parsePrices,LEAGUE_DEFAULTS,rulesFor,cost,yearsKept,outcome,nameKey,parseRanks,nextSeasonValue,best,projectKept,BID_RULE,bidChange};
 })(typeof globalThis==='object'?globalThis:this);

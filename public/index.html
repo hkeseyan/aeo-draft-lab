@@ -616,6 +616,11 @@
       <div style="margin-top:8px">
         <button class="btn ghost" id="nextKeeperBtn" style="display:none">Show next season's keeper costs (from Yahoo's draft)</button>
         <div class="small muted" id="nextKeeperStatus" style="margin-top:6px"></div>
+        <details id="myPricesPanel" style="display:none;margin:8px 0"><summary><b>My price calls</b> <span class="small muted">· private</span></summary>
+          <p class="small muted">One player per line with what you think he'll go for, such as <code>Jane Doe 12-20</code>. These replace the early estimate in this league's keeper costs, bids and trade verdicts. Saved to your account only. Save it empty to clear.</p>
+          <textarea id="myPricesText" rows="4" spellcheck="false" style="font-family:monospace;width:100%" aria-label="My price calls"></textarea>
+          <div class="row" style="margin-top:6px"><button class="btn ghost" id="myPricesSave">Save my prices</button><span class="small muted" id="myPricesStatus"></span></div>
+        </details>
         <div id="nextKeeperCosts" class="stratgrid"></div>
       </div>
     </div>
@@ -6969,6 +6974,9 @@ function updateKeeperCopy(){
   if(nextBtn){
     nextBtn.style.display=(LEAGUE.leagueType==='keeper'&&yahooLinked(prof))?'':'none';
     nextBtn.onclick=showYahooKeeperCosts;el('nextKeeperStatus').textContent='';el('nextKeeperCosts').innerHTML='';
+    el('myPricesPanel').style.display=ME.admin&&nextSeasonTable()?'':'none';
+    el('myPricesPanel').open=false;el('myPricesText').value='';el('myPricesStatus').textContent='';
+    MY_PRICES={league:'',prices:{}};
   }
   if(autoBtn){autoBtn.style.display=(LEAGUE.leagueType==='keeper')?'':'none';autoBtn.textContent=LEAGUE.keeperCostType==='dollar'?"✨ Auto-project rival positive-value keepers":"✨ Auto-assign each team\'s best keepers (by value)";}
   if(clearBtn){
@@ -7845,10 +7853,31 @@ async function yahooLeagueBoard(key,teamList,slot,{auction,rules,meta,keeperLeag
 // The early price range for next season's auction, for the leagues it was built
 // for (public/next-season-prices.js). It lapses before that season's real values.
 function nextSeasonTable(){
-  return KeeperRules.priceTable(globalThis.NextSeasonPrices,CURRENT_LEAGUE_ID,new Date().toISOString().slice(0,10));
+  // Asked at boot, so a missing script must not stop the page loading.
+  return globalThis.KeeperRules?KeeperRules.priceTable(globalThis.NextSeasonPrices,CURRENT_LEAGUE_ID,new Date().toISOString().slice(0,10)):null;
+}
+// My own price calls for this league, which replace the estimate.
+let MY_PRICES={league:'',prices:{}};
+const myPrices=()=>MY_PRICES.league===CURRENT_LEAGUE_ID?MY_PRICES.prices:{};
+const isMyPrice=name=>!!myPrices()[KeeperRules.priceName(name)];
+// Loads them, or saves when a body is given.
+async function loadMyPrices(body){
+  const league=CURRENT_LEAGUE_ID, status=el('myPricesStatus');
+  if(!ME.admin||!nextSeasonTable())return;
+  try{
+    const r=await fetch('/api/my-prices?league='+encodeURIComponent(league),body?{method:'PUT',headers:{...tokenHdr(),'Content-Type':'application/json'},body:JSON.stringify(body)}:{headers:tokenHdr(),cache:'no-store'});
+    const d=await r.json();if(!r.ok)throw new Error(d.error||('HTTP '+r.status));
+    if(league!==CURRENT_LEAGUE_ID)return;
+    // Only fill the box the first time, so a reload never wipes what's being typed.
+    if(body||MY_PRICES.league!==league)el('myPricesText').value=d.text||'';
+    MY_PRICES={league,prices:d.prices||{}};
+    const n=Object.keys(MY_PRICES.prices).length;
+    status.textContent=n?n+' saved.':'';
+    if(body&&el('nextKeeperCosts').innerHTML)showYahooKeeperCosts();
+  }catch(e){status.textContent='⚠ '+e.message;}
 }
 function nextSeasonPrice(name,pos){
-  return KeeperRules.priceRange(nextSeasonTable(),name,pos);
+  return KeeperRules.priceRange(nextSeasonTable(),name,pos,myPrices());
 }
 function priceRangeText(range){return range[0]===range[1]?'$'+range[0]:'$'+range[0]+'–'+range[1];}
 // Keep below the whole range, drop above it, otherwise it could go either way.
@@ -7860,6 +7889,7 @@ async function showYahooKeeperCosts(){
   const id=CURRENT_LEAGUE_ID, profile=LEAGUES[id]||{}, status=el('nextKeeperStatus'), box=el('nextKeeperCosts');
   box.innerHTML='';status.textContent='Reading the draft from Yahoo…';
   try{
+    await loadMyPrices();
     const key=await yahooKeyFor(profile);
     const auction=LEAGUE.keeperCostType==='dollar';
     const rules=KeeperRules.rulesFor(id,LEAGUE.keeperRules,auction);
@@ -7907,7 +7937,7 @@ async function showYahooKeeperCosts(){
         if(goes)cells.push(r.p?goesText(r.pick):'—',keeperCell(r.p?valText(r.val):'—',keeperValClass(r.val)));
         if(showPrice){
           const call=r.range&&r.cost!=='NONE'?keepCall(r.cost,r.range):'—';
-          cells.push(r.range?priceRangeText(r.range):'—',keeperCell(call,call==='Keep'?'val-good':call==='Drop'?'val-bad':''));
+          cells.push(r.range?priceRangeText(r.range)+(isMyPrice(r.name)?' (mine)':''):'—',keeperCell(call,call==='Keep'?'val-good':call==='Drop'?'val-bad':''));
         }
         const tr=addRow(body,cells,'td');
         if(r.cost==='NONE'&&r.why)tr.title='Can’t keep: '+r.why;
@@ -8154,6 +8184,7 @@ async function loadYahooPendingTrades(){
   }
   refresh.disabled=true;status.textContent='Checking live Yahoo trade offers…';
   try{
+    await loadMyPrices();
     const r=await fetch('/api/yahoo/pending-trades?league='+encodeURIComponent(selected),{headers:tokenHdr(),cache:'no-store'});
     const d=await r.json();if(!r.ok)throw new Error(d.error||('HTTP '+r.status));
     if(selected!==CURRENT_LEAGUE_ID)return;
@@ -8184,7 +8215,7 @@ async function loadYahooPendingTrades(){
 function keeperTag(k,p){
   if(!k)return '';
   const range=p&&k.canKeep&&k.cost!=null?nextSeasonPrice(p.name,p.pos):null;
-  const price=range?' · '+globalThis.NextSeasonPrices.season+' price '+priceRangeText(range)+': '+keepCall(k.cost,range).toLowerCase():'';
+  const price=range?' · '+(isMyPrice(p.name)?'my':globalThis.NextSeasonPrices.season)+' price '+priceRangeText(range)+': '+keepCall(k.cost,range).toLowerCase():'';
   return ' <span class="muted">('+faabEsc(k.label+(k.canKeep&&k.yearsKept?', kept '+k.yearsKept+' yr':'')+price)+')</span>';
 }
 function keeperNote(info){
@@ -8711,6 +8742,7 @@ async function loadInSeasonState(){
   try{const r=await fetch('/api/inseason/state?league='+encodeURIComponent(CURRENT_LEAGUE_ID),{headers:tokenHdr()});const d=await r.json();applyFaabState(r.ok?d:{});}catch(e){applyFaabState({});}
   loadFaabSources();
   if(ME.admin)rosRanks();
+  await loadMyPrices();
   loadFaabCalibration();
   loadFaabHistory(true);
   loadWaiverTickets();
@@ -9046,6 +9078,8 @@ el('faabManualRun').onclick=()=>runFaab(false);
 el('faabSave').onclick=()=>saveFaabState().catch(e=>el('faabStatus').textContent='⚠ '+e.message);
 el('faabSourceSave').onclick=saveFaabSources;
 el('faabSourceSync').onclick=syncFaabSources;
+el('myPricesSave').onclick=()=>loadMyPrices({text:el('myPricesText').value});
+el('myPricesPanel').ontoggle=()=>{if(el('myPricesPanel').open)loadMyPrices();};
 el('rosRanksSave').onclick=()=>rosRanks({text:el('rosRanksText').value,leagueOnly:el('rosRanksLeagueOnly').checked});
  el('hockeyYahooRefresh').onclick=refreshHockeyYahooExport;
  el('hockeyYahooCopy').onclick=copyHockeyYahooExport;

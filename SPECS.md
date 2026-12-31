@@ -395,6 +395,12 @@ verdicts agree with the Keep / Close / Drop call. No pasted ranks are needed. A
 kicker or defence counts at the minimum bid; a skill player outside the estimate
 has no value. After the estimate expires these leagues fall back to ROS ranks.
 
+**My price calls (2026-12-31).** Draft → Teams & Keepers, for a league with a
+price estimate (admin only): one player per line with your own price or range.
+A call replaces the estimate for that player in that league's keeper table,
+labels, bids and trade verdicts, and marks the price as yours. Saved in KV
+(`myPrices:<league>`, `GET/PUT /api/my-prices`), never in the repo.
+
 - **Trade offers:** each pending offer says whether the best players you could
   keep, up to the league's limit, are worth more or less after it. It says it
   can't judge when a traded player has no value or the offer includes draft
