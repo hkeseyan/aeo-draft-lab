@@ -114,6 +114,38 @@ WR inflation was more severe than RB inflation, especially early. In picks 1-20,
 
 The dangerous overpay zone is not only scarce RB. Fantastic managers can aggressively bid up WR2/WR3-looking players when the keeper pool makes the remaining receiver inventory feel thin. Avoid assuming the middle WR tier will remain affordable.
 
+## The app's own prices against the results (2026-12-31)
+
+`node scripts/fantastic-2026-backtest.mjs` rebuilds the pre-draft room (118 spots,
+$1,346, keeper inflation applied) and compares each price layer with what was
+paid. 98 of the 118 purchases have a price; the other 20 went for $1-4.
+
+| Purchases | Paid | Market $ total | Target $ total |
+|---|---:|---:|---:|
+| QB (14) | $53 | $28 | $47 |
+| RB (31) | $502 | $508 | $579 |
+| WR (38) | $630 | $387 | $590 |
+| TE (10) | $34 | $12 | $47 |
+| Picks 1-20 | $731 | $753 | $703 |
+| Picks 21-40 | $302 | $100 | $290 |
+| Picks 41-60 | $114 | $35 | $150 |
+
+- **Market $ is far too low past the first 20 picks.** Players it priced at $3-9
+  sold for three times that in total. It is well under on WR and about right on RB.
+- **Market $ does not add up to the money in the room:** $964 across the 118
+  open spots against $1,346 (AEOK's 2026 board: $878 against $993). Target $ adds
+  up to $1,326. Market $ keeps Yahoo's own dollar scale and applies only the
+  relative keeper inflation.
+- **Scaling Market $ up to the full $1,346 does not fix it.** Average miss goes
+  from $5.55 to $5.90 per player, because stars that already sold at or under
+  Market $ are pushed up further. The shortfall is in the shape of Yahoo's
+  values, not their total.
+- **Target $ predicted the room better** than Market $: average miss $3.47, and
+  $5.42 against $12.25 on sales of $20 or more. A half-and-half blend was $3.50
+  and $7.92.
+- This is one draft in one league, with expert values captured before it. Nothing
+  here changes the app's prices.
+
 ## Stars versus balanced-build assumption
 
 The 2026 draft challenged the pre-draft assumption that a balanced structure such as **$40 + $25 + $10 + $10** would reliably beat **$60+ + cheaper depth**.
