@@ -80,7 +80,7 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
 3. **Dynasty valuation:** talk it through with the user before building. Options
    are in `docs/DYNASTY_VALUATION.md`.
    An early 2027 price range with a keep or drop call is shown beside the cost
-   for Fantastic and AEOK (`docs/FANTASTIC_2026.md`). Not checked on real Yahoo
-   data.
+   for Fantastic and AEOK (`docs/FANTASTIC_2026.md`). The user looked at Fantastic's column and
+   said it looks right (2026-12-31); AEOK not checked.
 4. **Per-league auction values:** part of the valuation models; see `CLAUDE.md`
    → "Auction pricing architecture".
