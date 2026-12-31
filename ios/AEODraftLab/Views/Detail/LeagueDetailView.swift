@@ -103,6 +103,17 @@ struct LeagueDetailView: View {
         }
         .navigationTitle(entry?.leagueName ?? leagueId)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                if let webURL = webLeagueURL {
+                    Link(destination: webURL) {
+                        Image(systemName: "safari")
+                            .foregroundStyle(DLTheme.muted)
+                    }
+                    .accessibilityLabel("Open league in AEO Draft Lab web")
+                }
+            }
+        }
         .sheet(isPresented: $showFalseNegativeSheet) {
             FalseNegativeSheet(leagueId: leagueId, leagueName: entry?.leagueName ?? leagueId)
         }
@@ -317,14 +328,10 @@ struct LeagueDetailView: View {
                                     .foregroundStyle(DLTheme.muted)
                             }
                             if !offer.receiving.isEmpty {
-                                Text("GET: " + offer.receiving.map(\.name).joined(separator: ", "))
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(DLTheme.positive)
+                                tradeSideRows(prefix: "GET", tint: DLTheme.positive, players: offer.receiving)
                             }
                             if !offer.giving.isEmpty {
-                                Text("GIVE: " + offer.giving.map(\.name).joined(separator: ", "))
-                                    .font(.caption)
-                                    .foregroundStyle(DLTheme.muted)
+                                tradeSideRows(prefix: "GIVE", tint: DLTheme.muted, players: offer.giving)
                             }
                             if offer.containsDraftPicks {
                                 Text("Includes draft picks — inspect full terms on Yahoo.")
@@ -339,6 +346,13 @@ struct LeagueDetailView: View {
                         }
                         .padding(10)
                         .background(RoundedRectangle(cornerRadius: 10).fill(DLTheme.surfaceElevated))
+                    }
+                    if let notes = trades.keeper?.notes, !notes.isEmpty {
+                        ForEach(notes, id: \.self) { note in
+                            Text("Keeper note: \(note)")
+                                .font(.caption2)
+                                .foregroundStyle(DLTheme.muted)
+                        }
                     }
                 }
             } else if let pendingTradesNote {
@@ -923,6 +937,41 @@ struct LeagueDetailView: View {
         Task {
             try? await Task.sleep(for: .seconds(3))
             if actionFeedback == msg { actionFeedback = nil }
+        }
+    }
+
+    private var webLeagueURL: URL? {
+        let hash = (entry?.isRoto == true) ? "inseason/roto" : "inseason/coverage"
+        var comps = URLComponents(url: appState.auth.baseURL, resolvingAgainstBaseURL: false)
+        comps?.queryItems = [URLQueryItem(name: "league", value: leagueId)]
+        comps?.fragment = hash
+        return comps?.url
+    }
+
+    private func tradeSideRows(prefix: String, tint: Color, players: [PendingTradePlayer]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(players) { player in
+                HStack(spacing: 6) {
+                    Text(prefix)
+                        .font(.system(size: 9, weight: .heavy, design: .rounded))
+                        .foregroundStyle(tint)
+                        .frame(width: 28, alignment: .leading)
+                    Text(player.name)
+                        .font(.caption.weight(prefix == "GET" ? .semibold : .regular))
+                        .foregroundStyle(prefix == "GET" ? DLTheme.ink : DLTheme.muted)
+                        .lineLimit(1)
+                    if let keeper = player.keeper, !keeper.label.isEmpty {
+                        Text(keeper.label)
+                            .font(.system(size: 9, weight: .bold))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill((keeper.canKeep ? DLTheme.safeBg : DLTheme.errorBg).opacity(0.8)))
+                            .foregroundStyle(keeper.canKeep ? DLTheme.safeFg : DLTheme.errorFg)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
         }
     }
 

@@ -8,6 +8,7 @@ struct TodayView: View {
     @State private var copiedToast = false
     @State private var showWaivers = true
     @State private var showDropped = true
+    @State private var showInjuryWatch = false
     @State private var showAdvisories = false
     @State private var showUncertainty = false
 
@@ -67,6 +68,12 @@ struct TodayView: View {
 
                                 // 1. Action Required Hero Section
                                 actionRequiredSection(briefing)
+
+                                // 1b. Live 15-min Yahoo Injury Watch (last 24h)
+                                let recentInjuries = appState.injuryLog?.recentChanges(withinHours: 24) ?? []
+                                if !recentInjuries.isEmpty {
+                                    injuryWatchSection(recentInjuries)
+                                }
 
                                 // 2. Recent Waiver Outcomes
                                 if !briefing.waiverOutcomes.isEmpty {
@@ -253,6 +260,78 @@ struct TodayView: View {
                     .buttonStyle(.plain)
                 }
             }
+        }
+    }
+
+    private func injuryWatchSection(_ changes: [InjuryChangeRecord]) -> some View {
+        let ruledOutCount = changes.filter { $0.severity == .ruledOut }.count
+
+        return DisclosureGroup(isExpanded: $showInjuryWatch) {
+            VStack(spacing: 8) {
+                ForEach(changes.prefix(12)) { ch in
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text(ch.player)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(DLTheme.ink)
+                                if !ch.team.isEmpty {
+                                    Text(ch.team)
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(DLTheme.muted)
+                                }
+                                SportBadge(sport: ch.sport)
+                            }
+                            HStack(spacing: 5) {
+                                Text(ch.fromDisplay)
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(DLTheme.muted)
+                                Image(systemName: "arrow.right")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(DLTheme.muted)
+                                Text(ch.toDisplay)
+                                    .font(.caption2.weight(.heavy))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1)
+                                    .background(Capsule().fill(injurySeverityColor(ch.severity).opacity(0.22)))
+                                    .foregroundStyle(injurySeverityColor(ch.severity))
+                                if let note = ch.toNote, !note.isEmpty {
+                                    Text("· \(note)")
+                                        .font(.caption2)
+                                        .foregroundStyle(DLTheme.muted)
+                                        .lineLimit(1)
+                                }
+                            }
+                        }
+                        Spacer(minLength: 4)
+                        Text(DLTimeFormat.relativeOrShort(ms: ch.seenAt))
+                            .font(.caption2)
+                            .foregroundStyle(DLTheme.muted)
+                    }
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DLTheme.surfaceElevated))
+                }
+            }
+            .padding(.top, 8)
+        } label: {
+            HStack(spacing: 8) {
+                Label("Injury Watch 24h (\(changes.count))", systemImage: "cross.case.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(DLTheme.ink)
+                if ruledOutCount > 0 {
+                    MetaTagPill(text: "\(ruledOutCount) OUT", tint: DLTheme.danger)
+                }
+            }
+        }
+        .tint(DLTheme.muted)
+        .dlCard()
+    }
+
+    private func injurySeverityColor(_ severity: InjuryChangeRecord.Severity) -> Color {
+        switch severity {
+        case .ruledOut: return DLTheme.danger
+        case .questionable: return DLTheme.warning
+        case .cleared: return DLTheme.positive
         }
     }
 

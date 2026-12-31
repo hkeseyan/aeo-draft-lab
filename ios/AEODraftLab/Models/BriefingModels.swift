@@ -199,3 +199,99 @@ struct SavedBriefingEntry: Codable, Sendable, Identifiable, Hashable {
     let actionCount: Int?
     let savedAt: Double?
 }
+
+// MARK: - /api/injury-log (15-min Yahoo NBA/NHL injury transitions)
+struct InjuryLogResponse: Codable, Sendable {
+    let lastCheckAt: Double?
+    let checks: Int?
+    let changes: [InjuryChangeRecord]
+
+    init(lastCheckAt: Double? = nil, checks: Int? = nil, changes: [InjuryChangeRecord] = []) {
+        self.lastCheckAt = lastCheckAt
+        self.checks = checks
+        self.changes = changes
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        lastCheckAt = try c.decodeIfPresent(Double.self, forKey: .lastCheckAt)
+        checks = try c.decodeIfPresent(Int.self, forKey: .checks)
+        changes = try c.decodeIfPresent([InjuryChangeRecord].self, forKey: .changes) ?? []
+    }
+
+    func recentChanges(withinHours hours: Double = 24, nowMs: Double = Date().timeIntervalSince1970 * 1000.0) -> [InjuryChangeRecord] {
+        let cutoff = nowMs - hours * 3600 * 1000.0
+        return changes
+            .filter { ($0.seenAt ?? 0) >= cutoff && $0.isStatusChange }
+            .sorted { ($0.seenAt ?? 0) > ($1.seenAt ?? 0) }
+    }
+}
+
+struct InjuryChangeRecord: Codable, Sendable, Identifiable, Hashable {
+    var id: String { "\(sport)|\(player)|\(from)|\(to)|\(seenAt ?? 0)" }
+    let sport: String
+    let player: String
+    let team: String
+    let from: String
+    let to: String
+    let toNote: String?
+    let seenAt: Double?
+
+    private static let outStatuses: Set<String> = ["O", "OUT", "INJ", "IR", "IL", "IL+", "IR+", "OFS", "SUSP"]
+
+    init(
+        sport: String,
+        player: String,
+        team: String = "",
+        from: String = "",
+        to: String = "",
+        toNote: String? = nil,
+        seenAt: Double? = nil
+    ) {
+        self.sport = sport
+        self.player = player
+        self.team = team
+        self.from = from
+        self.to = to
+        self.toNote = toNote
+        self.seenAt = seenAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sport = try c.decodeIfPresent(String.self, forKey: .sport) ?? ""
+        player = try c.decodeIfPresent(String.self, forKey: .player) ?? ""
+        team = try c.decodeIfPresent(String.self, forKey: .team) ?? ""
+        from = try c.decodeIfPresent(String.self, forKey: .from) ?? ""
+        to = try c.decodeIfPresent(String.self, forKey: .to) ?? ""
+        toNote = try c.decodeIfPresent(String.self, forKey: .toNote)
+        seenAt = try c.decodeIfPresent(Double.self, forKey: .seenAt)
+    }
+
+    var isStatusChange: Bool {
+        from.trimmingCharacters(in: .whitespaces).uppercased() != to.trimmingCharacters(in: .whitespaces).uppercased()
+    }
+
+    var fromDisplay: String {
+        let cleaned = from.trimmingCharacters(in: .whitespaces).uppercased()
+        return cleaned.isEmpty ? "Healthy" : cleaned
+    }
+
+    var toDisplay: String {
+        let cleaned = to.trimmingCharacters(in: .whitespaces).uppercased()
+        return cleaned.isEmpty ? "Healthy" : cleaned
+    }
+
+    enum Severity: Sendable {
+        case ruledOut
+        case questionable
+        case cleared
+    }
+
+    var severity: Severity {
+        let toUpper = to.trimmingCharacters(in: .whitespaces).uppercased()
+        if toUpper.isEmpty { return .cleared }
+        if Self.outStatuses.contains(toUpper) { return .ruledOut }
+        return .questionable
+    }
+}

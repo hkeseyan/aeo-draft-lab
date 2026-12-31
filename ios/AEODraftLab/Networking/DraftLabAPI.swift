@@ -33,6 +33,10 @@ final class DraftLabAPI {
         try await get(path: "/api/inseason/briefings")
     }
 
+    func fetchInjuryLog() async throws -> InjuryLogResponse {
+        try await get(path: "/api/injury-log")
+    }
+
     func fetchCoverageSummary() async throws -> CoverageSummaryResponse {
         try await get(path: "/api/inseason/coverage")
     }

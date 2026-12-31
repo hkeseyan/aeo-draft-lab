@@ -1,9 +1,12 @@
 import SwiftUI
 
-/// Tab 3: P3 Versioned Player Opinions (NBA / NHL / NFL).
+/// Tab 3: P3 Versioned Player Opinions (NBA / NHL / NFL) with search, inline version history,
+/// and 1-tap update to record new versioned takes without losing prior reasoning.
 struct OpinionsView: View {
     @Environment(AppState.self) private var appState
-    @State private var showingAddSheet = false
+    @State private var editorDraft: OpinionDraft?
+    @State private var isEditingExisting = false
+    @State private var expandedKeys: Set<String> = []
 
     private let sports = ["nba", "nhl", "nfl"]
 
@@ -39,15 +42,19 @@ struct OpinionsView: View {
                                 .tint(DLTheme.accent)
                                 .foregroundStyle(DLTheme.muted)
                                 .frame(maxWidth: .infinity, minHeight: 200)
-                        } else if appState.opinions.isEmpty {
+                        } else if appState.filteredOpinions.isEmpty {
                             VStack(spacing: 8) {
                                 Image(systemName: "text.bubble")
                                     .font(.title2)
                                     .foregroundStyle(DLTheme.muted)
-                                Text("No \(appState.opinionsSport.uppercased()) player opinions yet.")
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(DLTheme.ink)
-                                Text("Capture reasoned takes with scope & confidence. Catalysts will flag exceptions without silently mutating your opinion.")
+                                Text(
+                                    appState.opinionSearchText.isEmpty
+                                        ? "No \(appState.opinionsSport.uppercased()) player opinions yet."
+                                        : "No opinions match “\(appState.opinionSearchText)”."
+                                )
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(DLTheme.ink)
+                                Text("Capture reasoned takes with scope & confidence. Catalysts surface exceptions without silently mutating your opinion.")
                                     .font(.caption)
                                     .foregroundStyle(DLTheme.muted)
                                     .multilineTextAlignment(.center)
@@ -57,7 +64,7 @@ struct OpinionsView: View {
                             .padding(.horizontal, 16)
                         } else {
                             LazyVStack(spacing: 12) {
-                                ForEach(appState.opinions) { op in
+                                ForEach(appState.filteredOpinions) { op in
                                     opinionCard(op)
                                 }
                             }
@@ -71,10 +78,19 @@ struct OpinionsView: View {
                 }
             }
             .navigationTitle("Opinions")
+            .searchable(
+                text: Binding(
+                    get: { appState.opinionSearchText },
+                    set: { appState.opinionSearchText = $0 }
+                ),
+                placement: .navigationBarDrawer(displayMode: .automatic),
+                prompt: "Search player, stance, or reasoning"
+            )
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {
-                        showingAddSheet = true
+                        isEditingExisting = false
+                        editorDraft = OpinionDraft(sport: appState.opinionsSport)
                     } label: {
                         Image(systemName: "plus.circle.fill")
                             .foregroundStyle(DLTheme.accent)
@@ -87,8 +103,13 @@ struct OpinionsView: View {
                     }
                 }
             }
-            .sheet(isPresented: $showingAddSheet) {
-                AddOpinionSheet(initialSport: appState.opinionsSport)
+            .sheet(isPresented: Binding(
+                get: { editorDraft != nil },
+                set: { if !$0 { editorDraft = nil } }
+            )) {
+                if let draft = editorDraft {
+                    AddOpinionSheet(initialDraft: draft, isEditing: isEditingExisting)
+                }
             }
             .task {
                 if appState.opinions.isEmpty {
@@ -99,7 +120,9 @@ struct OpinionsView: View {
     }
 
     private func opinionCard(_ op: PlayerOpinion) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let isExpanded = expandedKeys.contains(op.key)
+
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text(op.player)
                     .font(.headline)
@@ -112,7 +135,7 @@ struct OpinionsView: View {
                 MetaTagPill(text: op.scope.capitalized)
                 MetaTagPill(text: op.teamContext.capitalized)
                 MetaTagPill(text: "\(op.confidence.capitalized) conf")
-                MetaTagPill(text: "v\(op.version)")
+                MetaTagPill(text: "v\(op.version)", tint: op.version > 1 ? DLTheme.accent : DLTheme.muted)
                 Spacer()
             }
 
@@ -121,10 +144,57 @@ struct OpinionsView: View {
                 .foregroundStyle(DLTheme.ink.opacity(0.92))
                 .fixedSize(horizontal: false, vertical: true)
 
-            if let updated = op.updatedAt {
-                Text("Updated \(DLTimeFormat.relativeOrShort(ms: updated))")
-                    .font(.caption2)
+            HStack {
+                if let updated = op.updatedAt {
+                    Text("Updated \(DLTimeFormat.relativeOrShort(ms: updated))")
+                        .font(.caption2)
+                        .foregroundStyle(DLTheme.muted)
+                }
+                Spacer()
+                if !op.history.isEmpty {
+                    Button(isExpanded ? "Hide History" : "History (\(op.history.count))") {
+                        if isExpanded { expandedKeys.remove(op.key) } else { expandedKeys.insert(op.key) }
+                    }
+                    .font(.caption2.weight(.semibold))
                     .foregroundStyle(DLTheme.muted)
+                }
+                Button("Update Take") {
+                    isEditingExisting = true
+                    editorDraft = OpinionDraft(from: op)
+                }
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(DLTheme.accent)
+            }
+
+            if isExpanded && !op.history.isEmpty {
+                Divider().overlay(DLTheme.border)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("PRIOR VERSIONS")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(DLTheme.muted)
+                    ForEach(op.history) { prior in
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text("v\(prior.version)")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(DLTheme.accent)
+                                Text("\(prior.stance.uppercased()) · \(prior.confidence.capitalized)")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(DLTheme.muted)
+                                Spacer()
+                                Text(DLTimeFormat.relativeOrShort(ms: prior.updatedAt))
+                                    .font(.caption2)
+                                    .foregroundStyle(DLTheme.muted)
+                            }
+                            Text(prior.reasoning)
+                                .font(.caption)
+                                .foregroundStyle(DLTheme.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(8)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(DLTheme.surfaceElevated))
+                    }
+                }
             }
         }
         .dlCard()
@@ -151,12 +221,14 @@ private struct AddOpinionSheet: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
 
+    let isEditing: Bool
     @State private var draft: OpinionDraft
     @State private var isSaving = false
     @State private var errorMessage: String?
 
-    init(initialSport: String) {
-        _draft = State(initialValue: OpinionDraft(sport: initialSport))
+    init(initialDraft: OpinionDraft, isEditing: Bool) {
+        self.isEditing = isEditing
+        _draft = State(initialValue: initialDraft)
     }
 
     var body: some View {
@@ -166,21 +238,25 @@ private struct AddOpinionSheet: View {
                 Form {
                     Section("Player & Scope") {
                         TextField("Player name", text: $draft.player)
+                            .disabled(isEditing)
                         Picker("Sport", selection: $draft.sport) {
                             Text("NBA").tag("nba")
                             Text("NHL").tag("nhl")
                             Text("NFL").tag("nfl")
                         }
+                        .disabled(isEditing)
                         Picker("Scope", selection: $draft.scope) {
                             Text("Redraft").tag("redraft")
                             Text("Dynasty").tag("dynasty")
                             Text("Keeper").tag("keeper")
                         }
+                        .disabled(isEditing)
                         Picker("Team Context", selection: $draft.teamContext) {
                             Text("General").tag("general")
                             Text("Contender").tag("contender")
                             Text("Rebuilding").tag("rebuilding")
                         }
+                        .disabled(isEditing)
                     }
                     .listRowBackground(DLTheme.surface)
 
@@ -212,14 +288,14 @@ private struct AddOpinionSheet: View {
                 }
                 .scrollContentBackground(.hidden)
             }
-            .navigationTitle("Save Opinion")
+            .navigationTitle(isEditing ? "Update Opinion" : "Save Opinion")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(isSaving ? "Saving…" : "Save") {
+                    Button(isSaving ? "Saving…" : (isEditing ? "Save New Version" : "Save")) {
                         Task { await save() }
                     }
                     .disabled(

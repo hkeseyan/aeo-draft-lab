@@ -405,10 +405,21 @@ enum SampleData {
             confidence: "high",
             reasoning: "Keep in starting lineup when Q; only swap if ruled OUT pre-lock with a worthy games-cap replacement.",
             excluded: false,
-            version: 1,
+            version: 2,
             updatedAt: twelveMinAgoMs,
-            createdAt: twelveMinAgoMs,
-            source: "user"
+            createdAt: twelveMinAgoMs - 86400 * 1000,
+            source: "user",
+            history: [
+                OpinionHistoryEntry(
+                    version: 1,
+                    stance: "like",
+                    confidence: "medium",
+                    reasoning: "Core elite 3PM anchor; watch back-to-back rest nights.",
+                    excluded: false,
+                    updatedAt: twelveMinAgoMs - 86400 * 1000,
+                    source: "user"
+                ),
+            ]
         ),
         PlayerOpinion(
             key: "tari eason::redraft::contender",
@@ -458,6 +469,7 @@ enum SampleData {
                 fetchedAt: ISO8601DateFormatter().string(from: Date()),
                 leagueKey: "478.l.69840",
                 leagueName: "Exhibit 10",
+                keeper: KeeperAdviceSummary(costType: "dollar", maxKeepers: 4, season: "2026", notes: []),
                 count: 1,
                 offers: [
                     PendingTradeOffer(
@@ -467,8 +479,22 @@ enum SampleData {
                         partnerTeamName: "Sunny's Squad",
                         proposedAt: ISO8601DateFormatter().string(from: Date().addingTimeInterval(-3600)),
                         note: "Need 3PM, offering big-man stocks.",
-                        giving: [PendingTradePlayer(key: "p1", name: "Cameron Johnson", position: "SF,PF")],
-                        receiving: [PendingTradePlayer(key: "p2", name: "Walker Kessler", position: "C")],
+                        giving: [
+                            PendingTradePlayer(
+                                key: "p1",
+                                name: "Cameron Johnson",
+                                position: "SF,PF",
+                                keeper: PlayerKeeperInfo(cost: 9, canKeep: true, yearsKept: 0, why: "drafted $8", label: "keep $9")
+                            ),
+                        ],
+                        receiving: [
+                            PendingTradePlayer(
+                                key: "p2",
+                                name: "Walker Kessler",
+                                position: "C",
+                                keeper: PlayerKeeperInfo(cost: 14, canKeep: true, yearsKept: 1, why: "drafted $13", label: "keep $14")
+                            ),
+                        ],
                         containsDraftPicks: false,
                         complete: true
                     ),
@@ -481,8 +507,21 @@ enum SampleData {
             fetchedAt: ISO8601DateFormatter().string(from: Date()),
             leagueKey: nil,
             leagueName: leagueId,
+            keeper: nil,
             count: 0,
             offers: []
+        )
+    }
+
+    static var sampleInjuryLog: InjuryLogResponse {
+        InjuryLogResponse(
+            lastCheckAt: twelveMinAgoMs,
+            checks: 48,
+            changes: [
+                InjuryChangeRecord(sport: "nba", player: "Stephen Curry", team: "GSW", from: "Q", to: "O", toNote: "Right knee management", seenAt: nowMs - 25 * 60 * 1000.0),
+                InjuryChangeRecord(sport: "nhl", player: "Auston Matthews", team: "TOR", from: "DTD", to: "IR", toNote: "Lower-body", seenAt: nowMs - 95 * 60 * 1000.0),
+                InjuryChangeRecord(sport: "nba", player: "Tari Eason", team: "HOU", from: "O", to: "", toNote: "Cleared to play", seenAt: nowMs - 3 * 3600 * 1000.0),
+            ]
         )
     }
 
