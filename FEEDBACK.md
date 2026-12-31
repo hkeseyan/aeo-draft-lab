@@ -154,6 +154,12 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
 
 ## Entries
 
+- 🔧 2026-12-31 — **"Goes" for AEO looks right, but only while the usual keepers are kept** (the user, after reading the real past drafts):
+  - **TE:** late TEs in past drafts mostly mean the best ones (McBride, Bowers) were kept. An elite TE who is not kept is still valued highly and can go in rounds 1-2.
+  - **TE keepers:** a TE needs tremendous value to take one of the 3 keeper spots. A tier-2 TE (about TE3-7, e.g. Warren or Fannin) at about a 10th is kept mainly when the team has no 3 better options and can't trade for them.
+  - **RB:** the league is RB-heavy (R4, R6, R9 look right; R2 is probably closer to even with WR). RBs with any keeper value are very likely kept, including ones drafted 5th-9th or undrafted who became good RB2s, so many would-be round 2-4 RBs are gone. Teams then take lower-ADP RBs in their place, ahead of equivalent QB/TE/WR, unless the trade-off is too big.
+  - **Rounds 1-2:** most teams take 1 RB and 1 WR, unless they keep 2 RBs or 2 WRs.
+  - *Built the same day* (see SPECS.md): "Goes" is measured against each past season's ADP (needs one **Re-read**), and likely keepers favour RBs and ask more of a TE. *Still open:* the rounds 1-2 habit; checking the new figures on real data.
 - 🆕 2026-12-31 — **Later: the unbuilt trade-analysis ideas from PR #93** ("make sure we also capture the unfinished ideas"). Not being built now; written up with what each needs in `docs/TRADE_ANALYSIS_IDEAS.md`.
 - ✅ 2026-12-31 — **Tighten the Yahoo sign-in using the check from PR #93, then close that PR** ("Port fix then close"). Done: the Yahoo connection is saved only for a sign-in the signed-in admin started in the same browser.
 - 🔧 2026-12-31 — **Fantastic and AEOK: judge keeper value from the early 2027 price estimate** ("Use 2027 estimate"), not rest-of-season rank, so bids and trade verdicts agree with the Keep / Close / Drop call. Follow-up to the ROS-rank entry. **Built the same day**; not checked on real data.
