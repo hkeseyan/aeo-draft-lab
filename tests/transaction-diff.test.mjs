@@ -95,4 +95,60 @@ assert.equal(s5.diff.commishActions.length, 1);
 assert.equal(s5.diff.commishActions[0].involvesMyTeam, true);
 assert.equal(s5.diff.requiresLineupReaudit, true);
 
+// 6. Pending/failed status or empty transaction_key are ignored; successful and missing status are kept.
+const emptyBase = diffTransactions(null, [], MY_TEAM, NOW).nextState;
+const myDrop = (key, extra) => ({
+  transaction_key: key,
+  type: 'drop',
+  timestamp: SEC(10),
+  players: [{ player_key: '478.p.500', name: 'Mine', pos: 'C', team: 'DEN', type: 'drop', source_type: 'team', source_team_key: MY_TEAM, destination_type: 'waivers' }],
+  ...extra,
+});
+const ignored = diffTransactions(
+  emptyBase,
+  [myDrop('478.l.69840.tr.20', { status: 'pending' }), myDrop('478.l.69840.tr.21', { status: 'failed' }), myDrop('', { status: 'successful' })],
+  MY_TEAM,
+  NOW,
+);
+assert.equal(ignored.diff.newCount, 0);
+assert.equal(ignored.diff.myMoves.length, 0);
+assert.equal(ignored.diff.requiresLineupReaudit, false);
+const kept = diffTransactions(
+  emptyBase,
+  [myDrop('478.l.69840.tr.22', { status: 'successful' }), myDrop('478.l.69840.tr.23', {})],
+  MY_TEAM,
+  NOW,
+);
+assert.equal(kept.diff.newCount, 2);
+assert.equal(kept.diff.requiresLineupReaudit, true);
+
+// 7. Plain drop by me: dropped_or_traded move, byMe true, re-audit.
+const plainDrop = diffTransactions(emptyBase, [myDrop('478.l.69840.tr.24', { status: 'successful' })], MY_TEAM, NOW);
+assert.equal(plainDrop.diff.myMoves.length, 1);
+assert.equal(plainDrop.diff.myMoves[0].direction, 'dropped_or_traded');
+assert.equal(plainDrop.diff.newlyDropped[0].byMe, true);
+assert.equal(plainDrop.diff.requiresLineupReaudit, true);
+
+// 8. Trade where my team is the source: dropped_or_traded move and re-audit (trades are not "drops").
+const tradeTxn = {
+  transaction_key: '478.l.69840.tr.25',
+  type: 'trade',
+  status: 'successful',
+  timestamp: SEC(10),
+  players: [
+    { player_key: '478.p.600', name: 'Traded Away', pos: 'PF', team: 'MIA', type: 'trade', source_type: 'team', source_team_key: MY_TEAM, destination_type: 'team', destination_team_key: RIVAL_TEAM },
+  ],
+};
+const trade = diffTransactions(emptyBase, [tradeTxn], MY_TEAM, NOW);
+assert.equal(trade.diff.myMoves.length, 1);
+assert.equal(trade.diff.myMoves[0].direction, 'dropped_or_traded');
+assert.equal(trade.diff.requiresLineupReaudit, true);
+
+// 9. Baseline leaves out drops older than 48h and waiver results older than 7 days.
+const oldDrop = myDrop('478.l.69840.tr.26', { status: 'successful', timestamp: SEC(49 * 60) });
+const oldWaiver = { ...baseTxns[0], transaction_key: '478.l.69840.tr.27', timestamp: SEC(8 * 24 * 60) };
+const oldBase = diffTransactions(null, [oldDrop, oldWaiver], MY_TEAM, NOW);
+assert.equal(oldBase.nextState.recentDrops.length, 0);
+assert.equal(oldBase.nextState.recentWaiverOutcomes.length, 0);
+
 console.log('Transaction diff: baseline watermark, KV hash stability, rival drops, FAAB claims, and commissioner overrides passed.');
