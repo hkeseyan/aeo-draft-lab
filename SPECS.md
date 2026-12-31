@@ -421,13 +421,19 @@ player in the keeper table and in that advice, including who is assumed kept.
   back into a round; the rounds saved against keeping him again (one round
   earlier) count at 30%, and only when he is worth keeping next season. Nothing
   when that would pass the three keeper seasons, or without a known age.
+- **Basketball (Game of Zones):** next season comes from the rest-of-season
+  ranks priced on the league's last auction, as above. The season after moves
+  that price by age from the league's player list (up 8% through age 27, down
+  10% after), and this season counts in trade verdicts over about Oct 20 to
+  April 12. The age curve is a starting guess. No early price estimate and no
+  suggested bids.
 - **This season (football auction leagues):** while the season priced by the
   draft is under way and ROS ranks are pasted, each traded player is worth the
   auction price of his rank, above the minimum, times the share of 17 weeks
   left. The verdict then reads overall: this season in full plus keeping at
   half; with **My season: out of it** (kept in the browser, per league) this
   season counts a quarter. These weights are starting choices, not fitted.
-  Snake and basketball verdicts cover keeping only.
+  Snake verdicts cover keeping only.
 - **FAAB bids (first pass, not fitted to data):** the suggested bid moves by 1%
   of the season budget per round of keeper value gained (auction: per $2),
   capped at 10% either way, net of the suggested drop, and claims are reordered
@@ -764,13 +770,17 @@ Each player has two values, built this way:
   the seasons. Production is `nfl-production.js`, rebuilt by hand with
   `node scripts/build-nfl-production.mjs <season>` (nflverse stats, CC-BY-4.0).
 
-**Gap** is market rank minus Mine rank among rostered players. **Trade check**
-totals Market and Mine for each side, under that side's outlook; picks count at
-market value. When one side has more pieces (2-for-1), its extra, smallest ones
-count only above 800, for the roster spot each takes; the plain sum is shown
-beside it. 800 was fitted on 39 uneven 2026 trades in the user's superflex
-leagues, using values from 2026-12-31: a rough check, not a model. Picks
-(next three drafts, after Sleeper's trades) carry market value only.
+**Outlook** (contending, neutral, rebuilding; set per team, kept in the browser)
+moves the blended Mine by up to 30%: rebuilding raises what is worth more later
+than now, contending the reverse. "Now" is FantasyCalc's single-season value
+(`redraftValue`); where it has none, age against a prime age (QB 29, RB 25, WR
+and TE 27) moves it up to 20%. Picks move the full 30%. **Gap** is Mine minus
+Market. **Trade check** totals Market and Mine for each side, under that side's
+outlook. When one side has more pieces (2-for-1), its extra, smallest ones count
+only above 800, for the roster spot each takes; the plain sum is shown beside it.
+800 was fitted on 39 uneven 2026 trades in the user's superflex leagues, using
+values from 2026-12-31: a rough check, not a model. Picks are the next three
+drafts, after Sleeper's trades.
 
 ## App shape
 
