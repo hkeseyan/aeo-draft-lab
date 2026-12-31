@@ -1,6 +1,7 @@
 # Keeper leagues: where things stand and what's next
 
-Pick-up notes, last updated 2026-12-31. Behavior is specified in `SPECS.md`
+Pick-up notes, last updated 2026-12-31. Open questions are under "Next
+steps". Behavior is specified in `SPECS.md`
 ("Yahoo NFL import" and "Keeper-adjusted round values"). Open requests are in
 `FEEDBACK.md`.
 
@@ -50,12 +51,18 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
 
 ## Next steps
 
-1. **Use keeper costs in trade and waiver decisions** (requested 2026-12-30, not
-   built).
+1. **Use keeper costs in trade and waiver decisions** (requested 2026-12-30;
+   labels live once PR #187 merges).
    - Done: the rules are in `public/keeper-rules.js`; Trade Lab's pending offers
      and MCP `get_pending_trades` show each player's cost and eligibility
      (`yahoo-keeper-costs.js`). Not yet checked on real Yahoo data.
-   - To do: the same in waiver advice.
+   - Done: Waiver Lab reports label pickups and drops the same way. Also not
+     checked on real data.
+   - Questions for the user, with the recommended answer:
+     1. Should keeper cost change bids, rankings or trade verdicts? Recommended:
+        not yet. Keep labels until next-season values exist (item 4).
+     2. Close PR #93? Recommended: yes. Its cost rules are covered; its market
+        value and projection analysis can be read from the branch later.
    - [PR #93](https://github.com/hkeseyan/aeo-draft-lab/pull/93) is **open,
      unmerged and conflicting with `main`**. It has server-side keeper costs and
      trade analysis for the two NFL auction leagues (`yahoo-auction-draft.js`,

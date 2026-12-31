@@ -366,7 +366,10 @@ league from its own Yahoo settings. Two real redraft leagues imported fine
 renewed league has not drafted) and any keeper history, cached a day in KV
 (`keeperBasis:<league>`). Trade Lab's pending offers, and the MCP
 `get_pending_trades` result, give each player's cost to keep next season, years
-kept, or why he can't be kept; auction offers also total each side. A player
+kept, or why he can't be kept; auction offers also total each side. Waiver Lab
+reports (and the scheduled FAAB email) label pickups, suggested drops and, for
+basketball, the roster table the same way, for synced Yahoo players only; only
+the admin's reports carry them, and bids and rankings ignore them. A player
 whose price is unknown gets no label, and a failed read adds a note without
 failing the offers. The labels are information only: they accept or reject
 nothing.
@@ -1012,7 +1015,9 @@ most ever taken at a position, ADP decides. A switch turns it off (remembered in
 the browser), and **What it changes compared with ADP only** shows QB/RB/WR/TE
 gone by the end of rounds 2, 4, 6, 9 and 12 (league vs ADP) and every rostered
 player who changes round. It affects keeper values and assumed rival keepers,
-not the mock draft's rival picks. Code: `public/draft-lean.js`.
+not the mock draft's rival picks. The line beside the switch says how many picks
+and keeper picks were read from each season, so a short or unmarked draft shows.
+Code: `public/draft-lean.js`.
 
 **Keeper cost/value**: a dedicated table, every currently-kept player
 league-wide with owner, position, cost round, ADP round, the round he'd go
@@ -1143,8 +1148,9 @@ import runs, so Save can only create, never silently overwrite.
 **Sleeper import**: paste a public Sleeper league ID into the Leagues tab to
 pull that league's owners and current rosters into the edit form for review.
 Sleeper doesn't expose ADP/ECR/projections or a reliable draft-type/superflex
-flag, so those aren't guessed — only owners/rosters get pre-filled, and
-nothing saves until you review the form and click Save, same as manual entry.
+flag, so those aren't guessed. It does report the league type (redraft, keeper
+or dynasty), which is filled in with the owners and rosters; nothing saves until
+you review the form and click Save, same as manual entry.
 
 **Fantrax import**: paste a Fantrax league ID to pull owners and rosters via
 Fantrax's `fxea` external API — no login, no OAuth, and no app-approval queue, which

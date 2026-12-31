@@ -3,10 +3,12 @@ import worker from '../worker.js';
 import {
   auditMultiDayLineups,
   auditSingleDayLineup,
+  expectedStarterCounts,
   lineupAuditContentHash,
   normalizeSlotKey,
   normalizeTeamCode,
   slotAcceptsPlayer,
+  starterCountsFromSettings,
 } from '../lineup-audit.js';
 import { COVERAGE_STATUS } from '../coverage-ledger.js';
 import { buildNbaSeasonSnapshot, currentNbaSeason, nbaSeasonKey } from '../waiver-schedules.js';
@@ -610,6 +612,105 @@ try {
   const injIssues = withSecondGuard.issues.filter((i) => i.code === 'injured_starter_with_replacement');
   assert.equal(injIssues.length, 1);
   assert.deepEqual(injIssues[0].replacements.map((r) => r.name), ['Coby White']);
+}
+
+// 11. Extra edge cases.
+{
+  const cProfile = { ...NBA_PROFILE, starters: { C: 1 } };
+  const starterC = (status) => ({ player_key: 's', name: 'Starter C', pos: 'C', team: 'LAL', roster_slot: 'C', injury_status: status });
+  const benchC = (status, team = 'DEN') => ({ player_key: 'b', name: 'Bench C', pos: 'C', team, roster_slot: 'BN', injury_status: status });
+
+  // Q / GTD starter with a healthy playing bench player -> zero issues.
+  for (const status of ['Q', 'GTD']) {
+    const r = auditSingleDayLineup({
+      date: '2026-12-30',
+      roster: [starterC(status), benchC('')],
+      playingTeams: ['LAL', 'DEN'],
+      profile: cProfile,
+    });
+    assert.equal(r.issues.length, 0, `${status} starter alone is not an alert`);
+  }
+
+  // Only bench option is Q / OUT / O -> no replacement offered for OUT starter.
+  for (const status of ['Q', 'OUT', 'O']) {
+    const r = auditSingleDayLineup({
+      date: '2026-12-30',
+      roster: [starterC('OUT'), benchC(status)],
+      playingTeams: ['LAL', 'DEN'],
+      profile: cProfile,
+    });
+    assert.equal(r.issues.length, 0, `bench ${status} is not a valid replacement`);
+  }
+
+  // NFL: bye bench player is not offered for OUT starter; null currentWeek never alerts on bye.
+  const nflProfile = { ...NFL_PROFILE, starters: { RB: 1 } };
+  const byeBench = auditSingleDayLineup({
+    date: '2026-12-27',
+    roster: [
+      { player_key: 'r1', name: 'Out RB', pos: 'RB', team: 'IND', roster_slot: 'RB', injury_status: 'OUT' },
+      { player_key: 'r2', name: 'Bye RB', pos: 'RB', team: 'LAR', roster_slot: 'BN', injury_status: '', bye_week: 17 },
+    ],
+    profile: nflProfile,
+    currentWeek: 17,
+  });
+  assert.equal(byeBench.issues.length, 0, 'bye bench player must not be offered');
+  const nullWeek = auditSingleDayLineup({
+    date: '2026-12-27',
+    roster: [
+      { player_key: 'r1', name: 'Bye RB', pos: 'RB', team: 'IND', roster_slot: 'RB', injury_status: '', bye_week: 17 },
+      { player_key: 'r2', name: 'Bench RB', pos: 'RB', team: 'LAR', roster_slot: 'BN', injury_status: '' },
+    ],
+    profile: nflProfile,
+    currentWeek: null,
+  });
+  assert.equal(nullWeek.issues.some((i) => i.code === 'bye_starter_with_replacement'), false);
+  assert.equal(nullWeek.issues.length, 0);
+
+  // Daily: [] means no games (resolved); blank team is unknown (no idle alert, no suggestion).
+  const noGames = auditSingleDayLineup({
+    date: '2026-12-30',
+    roster: [starterC(''), benchC('')],
+    playingTeams: [],
+    profile: cProfile,
+  });
+  assert.equal(noGames.complete, true);
+  assert.equal(noGames.uncertainty.length, 0);
+  assert.equal(noGames.issues.length, 0, 'nobody plays, so no bench swap exists');
+  const blankStarter = auditSingleDayLineup({
+    date: '2026-12-30',
+    roster: [{ ...starterC(''), team: '' }, benchC('')],
+    playingTeams: ['DEN'],
+    profile: cProfile,
+  });
+  assert.equal(blankStarter.issues.length, 0, 'blank starter team is unknown, not idle');
+  const blankBench = auditSingleDayLineup({
+    date: '2026-12-30',
+    roster: [starterC(''), benchC('', '')],
+    playingTeams: ['DEN'],
+    profile: cProfile,
+  });
+  assert.equal(blankBench.issues.length, 0, 'blank bench team is never suggested');
+
+  // Starter-count helpers.
+  assert.deepEqual(starterCountsFromSettings({ PG: 1, C: 2 }, 'nba'), { PG: 1, C: 2 });
+  assert.deepEqual(
+    starterCountsFromSettings([
+      { position: 'C', count: 1, isStarting: true },
+      { position: 'SG', count: 1, isStarting: false },
+      { position: 'BN', count: 3 },
+      { position: 'IR', count: 1 },
+      { position: 'IL+', count: 1 },
+      { position: 'TAXI', count: 1 },
+    ], 'nba'),
+    { C: 1 }
+  );
+  assert.deepEqual(starterCountsFromSettings({ UT: 1, UTIL: 2, BN: 4 }, 'nba'), { UTIL: 3 });
+  assert.equal(starterCountsFromSettings(null, 'nba'), null);
+  assert.equal(starterCountsFromSettings([{ position: 'BN', count: 3 }], 'nba'), null);
+  assert.equal(starterCountsFromSettings({}, 'nba'), null);
+  assert.deepEqual(expectedStarterCounts(NBA_PROFILE, { C: 2 }), { C: 2 });
+  assert.deepEqual(expectedStarterCounts(NBA_PROFILE, [{ position: 'BN', count: 3 }]), NBA_PROFILE.starters);
+  assert.deepEqual(expectedStarterCounts({ sport: 'nba', starters: { PG: 1, UT: 1, UTIL: 1, BN: 2 } }, 'junk'), { PG: 1, UTIL: 2 });
 }
 
 console.log('Lineup audit & P1 pilot end-to-end: NBA/NHL/NFL slots, post-txn resets, schedule fail-closed, VERIFIED_SAFE, KV hash-skipping, intentional bench holds, and false-negative log passed.');

@@ -90,6 +90,27 @@ export function playerKeeper(basis, profile, player) {
     label: canKeep ? `keep ${auction ? '$' : 'R'}${cost}` : `can't keep: ${why}` };
 }
 
+// Waiver reports name players, so match each back to the synced row that carries
+// his Yahoo key. A pasted CSV has none, and two players sharing a name and
+// position are left unlabelled rather than guessed.
+export function labelWaiverReport(report, input, advice) {
+  const rows = [...(input.roster || []), ...(input.available || [])].filter((p) => playerId(p.provider_player_id || p.player_key));
+  const find = (name, pos) => {
+    let hits = rows.filter((p) => p.name === name);
+    if (hits.length > 1 && pos) hits = hits.filter((p) => String(p.pos || '').toUpperCase() === String(pos).toUpperCase());
+    const keys = new Set(hits.map((p) => p.provider_player_id || p.player_key));
+    return keys.size === 1 ? advice.player({ key: [...keys][0], pos: hits[0].pos }) : null;
+  };
+  const label = (list) => (list || []).forEach((p) => {
+    p.keeper = find(p.name, p.pos);
+    if (p.suggestedDrop) p.dropKeeper = find(p.suggestedDrop);
+  });
+  label(report.recommendations);
+  label(report.rosterOpportunity);
+  report.keeper = advice.summary;
+  return report;
+}
+
 // What the advice tools attach to a response: {notes, maxKeepers} plus a lookup.
 export async function keeperAdvice(options) {
   const { profile } = options;

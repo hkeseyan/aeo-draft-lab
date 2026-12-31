@@ -27,7 +27,8 @@
       let last = 0;
       curve[pos] = taken[pos].map(list => (last = Math.max(last, Math.round(10 * list.reduce((a, b) => a + b, 0) / list.length) / 10)));
     });
-    return { teams, seasons: used.map(s => String(s.season)), curve };
+    const counts = used.map(s => ({ season: String(s.season), picks: s.picks.length, keepers: s.picks.filter(p => p.keeper).length }));
+    return { teams, seasons: counts.map(c => c.season), counts, curve };
   }
 
   // players: sorted by ADP. Returns them in the order this league would take them.

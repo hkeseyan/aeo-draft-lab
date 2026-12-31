@@ -1,7 +1,7 @@
 // Server-side keeper costs, with made-up Yahoo responses.
 import assert from 'node:assert/strict';
 import worker from '../worker.js';
-import { isKeeperLeague, keeperAdvice, playerKeeper } from '../yahoo-keeper-costs.js';
+import { isKeeperLeague, keeperAdvice, labelWaiverReport, playerKeeper } from '../yahoo-keeper-costs.js';
 
 class MemoryKv {
   constructor(entries = {}) { this.data = new Map(Object.entries(entries).map(([k, v]) => [k, JSON.stringify(v)])); }
@@ -77,6 +77,26 @@ try {
   assert.deepEqual([{ key: '470.p.1', pos: 'RB' }, { key: '470.p.2', pos: 'QB' }, { key: '470.p.3', pos: 'WR' }].map((p) => advice.player(p).cost), [31, 6, 2]);
   assert.equal(advice.player({ key: '470.p.2', pos: '' }), null, 'unknown position could be a QB');
   assert.equal(playerKeeper({ picks: {} }, { id: 'aeok-auction' }, { key: '470.p.1' }), null);
+
+  // Waiver reports match players back to their Yahoo keys by name.
+  const report = labelWaiverReport(
+    { recommendations: [{ name: 'Add', pos: 'RB', suggestedDrop: 'Cut' }, { name: 'Twin', pos: 'WR' }, { name: 'Pasted', pos: 'TE' }] },
+    { available: [{ name: 'Add', pos: 'RB', provider_player_id: '470.p.1' }, { name: 'Twin', pos: 'WR', player_key: '470.p.2' }, { name: 'Twin', pos: 'WR', player_key: '470.p.3' }, { name: 'Pasted', pos: 'TE' }],
+      roster: [{ name: 'Cut', pos: 'WR', provider_player_id: '470.p.9' }] }, advice);
+  assert.deepEqual(report.recommendations.map((p) => p.keeper?.cost ?? null), [31, null, null]);
+  assert.equal(report.recommendations[0].dropKeeper.cost, 2);
+  assert.equal(report.keeper.costType, 'dollar');
+
+  // The route: a signed-in admin's report carries the costs.
+  const reportKv = new MemoryKv({
+    'league:aeo-keepers': { id: 'aeo-keepers', name: 'AEO', sport: 'nfl', leagueType: 'keeper', keeperCostType: 'round', maxKeepers: 3, yahooLeagueKey: league, teams: 12 },
+    'yahooAuth:default': { access_token: 't', expires_at: Date.now() + 600000 }
+  });
+  const posted = await worker.fetch(new Request('https://draft.test/api/inseason/reports?league=aeo-keepers', { method: 'POST', headers: { 'x-auth-token': 'secret', 'content-type': 'application/json' },
+    body: JSON.stringify({ week: 5, available: [{ name: 'Player 1', pos: 'WR', provider_player_id: '461.p.1' }], roster: [{ name: 'Player 4', pos: 'TE', provider_player_id: '461.p.4' }] }) }), { AUTH_TOKEN: 'secret', MOCKS: reportKv }, {});
+  const saved = await posted.json();
+  assert.ok(posted.ok, JSON.stringify(saved));
+  assert.equal(saved.recommendations[0].keeper.label, 'keep R5');
 
   // A failed Yahoo read leaves a note and no costs.
   const failed = await keeperAdvice({ kv: new MemoryKv(), key: league, profile: { id: 'fantastic-auction', keeperCostType: 'dollar' },

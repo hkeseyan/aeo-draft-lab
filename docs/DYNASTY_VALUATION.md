@@ -30,9 +30,10 @@ Sleeper. All have 12 teams and full or half PPR.
 | Die-Nasty | superflex | half PPR, 6-pt pass TD, TE +1 | QB, 2 RB, 3 WR, TE, 2 FLEX, SF | 5 / 3 |
 
 Only Peak D23, Peak D24 and GSB have profiles in in-season coverage, and those
-are **saved as `redraft`**: the Sleeper importer (`GET /api/import/sleeper/:id`)
-sets no `leagueType`. Fix that and import the other three before any valuation
-reads a profile.
+are **saved as `redraft`**. The Sleeper importer (`GET /api/import/sleeper/:id`)
+was fixed on 2026-12-31 and now sets the type, but those saved profiles do not
+change by themselves: set them to dynasty on the Leagues tab, and import the
+other three, before any valuation reads a profile.
 
 Also known: an MFL league imported as dynasty on 2026-08-24, current status
 unknown. Game of Zones Dynasty is a keeper league despite its name
@@ -100,8 +101,8 @@ search.
 - **C. Both, side by side (chosen):** Market and Mine stay separate, as Market $
   and Target $ do in auction leagues. The gap is the trade signal.
 
-Build order: fix the Sleeper league type; add Market with its credit line and a
-3-hour cache; add Mine; then the trade view.
+Build order: correct the saved Sleeper profiles; add Market with its credit line
+and a 3-hour cache; add Mine; then the trade view.
 
 ## Replicating KeepTradeCut
 
