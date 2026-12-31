@@ -4920,54 +4920,11 @@ function byKeeperChoice(habits){
   const want=x=>!habits?x.val:x.pos==='RB'?x.val+habits.rbExtra:x.pos==='TE'&&x.val<habits.teFull?x.val-habits.teShort:x.val;
   return (a,b)=>group(a)-group(b)||(group(a)===0?want(b)-want(a):group(a)===1?b.val-a.val:0);
 }
-// In AEO most teams take one running back and one receiver with their first two
-// picks, unless they keep two of one (the user, 2026-12-31). So in rounds 1-2 a
-// player waits for the next team with room for his position. queue: in the order
-// they'd otherwise go. held: the kept players as [{id,team,pos}]. Returns id ->
-// overall pick.
-function seatEarly(queue,open,pickOwner,held,paid){
-  const last=2*LEAGUE.teams, kept={}, early={};
-  const add=(by,team,pos)=>{const t=by[team]=by[team]||{};t[pos]=(t[pos]||0)+1;};
-  held.forEach(x=>add(kept,x.team,x.pos));
-  paid.forEach(x=>{if(x.pick<=last)add(early,x.k.team,x.p.pos);});   // a keeper on an early pick is one of the two
-  const room=(team,pos)=>{
-    if(pos!=='RB'&&pos!=='WR')return true;
-    const other=pos==='RB'?'WR':'RB';
-    return ((early[team]||{})[pos]||0)<(((kept[team]||{})[other]||0)>=2?2:1);
-  };
-  const left=queue.slice(), out=new Map();
-  open.forEach(ov=>{
-    if(!left.length)return;
-    let i=0;
-    if(ov<=last){
-      const team=pickOwner(ov);
-      i=Math.max(0,left.findIndex(p=>room(team,p.pos)));
-      add(early,team,left[i].pos);
-    }
-    out.set(left.splice(i,1)[0].id,ov);
-  });
-  return out;
-}
-function keeperDraftBoard(keepers,pickOwner,lean=activeLean(),adpOf=marketAdp,habits=activeKeeperHabits()){
+function keeperDraftBoard(keepers,pickOwner,lean=activeLean(),adpOf=marketAdp){
   const {paid}=payKeepers(keepers,pickOwner||ownerOf);
   const used=new Set(paid.map(x=>x.pick)), own=new Map(paid.map(x=>[x.p.id,x.pick]));
   const open=[];for(let o=1;o<=totalPicks;o++)if(!used.has(o))open.push(o);
   const gone=new Set(keepers.map(k=>(findPlayer(k.name)||{}).id));
-  if(habits){
-    const owner=pickOwner||ownerOf;
-    const free=PLAYERS.filter(p=>!gone.has(p.id)).sort((a,b)=>adpOf(a)-adpOf(b));
-    const queue=list=>lean?DraftLean.order(list,lean):list;
-    const held=keepers.map(k=>{const p=findPlayer(k.name);return p&&{id:p.id,team:k.team,pos:p.pos};}).filter(Boolean);
-    const base=seatEarly(queue(free),open,owner,held,paid);
-    return player=>{
-      if(!gone.has(player.id))return base.get(player.id)||null;
-      // A kept player is priced as if he were not: his own pick handed back.
-      const rest=held.filter(x=>x.id!==player.id), mine=own.get(player.id);
-      let at=free.findIndex(p=>adpOf(p)>=adpOf(player));if(at<0)at=free.length;
-      const picksLeft=mine==null?open:open.concat(mine).sort((a,b)=>a-b);
-      return seatEarly(queue(free.slice(0,at).concat(player,free.slice(at))),picksLeft,owner,rest,paid.filter(x=>x.p.id!==player.id)).get(player.id)||null;
-    };
-  }
   if(lean){
     const free=PLAYERS.filter(p=>!gone.has(p.id)).sort((a,b)=>adpOf(a)-adpOf(b));
     const ranks=list=>new Map(DraftLean.order(list,lean).map((p,i)=>[p.id,i]));
@@ -5001,7 +4958,7 @@ function projectKeepers(base,teams,pickOwner,habits=activeKeeperHabits(),adpOf=m
   let extra=[];
   const choice=byKeeperChoice(habits);
   for(let pass=0;pass<2;pass++){
-    const goes=keeperDraftBoard(base.concat(extra),pickOwner,undefined,adpOf,habits);
+    const goes=keeperDraftBoard(base.concat(extra),pickOwner,undefined,adpOf);
     extra=teams.flatMap(t=>t.roster.map(r=>{
         const p=findPlayer(r.name);if(!p)return null;
         // A round I called for him decides what he's worth keeping.
@@ -6922,7 +6879,7 @@ function renderDraftLean(keepers){
   // What was read, per season, so a short or unmarked draft stands out.
   const counts=(lean&&lean.counts)||[];
   const read=counts.map(c=>`${c.season}: ${c.picks} picks, ${c.keepers} of them keepers`).join('; ');
-  const habitText=habits?` Likely keepers: an RB counts ${habits.rbExtra} rounds extra; a TE worth under ${habits.teFull} rounds counts ${habits.teShort} less. No one is assumed to keep a K or DEF. In rounds 1-2 a team takes at most one RB and one WR, unless it keeps two of the other.`:'';
+  const habitText=habits?` Likely keepers: an RB counts ${habits.rbExtra} rounds extra; a TE worth under ${habits.teFull} rounds counts ${habits.teShort} less. No one is assumed to keep a K or DEF.`:'';
   el('draftLeanStatus').textContent=(lean?'From the '+lean.seasons.join(', ')+' draft'+(lean.seasons.length>1?'s':'')+'; keeper picks not counted.'+(read?' Read '+read+'.':''):linked?'ADP only until the past drafts are read.':'')+habitText;
   if(lean||habits)renderDraftLeanDiff(lean,keepers);
 }
@@ -6943,8 +6900,7 @@ function renderDraftLeanDiff(lean,keepers){
   if(!lean)return;
   const gone=new Set(keepers.map(k=>(findPlayer(k.name)||{}).id));
   const free=PLAYERS.filter(p=>!gone.has(p.id)).sort((a,b)=>marketAdp(a)-marketAdp(b));
-  const used=new Set(payKeepers(keepers,ownerOf).paid.map(x=>x.pick));
-  const plain=keeperDraftBoard(keepers,undefined,null,marketAdp,null), leaned=keeperDraftBoard(keepers,undefined,lean);
+  const theirs=DraftLean.order(free,lean), used=new Set(payKeepers(keepers,ownerOf).paid.map(x=>x.pick));
   const rounds=[2,4,6,9,12].filter(r=>r<=LEAGUE.rounds);
   const table=document.createElement('table');table.className='keeper-table';
   const row=(cells,tag)=>{const tr=table.insertRow();cells.forEach(c=>{const td=document.createElement(tag||'td');td.textContent=c;tr.appendChild(td);});};
@@ -6954,11 +6910,11 @@ function renderDraftLeanDiff(lean,keepers){
   // and only the picks keepers have not used are drafted; then ADP on it.
   rounds.forEach(r=>{
     let n=0;for(let o=1;o<=r*LEAGUE.teams;o++)if(!used.has(o))n++;
-    const here=pos=>free.filter(p=>{const at=leaned(p);return p.pos===pos&&at&&at<=r*LEAGUE.teams;}).length;
-    row(['R'+r,...positions.map(pos=>[DraftLean.goneBy(lean,pos,r*LEAGUE.teams),here(pos),free.slice(0,n).filter(p=>p.pos===pos).length].join(' · '))]);
+    row(['R'+r,...positions.map(pos=>[DraftLean.goneBy(lean,pos,r*LEAGUE.teams),...[theirs,free].map(list=>list.slice(0,n).filter(p=>p.pos===pos).length)].join(' · '))]);
   });
   const key=document.createElement('div');key.textContent='Each cell: past drafts · this board · ADP only. Keeper picks are not counted.';
   wrap.appendChild(key);
+  const plain=keeperDraftBoard(keepers,undefined,null), leaned=keeperDraftBoard(keepers,undefined,lean);
   const moved=[...new Set(OWNERS.flatMap(o=>effRoster(o).filter(r=>r.keeper!=null).map(r=>findPlayer(r.player)).filter(Boolean)))]
     .map(p=>({p,a:roundOfPick(plain(p)),b:roundOfPick(leaned(p))}))
     .filter(x=>x.a!==x.b).sort((x,y)=>x.b-y.b);
