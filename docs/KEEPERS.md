@@ -61,9 +61,9 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
      10%). The user wants it tested against many examples and more data, then
      modelled. Change `BID_RULE` in `public/keeper-rules.js`.
    - **Later: a separate future-year projection.** ROS rank says how good a
-     player is now, not next year (age, role, contracts, rookies). For auction
-     leagues this is the same gap as the `FEEDBACK.md` entry on estimating next
-     season's price.
+     player is now, not next year (age, role, contracts, rookies). Fantastic
+     and AEOK have an early price estimate for it (question below); the other
+     leagues don't.
    - To consider: have the model avoid suggesting a keeper-worthy player as the
      drop; today the bid only goes down for it.
    - Question for the user: Fantastic and AEOK now also show an early 2027
