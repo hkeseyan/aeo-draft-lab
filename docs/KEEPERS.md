@@ -85,8 +85,12 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
    draft habit" and "AEO keeper habits"). The user read AEO's real drafts: the
    past-draft counts look right while the usual players are kept. A version that
    measured against each season's ADP looked worse to them and was reverted the
-   same day. The one-RB-one-WR habit in rounds 1-2 is built for "Goes" (not for mock
-   rivals or server advice). No one in AEO keeps a kicker or a defence (the
+   same day. **Habits are calibrated, not
+   hard-coded** (the user, 2026-12-31): a one-RB-one-WR rule for rounds 1-2 was
+   built and removed the same day. Over 200 mocks on the built-in rosters the
+   mock rivals already behave as described: teams keeping 1 RB took 2 RBs with
+   their first two picks 17% of the time, teams keeping 2+ did so 2% of the
+   time. Not yet compared with the past drafts' own figures. No one in AEO keeps a kicker or a defence (the
    user, 2026-12-31): built, on screen and in trade and waiver advice.
    - **Next season's "Goes"** uses the early 2027 estimate for the order within
      each position (the user's choice, 2026-12-31). The estimate rates Sean

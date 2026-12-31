@@ -168,6 +168,12 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
 
 ## Entries
 
+- ✅ 2026-12-31 — **Don't hard-code draft habits; calibrate to what is observed** (the user, on the one-RB-one-WR rule):
+  - Teams tend to balance RB and WR, often because they keep 1-2 RBs and must start at least 3 WRs.
+  - Some still take 2 RBs after keeping 1. Nobody takes 2 RBs with their first 2 picks after keeping 2.
+  - Not every team has 2 picks in rounds 1-2: trades and keepers give some more and some fewer.
+  - "When we build these things out it shouldn't be as hard-coded rules ... we should calibrate our models such that it replicates the type of behavior we observe."
+  - *Done:* the rule was removed. Mock rivals, which weigh roster need, already behave this way (see docs/KEEPERS.md).
 - 🔧 2026-12-31 — **Basketball keeper value** (the user: "Start basketball keeper
   value"): Game of Zones now counts this season and the season after in trade
   verdicts. 🔧 until checked on real offers and players.
@@ -192,7 +198,7 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
   - **TE keepers:** a TE needs tremendous value to take one of the 3 keeper spots. A tier-2 TE (about TE3-7, e.g. Warren or Fannin) at about a 10th is kept mainly when the team has no 3 better options and can't trade for them.
   - **RB:** the league is RB-heavy (R4, R6, R9 look right; R2 is probably closer to even with WR). RBs with any keeper value are very likely kept, including ones drafted 5th-9th or undrafted who became good RB2s, so many would-be round 2-4 RBs are gone. Teams then take lower-ADP RBs in their place, ahead of equivalent QB/TE/WR, unless the trade-off is too big.
   - **Rounds 1-2:** most teams take 1 RB and 1 WR, unless they keep 2 RBs or 2 WRs.
-  - *Built the same day* (see SPECS.md): likely keepers favour RBs and ask more of a TE, and no player goes more than a round later than ADP. A measure against each past season's ADP was tried and reverted. *Built since:* kickers and defences are never assumed kept, and "Goes" limits each team to one RB and one WR in rounds 1-2 unless it keeps two of the other.
+  - *Built the same day* (see SPECS.md): likely keepers favour RBs and ask more of a TE, and no player goes more than a round later than ADP. A measure against each past season's ADP was tried and reverted. *Since:* kickers and defences are never assumed kept. The rounds 1-2 habit is not a rule (see the newer entry).
 - 🆕 2026-12-31 — **Later: the unbuilt trade-analysis ideas from PR #93** ("make sure we also capture the unfinished ideas"). Not being built now; written up with what each needs in `docs/TRADE_ANALYSIS_IDEAS.md`.
 - ✅ 2026-12-31 — **Tighten the Yahoo sign-in using the check from PR #93, then close that PR** ("Port fix then close"). Done: the Yahoo connection is saved only for a sign-in the signed-in admin started in the same browser.
 - 🔧 2026-12-31 — **Fantastic and AEOK: judge keeper value from the early 2027 price estimate** ("Use 2027 estimate"), not rest-of-season rank, so bids and trade verdicts agree with the Keep / Close / Drop call. Follow-up to the ROS-rank entry. **Built the same day**; not checked on real data.
