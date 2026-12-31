@@ -58,6 +58,7 @@ import { diffTransactions, txnScanContentHash, txnScanKey } from './transaction-
 import { auditMultiDayLineups, falseNegativesKey, lineupAuditContentHash, lineupAuditKey, normalizeIntentionalBench, starterCountsFromSettings } from './lineup-audit.js';
 import { deriveRecentFormFromHashtag, evaluateRotoRosterWorthiness } from './games-cap-worthiness.js';
 import { parseYahooPlayerStatsPayload, rosterStatsKey } from './yahoo-player-stats.js';
+import { evaluateWaiverOpportunities } from './waiver-opportunities.js';
 import { FinanceLedger } from './finance-store.js';
 import { HASHTAG_MODES, hashtagRosKey, parseNbaHashtag, validateHashtagSnapshot } from './hashtag-parser.js';
 import {
@@ -4614,6 +4615,54 @@ var worker_default = {
           });
         }
         return J({ error: `Unknown tool: ${tool}` }, 404);
+      }
+      if (path === "/api/inseason/waiver-opportunities") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method !== "GET") return J({ error: "method" }, 405);
+        const targetId = leagueId(url);
+        const limitParam = Math.min(50, Math.max(1, Number(url.searchParams.get("limit")) || 15));
+        const profile = await kv.get(leagueProfileKey(targetId), { type: "json" });
+        const resolvedProfile = profile || { id: targetId, name: targetId, sport: "nfl", platform: "yahoo" };
+        const sport = resolvedProfile.sport || "nfl";
+        const now = Date.now();
+        const [snapshot, settingsRecord, txnScan, irState, rotoCurrent, opinionsDoc, nbaSeasonSnap] = await Promise.all([
+          kv.get(leagueSnapshotKey(targetId), { type: "json" }),
+          kv.get(settingsSnapshotKey(targetId), { type: "json" }),
+          kv.get(txnScanKey(targetId), { type: "json" }),
+          kv.get(irCheckKey(targetId), { type: "json" }),
+          sport === "nba" || sport === "nhl" ? kv.get(rotoCurrentKey(targetId), { type: "json" }) : Promise.resolve(null),
+          kv.get(opinionsKey(sport), { type: "json" }),
+          sport === "nba" ? kv.get(nbaSeasonKey(currentNbaSeason(new Date(now))), { type: "json" }) : Promise.resolve(null)
+        ]);
+        if (!snapshot && !txnScan) {
+          return J({ error: "No league snapshot or transaction scan cached for this league yet." }, 404);
+        }
+        const report = evaluateWaiverOpportunities({
+          leagueId: targetId,
+          profile: resolvedProfile,
+          snapshot,
+          settingsRecord,
+          txnScan,
+          irState,
+          rotoCurrent,
+          schedulesByTeam: nbaSeasonSnap?.teams || null,
+          opinionsDoc,
+          now,
+          limit: limitParam
+        });
+        return J({
+          ...report,
+          provenance: {
+            readOnly: true,
+            source: "kv:inseason_waiver_opportunities",
+            rosterSyncedAt: snapshot?.syncedAt || null,
+            txnScannedAt: txnScan?.scannedAt || null,
+            hasRotoCurrent: Boolean(rotoCurrent?.teams?.length),
+            hasSchedule: Boolean(nbaSeasonSnap?.teams),
+            generatedAt: now
+          }
+        });
       }
       if (path === "/api/inseason/roto-start-worthiness") {
         const denied = requireAdmin();
