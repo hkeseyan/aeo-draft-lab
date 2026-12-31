@@ -84,12 +84,10 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
    measured against each season's ADP looked worse to them and was reverted the
    same day. Not built: the one-RB-one-WR habit in rounds 1-2 (needs a
    team-by-team simulation), and any habit for kickers and defences.
-   - **Waiting on the user:** which input orders next season's "Goes". It still
-     uses August's ADP, so it misses this season (the user named Braelon Allen,
-     Sean Tucker and Blake Corum). Recommended: the early 2027 estimate
-     (`public/next-season-prices.js`) for the order within each position, with
-     the league's past drafts setting the mix. It moves Allen and Corum up, not
-     Tucker. The alternative is pasted rest-of-season ranks.
+   - **Next season's "Goes"** uses the early 2027 estimate for the order within
+     each position (the user's choice, 2026-12-31). The estimate rates Sean
+     Tucker low, so he still shows undrafted there, against the user's R8-12.
+     There is no way yet to set your own call for a player in AEO.
 3. **Dynasty valuation:** talk it through with the user before building. Options
    are in `docs/DYNASTY_VALUATION.md`.
    An early 2027 price range with a keep or drop call is shown beside the cost

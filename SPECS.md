@@ -1105,6 +1105,16 @@ round. It affects keeper values and assumed rival keepers, not the mock draft's
 rival picks. The line beside the switch says how many picks and keeper picks
 were read from each season. Code: `public/draft-lean.js`.
 
+**Next season's "Goes" uses the early 2027 estimate (the user, 2026-12-31).**
+August's ADP knows nothing of the season since. In **Show next season's keeper
+costs** for a football snake league, each position keeps its places on the board
+and its players fill them in the estimate's order
+(`public/next-season-prices.js`: the middle of the range; the 1QB table, or the
+superflex one for a superflex league). Players it does not cover follow in ADP
+order; kickers and defences are unchanged. The mix of positions still follows the
+league's past drafts when read, else ADP. It lapses with the estimate, back to
+ADP. The current season's "Goes" is unchanged.
+
 **AEO keeper habits (2026-12-31).** When likely keepers are picked (assumed
 rivals and **Auto-assign**), a running back counts 2 rounds more than his value,
 and a tight end worth under 6 rounds counts 2 less. The value shown is not
