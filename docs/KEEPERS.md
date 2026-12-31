@@ -55,9 +55,8 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
    "Next-season keeper value"). Rules and values are in `public/keeper-rules.js`,
    the server side in `yahoo-keeper-costs.js`. Nothing is checked against real
    Yahoo data.
-   - Waiting on the user: paste a football ROS ranking in Waiver Lab (for AEO;
-     Fantastic and AEOK don't need one). Check that the basketball Hashtag sync
-     has run.
+   - No football ROS ranking is needed while the 2027 estimates last. Check
+     that the basketball Hashtag sync has run.
    - **The bid rule is a first guess** (1% of budget per round, or per $2; cap
      10%). The user wants it tested against many examples and more data, then
      modelled. Change `BID_RULE` in `public/keeper-rules.js`.
@@ -66,8 +65,8 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
      this season counts by far the most, then next; later seasons little, and
      keeping costs something, unlike dynasty. Weights (`LATER_WEIGHT`,
      `TRADE_WEIGHTS` in `public/keeper-rules.js`) are unfitted; test them on
-     real trades. Still to do: AEO (snake), then basketball, and a value for
-     next season's rookies at draft prep. The age step stands in for a dynasty
+     real trades. Still to do: the season after for AEO (snake), then
+     basketball, and a value for next season's rookies at draft prep. The age step stands in for a dynasty
      ranking in the later season.
    - The user's own price calls go in the app (**My price calls**, private), not
      in this repo. The early estimates are rough; expect corrections.
@@ -87,7 +86,9 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
    - **Next season's "Goes"** uses the early 2027 estimate for the order within
      each position (the user's choice, 2026-12-31). The estimate rates Sean
      Tucker low, so he still shows undrafted there, against the user's R8-12.
-     There is no way yet to set your own call for a player in AEO.
+     **My round calls** (private) sets the user's own round for a player, and
+     the server values AEO trades and bids on the same order. Its scoring half
+     is full PPR, not AEO's half.
 3. **Dynasty valuation:** talk it through with the user before building. Options
    are in `docs/DYNASTY_VALUATION.md`.
    An early 2027 price range with a keep or drop call is shown beside the cost

@@ -401,6 +401,13 @@ A call replaces the estimate for that player in that league's keeper table,
 labels, bids and trade verdicts, and marks the price as yours. Saved in KV
 (`myPrices:<league>`, `GET/PUT /api/my-prices`), never in the repo.
 
+**Snake keeper leagues behind the advice (2026-12-31).** The order described
+under “Next season's Goes” also values AEO keepers for trade verdicts and bids
+on the server, ahead of pasted ROS ranks; it expires with the estimate.
+**My round calls** (the same private box, in rounds) replaces the estimate for a
+player in the keeper table and in that advice. There is no season-after value
+for snake yet.
+
 - **Trade offers:** each pending offer says whether the best players you could
   keep, up to the league's limit, are worth more or less after it. It says it
   can't judge when a traded player has no value or the offer includes draft

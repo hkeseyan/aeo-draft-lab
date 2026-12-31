@@ -158,6 +158,7 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
 
 ## Entries
 
+- 🔧 2026-12-31 — **Build early 2027 round estimates for the snake league** ("Build round estimates"), for the user to correct. Same source as the auction price estimates. **Built the same day** (SPECS.md); 🔧 until the user has checked the rounds.
 - 🔧 2026-12-31 — **"Gone by end of" looks worse after the Re-read, and next season's "Goes" has head-scratchers** (the user).
   - **QBs:** the first QB (Josh Allen) in round 2, maybe slipping to 3, was right. Expected 2-3 QBs gone by the end of R4 and 5-6 by the end of R6, not counting a couple kept.
   - **TEs:** none through R2 may be fine when they're kept, but none through R4 is unlikely.

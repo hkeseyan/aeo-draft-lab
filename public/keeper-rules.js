@@ -148,5 +148,21 @@
     const opener=Date.UTC(year,8,1+(8-first)%7+3), length=17*7*864e5;
     return Math.max(0,Math.min(1,(opener+length-now)/length));
   }
-  root.KeeperRules={LATER_WEIGHT,keeperTotal,TRADE_WEIGHTS,seasonLeft,priceTable,priceName,priceRange,parsePrices,LEAGUE_DEFAULTS,rulesFor,cost,yearsKept,outcome,nameKey,parseRanks,nextSeasonValue,best,projectKept,BID_RULE,bidChange};
+  // Next season's order for a football snake league (the user, 2026-12-31): each
+  // position keeps its places on the ADP board, and its players fill them in the
+  // order of the early next-season estimate. Those it doesn't cover follow, in
+  // ADP order. players: [{name,pos,adp}]; returns the adp to order each by.
+  function nextSeasonAdp(players,table){
+    const out=players.map(p=>p.adp);
+    const worth=p=>{const r=priceRange(table,p.name,p.pos);return r?(r[0]+r[1])/2:-1;};
+    ['QB','RB','WR','TE'].forEach(pos=>{
+      const byAdp=players.map((p,i)=>({name:p.name,pos:p.pos,adp:p.adp,i})).filter(p=>p.pos===pos).sort((a,b)=>a.adp-b.adp);
+      const places=byAdp.map(p=>p.adp);
+      byAdp.slice().sort((a,b)=>worth(b)-worth(a)).forEach((p,k)=>{out[p.i]=places[k];});   // ties keep ADP order
+    });
+    return out;
+  }
+  // Which auction league's estimate orders a snake league.
+  const estimateLeague=superflex=>superflex?'aeok-auction':'fantastic-auction';
+  root.KeeperRules={estimateLeague,nextSeasonAdp,LATER_WEIGHT,keeperTotal,TRADE_WEIGHTS,seasonLeft,priceTable,priceName,priceRange,parsePrices,LEAGUE_DEFAULTS,rulesFor,cost,yearsKept,outcome,nameKey,parseRanks,nextSeasonValue,best,projectKept,BID_RULE,bidChange};
 })(typeof globalThis==='object'?globalThis:this);
