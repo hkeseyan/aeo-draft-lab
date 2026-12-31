@@ -71,12 +71,15 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
    - Question for the user: close PR #93? Recommended: yes. Its cost rules are
      covered, and its analysis code stays readable on the branch.
 2. **League-specific lean for "Goes"**: built 2026-12-31 (`SPECS.md` → "League
-   draft habit"). **Waiting on the user, once per league:** sign in, open the
-   league, Draft → Teams & Keepers → **Read past drafts from Yahoo**. Until then
-   "Goes" is ADP only. Not checked on real Yahoo data: that past drafts and their
-   keeper marks read correctly, and that the result matches how AEO drafts. No
-   lean was taken from the built-in AEO drafted-round column: it covers only
-   players still rostered, and keepers show at their cost round.
+   draft habit" and "AEO keeper habits"). The user read AEO's real drafts the same
+   day: position counts look right while the usual players are kept. Their notes
+   on why are in `FEEDBACK.md`, and led to measuring against each season's ADP
+   and to the keeper habits. **Waiting on the user:** press **Re-read** once, then
+   check the result. Not checked on real Yahoo data: that Yahoo returns ADP for
+   past seasons (without it the older pick-position method is used, and the
+   status line says so). Not built: the one-RB-one-WR habit in rounds 1-2, which
+   needs a team-by-team simulation, and any habit for kickers and defences (the
+   app still assumes some are kept).
 3. **Dynasty valuation:** talk it through with the user before building. Options
    are in `docs/DYNASTY_VALUATION.md`.
    An early 2027 price range with a keep or drop call is shown beside the cost

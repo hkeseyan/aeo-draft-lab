@@ -1375,12 +1375,22 @@ async function yahooDraftSeason(token, key) {
   if (made.length) {
     const [season] = await keeperSeasons((path) => yahooJson(token, path), key, 1, { collect: collectYahooEntities, playerRows: yahooPlayerRows });
     const kept = new Set(season.keepers);
-    const keys = [...new Set(made.map((p) => p.player_key))], pos = new Map();
+    const keys = [...new Set(made.map((p) => p.player_key))], pos = new Map(), adp = new Map();
+    let withAdp = true;
     for (let i = 0; i < keys.length; i += 25) {
-      yahooPlayerRows(await yahooJson(token, `players;player_keys=${keys.slice(i, i + 25).join(",")}`))
-        .forEach((p) => pos.set(p.player_key, p.pos.split("/")[0]));
+      const path = `players;player_keys=${keys.slice(i, i + 25).join(",")}`;
+      // That season's ADP comes on the same request. If Yahoo refuses it,
+      // carry on with positions only.
+      let raw = null;
+      if (withAdp) try { raw = await yahooJson(token, `${path}/draft_analysis`); } catch (_) { withAdp = false; }
+      if (!raw) raw = await yahooJson(token, path);
+      yahooPlayerRows(raw).forEach((p) => pos.set(p.player_key, p.pos.split("/")[0]));
+      collectYahooEntities(raw, "player").forEach((p) => {
+        const value = Number(p.preseason_average_pick) || Number(p.average_pick);
+        if (value > 0) adp.set(p.player_key, value);
+      });
     }
-    picks = made.map((p) => ({ pick: Number(p.pick), pos: pos.get(p.player_key) || "", keeper: kept.has((/\.p\.(\d+)$/.exec(p.player_key) || [])[1]) }));
+    picks = made.map((p) => ({ pick: Number(p.pick), pos: pos.get(p.player_key) || "", keeper: kept.has((/\.p\.(\d+)$/.exec(p.player_key) || [])[1]), adp: adp.get(p.player_key) || null }));
   }
   return { key, season: meta.season || "", teams: Number(meta.num_teams) || 0, previous: prev ? `${prev[1]}.l.${prev[2]}` : "", picks };
 }

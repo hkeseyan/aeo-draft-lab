@@ -1041,17 +1041,32 @@ keeper-cost list shows the same figure with every team assumed.
 Until the league's past drafts have been read, "Goes" is ADP only. **Read past
 drafts from Yahoo** (Draft → Teams & Keepers, signed in) reads up to three past
 drafts of the same size (`GET /api/yahoo/draft-history?key=`, one season per
-call) and saves the result on the league as `draftLean`: for each position, the
-average pick at which the league took its 1st, 2nd, 3rd… one, with keeper picks
-left out and the rest renumbered. "Goes" then mixes positions that way; players
-of one position stay in ADP order, and ADP and ECR are not changed. Past the
-most ever taken at a position, ADP decides. A switch turns it off (remembered in
-the browser), and **What it changes compared with ADP only** shows QB/RB/WR/TE
-gone by the end of rounds 2, 4, 6, 9 and 12 (league vs ADP) and every rostered
-player who changes round. It affects keeper values and assumed rival keepers,
-not the mock draft's rival picks. The line beside the switch says how many picks
-and keeper picks were read from each season, so a short or unmarked draft shows.
-Code: `public/draft-lean.js`.
+call) and saves the result on the league as `draftLean`. Keeper picks are left
+out, and "Goes" then mixes positions the league's way; players of one position
+stay in ADP order, and the ADP and ECR shown are not changed.
+- **Measured against that season's ADP** (from Yahoo, on the same requests),
+  when there is ADP for at least 80% of the picks: for each position, the median
+  of pick place ÷ ADP place among the players drafted, in three ADP bands
+  (rounds 1-4, 5-9, later). A season that kept the best tight ends therefore does
+  not push a tight end who is not kept down the board.
+- **Without it:** the average pick at which the league took its 1st, 2nd, 3rd…
+  of each position, moving a player at most two rounds early or one late. Past
+  the most ever taken at a position, ADP decides.
+
+A switch turns it off (remembered in the browser), and **What it changes compared
+with ADP only** shows QB/RB/WR/TE gone by the end of rounds 2, 4, 6, 9 and 12
+(league vs ADP, on this board) and every rostered player who changes round. It
+affects keeper values and assumed rival keepers, not the mock draft's rival
+picks. The line beside the switch says how many picks, keeper picks and ADP
+figures were read from each season. Code: `public/draft-lean.js`.
+
+**AEO keeper habits (2026-12-31).** When likely keepers are picked (assumed
+rivals and **Auto-assign**), a running back counts 2 rounds more than his value,
+and a tight end worth under 6 rounds counts 2 less. The value shown is not
+changed. It applies to AEO, copies included (the one league with a keeper-season
+limit), follows the same switch, and the panel lists who it puts in and takes out.
+Not modelled: teams usually taking one RB and one WR in rounds 1-2 unless they
+keep two of one, and trading for better keepers.
 
 **Keeper cost/value**: a dedicated table, every currently-kept player
 league-wide with owner, position, cost round, ADP round, the round he'd go

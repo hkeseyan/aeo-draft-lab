@@ -1222,7 +1222,7 @@ ok &= check('no errors in NBA auction',()=>errors.slice(0,3).join(' | '),'');
   ok &= check('the switch turns the assumption off', () => ev('PROJECT_KEEPERS=false; const n = valuationKeepers().assumed; PROJECT_KEEPERS=true; n'), 0);
   ok &= check('team cards head their columns once', () => w.document.querySelector('#teamsWrap .keeper-head').textContent, 'PlayerCostGoesVal');
   // The league's own draft habit: here every quarterback goes before anyone else.
-  ev('var qbs = ranked.filter(p => p.pos === "QB"); var habit = {teams:12, seasons:["2026"], curve:{QB:qbs.map((p,i)=>(i+1)/1000)}}; LEAGUE.draftLean = null;');
+  ev('var qbs = ranked.filter(p => p.pos === "QB"); var habit = {teams:12, seasons:["2026"], method:"adp", factors:{QB:{early:.001, mid:.001, late:.001}}}; LEAGUE.draftLean = null;');
   ev('var plainBoard = keeperDraftBoard([]); LEAGUE.draftLean = habit; var lb = keeperDraftBoard([]);');
   ok &= check('a league habit moves quarterbacks up', 'lb(qbs[0])', 1);
   ok &= check('ADP only is still available beside it', () => ev('keeperDraftBoard([], undefined, null)(qbs[0]) === plainBoard(qbs[0])'), true);
@@ -1237,6 +1237,14 @@ ok &= check('no errors in NBA auction',()=>errors.slice(0,3).join(' | '),'');
   ok &= check('the status says what was read', () => w.document.getElementById('draftLeanStatus').textContent, v => v.includes('2026: 180 picks, 30 of them keepers'));
   ok &= check('a dynasty league shows none of the last league\'s "Goes" controls',
     () => ev('(() => { const t = LEAGUE.leagueType; LEAGUE.leagueType = "dynasty"; renderTeams(); const r = [document.getElementById("draftLeanBox").style.display, document.getElementById("keeperBasis").style.display].join(); LEAGUE.leagueType = t; return r; })()'), 'none,none');
+  // AEO's keeper habits: who gets a keeper spot, with the shown value unchanged.
+  const picked = (list, h) => ev(`[${list}].map(([name,pos,val]) => ({name,pos,val})).sort(byKeeperChoice(${h})).map(x=>x.name).join()`);
+  const mixed = '["te","TE",4],["wr","WR",3],["rb","RB",2],["bad","RB",-1]';
+  ok &= check('by value alone the tight end is kept first', () => picked(mixed, 'null'), 'te,wr,rb,bad');
+  ok &= check('AEO favours a running back over an ordinary tight end', () => picked(mixed, 'leagueKeeperHabits()'), 'rb,wr,te,bad');
+  ok &= check('a tight end of tremendous value is still kept', () => picked('["te","TE",6],["rb","RB",3],["wr","WR",5]', 'leagueKeeperHabits()'), 'te,rb,wr');
+  ok &= check('the habits are stated', () => w.document.getElementById('draftLeanStatus').textContent, v => v.includes('an RB counts 2 rounds extra') && v.includes('TE worth under 6'));
+  ok &= check('a league without the keeper-season limit has none', () => ev('(() => { const r = LEAGUE.keeperRules; LEAGUE.keeperRules = {}; const h = leagueKeeperHabits(); LEAGUE.keeperRules = r; return h; })()'), null);
   ev('localStorage.removeItem("draftLeanOff:aeo-keepers"); LEAGUE.draftLean = null; renderTeams()');
   ok &= check('team card rows show cost, where he goes and value',
     () => [...w.document.querySelector('#teamsWrap label .kcols').children].map(c => c.textContent).join(' '), v => /^R\d+ (R\d+|FA|—) ([+-]?\d+|—)$/.test(v));

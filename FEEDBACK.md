@@ -152,6 +152,12 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
 
 ## Entries
 
+- 🔧 2026-12-31 — **"Goes" for AEO looks right, but only while the usual keepers are kept** (the user, after reading the real past drafts):
+  - **TE:** late TEs in past drafts mostly mean the best ones (McBride, Bowers) were kept. An elite TE who is not kept is still valued highly and can go in rounds 1-2.
+  - **TE keepers:** a TE needs tremendous value to take one of the 3 keeper spots. A tier-2 TE (about TE3-7, e.g. Warren or Fannin) at about a 10th is kept mainly when the team has no 3 better options and can't trade for them.
+  - **RB:** the league is RB-heavy (R4, R6, R9 look right; R2 is probably closer to even with WR). RBs with any keeper value are very likely kept, including ones drafted 5th-9th or undrafted who became good RB2s, so many would-be round 2-4 RBs are gone. Teams then take lower-ADP RBs in their place, ahead of equivalent QB/TE/WR, unless the trade-off is too big.
+  - **Rounds 1-2:** most teams take 1 RB and 1 WR, unless they keep 2 RBs or 2 WRs.
+  - *Built the same day* (see SPECS.md): "Goes" is measured against each past season's ADP (needs one **Re-read**), and likely keepers favour RBs and ask more of a TE. *Still open:* the rounds 1-2 habit; checking the new figures on real data.
 - 🔧 2026-12-31 — **Fantastic and AEOK: judge keeper value from the early 2027 price estimate** ("Use 2027 estimate"), not rest-of-season rank, so bids and trade verdicts agree with the Keep / Close / Drop call. Follow-up to the ROS-rank entry. **Built the same day**; not checked on real data.
 - 🔧 2026-12-31 — **Keeper value in bids and rankings: use rest-of-season (ROS) rank, not preseason ADP, which is already outdated; try 1% of budget per round of keeper value as a first pass.** The user is unsure that rule is right: it needs many examples and more data, then a model. A separate future-year projection is probably wanted too (later). **Built the same day** (see SPECS.md → "Next-season keeper value"); not checked on real data.
 - 🔧 2026-12-31 — **Keeper cost must change bids, rankings and trade verdicts, not just show as a label** ("yes, it absolutely has an impact on those"). Follow-up to the 2026-12-30 keeper-cost entry. Built: pending trade offers, waiver bids and waiver order now weigh it.
