@@ -22,12 +22,14 @@ const rows=fs.readFileSync('docs/fantastic-2026-auction-results.tsv','utf8').tri
 dom.window.__rows=rows;
 const joined=ev(`(()=>{
   const key=n=>String(n).toLowerCase().replace(/\\b(jr|sr|ii|iii|iv|v)\\b\\.?/g,'').replace(/[^a-z]/g,'');
-  const market=auctionMarketValues(),target=auctionTargetValues(),curve=auctionFallbackValues();
+  const blend=auctionMarketValues(),target=auctionTargetValues(),curve=auctionFallbackValues();
+  const share=LEAGUE.marketTargetBlend;LEAGUE.marketTargetBlend=0;
+  const market=auctionMarketValues();LEAGUE.marketTargetBlend=share;
   return window.__rows.map(r=>{
     const p=PLAYERS.find(x=>x.pos===r.pos&&key(x.name)===key(r.name))||findPlayer(r.name,r.pos);
     if(!p)return {...r,why:'not in pool'};
     if(!market.has(p.id))return {...r,why:p.drafted?'listed as a keeper':'outside the priced pool'};
-    return {...r,market:market.get(p.id),target:target.get(p.id)||1,curve:curve.get(p.id)||1,sourced:!!(p.yahooDefault||p.yahooAvgSalary)};
+    return {...r,market:market.get(p.id),blend:blend.get(p.id),target:target.get(p.id)||1,curve:curve.get(p.id)||1,sourced:!!(p.yahooDefault||p.yahooAvgSalary)};
   });
 })()`);
 const open=ev('OWNERS.reduce((n,o)=>n+auctionTeamState(OWNER_SLOT[o]).open,0)');
@@ -40,9 +42,10 @@ const line=(label,a)=>{
   if(!a.length)return;
   const paid=sum(a,r=>r.salary);
   const col=k=>`$${String(sum(a,r=>r[k])).padStart(4)} ×${(paid/sum(a,r=>r[k])).toFixed(2)} miss $${(sum(a,r=>Math.abs(r.salary-r[k]))/a.length).toFixed(1)}`;
-  console.log(`${label.padEnd(14)} n=${String(a.length).padStart(3)} paid $${String(paid).padStart(4)} | Market ${col('market')} | Target ${col('target')}`);
+  console.log(`${label.padEnd(14)} n=${String(a.length).padStart(3)} paid $${String(paid).padStart(4)} | Market ${col('market')} | Target ${col('target')} | Blend ${col('blend')}`);
 };
 console.log(`Before the draft: ${open} spots, $${cash}. Purchases: ${rows.length}, priced: ${hit.length}, not priced: ${miss.length}.`);
+console.log('Market = before the Target blend; Blend = what the app shows now.');
 console.log('× = paid ÷ model. miss = average dollars off per player.\n');
 line('All',hit);
 for(const pos of ['QB','RB','WR','TE','DST'])line(pos,hit.filter(r=>r.pos===pos));
