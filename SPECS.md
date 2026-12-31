@@ -995,8 +995,21 @@ picks keepers are paid with are used up, everyone not kept fills the rest in
 ADP order, and a kept player is priced with his own pick handed back. Rivals
 with none ticked are assumed to keep their best 3 by that value (switch on
 Teams & Keepers; off once the league's declarations are locked). Next season's
-keeper-cost list shows the same figure with every team assumed. League habits
-beyond keepers (such as QBs going early) are not modelled.
+keeper-cost list shows the same figure with every team assumed.
+
+**League draft habit in "Goes" (2026-12-31, Yahoo snake keeper leagues).**
+Until the league's past drafts have been read, "Goes" is ADP only. **Read past
+drafts from Yahoo** (Draft → Teams & Keepers, signed in) reads up to three past
+drafts of the same size (`GET /api/yahoo/draft-history?key=`, one season per
+call) and saves the result on the league as `draftLean`: for each position, the
+average pick at which the league took its 1st, 2nd, 3rd… one, with keeper picks
+left out and the rest renumbered. "Goes" then mixes positions that way; players
+of one position stay in ADP order, and ADP and ECR are not changed. Past the
+most ever taken at a position, ADP decides. A switch turns it off (remembered in
+the browser), and **What it changes compared with ADP only** shows QB/RB/WR/TE
+gone by the end of rounds 2, 4, 6, 9 and 12 (league vs ADP) and every rostered
+player who changes round. It affects keeper values and assumed rival keepers,
+not the mock draft's rival picks. Code: `public/draft-lean.js`.
 
 **Keeper cost/value**: a dedicated table, every currently-kept player
 league-wide with owner, position, cost round, ADP round, the round he'd go

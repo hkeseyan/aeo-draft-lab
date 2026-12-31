@@ -40,5 +40,18 @@ globalThis.fetch = async input => {
 };
 const history = await (await get('/api/yahoo/keeper-history?key=470.l.9&seasons=3')).json();
 assert.deepEqual(history.seasons.map(s => [s.key, s.season, s.keepers.sort()]), [['470.l.9', '2026', ['2']], ['461.l.8', '2025', ['2', '7']]]);
+// Draft history is one season per call, by position only, with keepers marked.
+globalThis.fetch = async input => {
+  const url = String(input);
+  const json = body => new Response(JSON.stringify(body));
+  if (url.includes('/metadata')) return json({ fantasy_content: { league: [{ league_key: '470.l.9', season: '2026', num_teams: 12, renew: '461_8' }] } });
+  if (url.includes('/players;status=K')) return kept('470.p.2');
+  if (url.includes('/draftresults')) return json({ fantasy_content: { league: [{}, { draft_results: { 0: { draft_result: { pick: 1, round: 1, player_key: '470.p.1' } }, 1: { draft_result: { pick: 2, round: 1, player_key: '470.p.2' } }, count: 2 } }] } });
+  if (url.includes('/players;player_keys=470.p.1,470.p.2')) return json({ fantasy_content: { players: { 0: player('470.p.1', 'One', 'QB', 'Buf'), 1: player('470.p.2', 'Two', 'WR', 'Min'), count: 2 } } });
+  return new Response('unexpected ' + url, { status: 404 });
+};
+const drafted = await (await get('/api/yahoo/draft-history?key=470.l.9')).json();
+assert.deepEqual(drafted, { key: '470.l.9', season: '2026', teams: 12, previous: '461.l.8', picks: [{ pick: 1, pos: 'QB', keeper: false }, { pick: 2, pos: 'WR', keeper: true }] });
+assert.equal((await get('/api/yahoo/draft-history?key=nope')).status, 400);
 globalThis.fetch = oldFetch;
-console.log('yahoo NFL roster and keeper-history routes: ok');
+console.log('yahoo NFL roster, keeper-history and draft-history routes: ok');

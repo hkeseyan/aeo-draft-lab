@@ -62,8 +62,13 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
      `yahoo-trade-analysis.js`, `docs/YAHOO_TRADE_ANALYSIS.md`, tests). Its cost
      rules match the table above. Reuse the parts rather than merging the branch
      as is, and don't write a third copy of the rules.
-2. **League-specific lean for "Goes"** (for example, QBs going early). Deferred:
-   ECR and ADP are good enough for now. "Goes" orders by ADP only today.
+2. **League-specific lean for "Goes"**: built 2026-12-31 (`SPECS.md` → "League
+   draft habit"). **Waiting on the user, once per league:** sign in, open the
+   league, Draft → Teams & Keepers → **Read past drafts from Yahoo**. Until then
+   "Goes" is ADP only. Not checked on real Yahoo data: that past drafts and their
+   keeper marks read correctly, and that the result matches how AEO drafts. No
+   lean was taken from the built-in AEO drafted-round column: it covers only
+   players still rostered, and keepers show at their cost round.
 3. **Dynasty valuation:** talk it through with the user before building. Options
    are in `docs/DYNASTY_VALUATION.md`.
 4. **Per-league auction values:** part of the valuation models; see `CLAUDE.md`
