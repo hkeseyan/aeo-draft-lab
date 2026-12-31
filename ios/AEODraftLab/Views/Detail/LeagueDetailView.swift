@@ -13,6 +13,9 @@ struct LeagueDetailView: View {
     @State private var pendingTradesLoading = false
     @State private var pendingTradesNote: String?
 
+    @State private var latestWaiverReport: WaiverReportDetail?
+    @State private var waiverTickets: [WaiverTicketSummary] = []
+
     @State private var categoryGaps: CategoryGapsToolResponse?
     @State private var tradePartners: TradePartnersToolResponse?
     @State private var auctionReview: AuctionReviewToolResponse?
@@ -20,6 +23,7 @@ struct LeagueDetailView: View {
     @State private var toolsNote: String?
 
     @State private var showRoster = false
+    @State private var showWaiverReport = false
     @State private var showControls = false
     @State private var showFalseNegativeSheet = false
     @State private var actionFeedback: String?
@@ -69,6 +73,11 @@ struct LeagueDetailView: View {
                         // Pending Yahoo Trade Offers (Yahoo leagues only, strictly read-only)
                         if entry.platform.lowercased() == "yahoo" {
                             pendingTradesSection(entry)
+                        }
+
+                        // Latest Waiver Lab Report & Active Waiver Tickets (read-only)
+                        if latestWaiverReport != nil || !waiverTickets.isEmpty {
+                            waiverLabSection
                         }
 
                         // Current Roster Preview (with 1-tap Intentional Bench Hold toggle)
@@ -184,6 +193,7 @@ struct LeagueDetailView: View {
                             detailEntry = updated
                             syncEditableFieldsFromEntry()
                             await loadSupplementaryData()
+                            DLHaptics.success()
                             showFeedback("Live check completed.")
                         }
                     }
@@ -223,6 +233,7 @@ struct LeagueDetailView: View {
                     Task {
                         if await appState.acknowledgeSettings(leagueId: entry.leagueId) {
                             detailEntry = appState.league(for: entry.leagueId)
+                            DLHaptics.success()
                             showFeedback("Acknowledged \(unacked) commissioner setting change(s).")
                         }
                     }
@@ -362,6 +373,124 @@ struct LeagueDetailView: View {
             }
         }
         .dlCard()
+    }
+
+    // MARK: - Latest Waiver Lab Report & Active Tickets (Read-Only)
+
+    private var waiverLabSection: some View {
+        let activeTickets = waiverTickets.filter(\.isActive)
+        let recCount = latestWaiverReport?.recommendations.count ?? 0
+
+        return DisclosureGroup(isExpanded: $showWaiverReport) {
+            VStack(alignment: .leading, spacing: 10) {
+                if !activeTickets.isEmpty {
+                    Text("ACTIVE WAIVER TICKETS (\(activeTickets.count))")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(DLTheme.accent)
+                    ForEach(activeTickets.prefix(5)) { ticket in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                MetaTagPill(text: ticket.status.uppercased(), tint: DLTheme.accent)
+                                Text(ticket.player)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(DLTheme.ink)
+                                Spacer()
+                                if let bid = ticket.recommendedBid, bid > 0 {
+                                    MetaTagPill(text: "$\(Int(bid))", tint: DLTheme.warning)
+                                }
+                            }
+                            if !ticket.suggestedDrop.isEmpty {
+                                Text("Drop: \(ticket.suggestedDrop)")
+                                    .font(.caption2)
+                                    .foregroundStyle(DLTheme.muted)
+                            }
+                        }
+                        .padding(9)
+                        .background(RoundedRectangle(cornerRadius: 9).fill(DLTheme.surfaceElevated))
+                    }
+                }
+
+                if let report = latestWaiverReport, !report.recommendations.isEmpty {
+                    HStack {
+                        Text(report.planner == "schedule" ? "TOP STREAM / SCHEDULE ADDS" : "TOP WAIVER RECOMMENDATIONS")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(DLTheme.muted)
+                        Spacer()
+                        if let ts = report.createdAt {
+                            Text(DLTimeFormat.relativeOrShort(ms: ts))
+                                .font(.caption2)
+                                .foregroundStyle(DLTheme.muted)
+                        }
+                    }
+
+                    ForEach(report.recommendations.prefix(5)) { rec in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                Text(rec.name)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(DLTheme.ink)
+                                    .lineLimit(1)
+                                if !rec.pos.isEmpty {
+                                    MetaTagPill(text: rec.pos)
+                                }
+                                if let k = rec.keeper, !k.label.isEmpty {
+                                    keeperChip(k)
+                                }
+                                Spacer()
+                                if let bid = rec.recommendedBid {
+                                    MetaTagPill(text: "$\(Int(bid))", tint: DLTheme.warning)
+                                } else if let usable = rec.usableGames {
+                                    let netText = rec.netGames.map { " (\($0 >= 0 ? "+\($0)" : "\($0)") net)" } ?? ""
+                                    MetaTagPill(text: "\(usable)g\(netText)", tint: DLTheme.positive)
+                                }
+                            }
+                            if let drop = rec.suggestedDrop, !drop.isEmpty {
+                                HStack(spacing: 5) {
+                                    Text("Drop: \(drop)")
+                                        .font(.caption2)
+                                        .foregroundStyle(DLTheme.muted)
+                                    if let dk = rec.dropKeeper, !dk.label.isEmpty {
+                                        keeperChip(dk)
+                                    }
+                                }
+                            }
+                            if let reason = rec.reason ?? rec.verdict, !reason.isEmpty {
+                                Text(reason)
+                                    .font(.caption2)
+                                    .foregroundStyle(DLTheme.muted)
+                                    .lineLimit(2)
+                            }
+                        }
+                        .padding(9)
+                        .background(RoundedRectangle(cornerRadius: 9).fill(DLTheme.surfaceElevated))
+                    }
+                }
+            }
+            .padding(.top, 8)
+        } label: {
+            HStack(spacing: 8) {
+                Label("Waiver Lab", systemImage: "list.bullet.clipboard.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(DLTheme.ink)
+                if !activeTickets.isEmpty {
+                    MetaTagPill(text: "\(activeTickets.count) ticket\(activeTickets.count == 1 ? "" : "s")", tint: DLTheme.accent)
+                } else if recCount > 0 {
+                    MetaTagPill(text: "\(recCount) rec\(recCount == 1 ? "" : "s")")
+                }
+            }
+        }
+        .tint(DLTheme.muted)
+        .dlCard()
+    }
+
+    private func keeperChip(_ keeper: PlayerKeeperInfo) -> some View {
+        Text(keeper.label)
+            .font(.system(size: 9, weight: .bold))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Capsule().fill((keeper.canKeep ? DLTheme.safeBg : DLTheme.errorBg).opacity(0.8)))
+            .foregroundStyle(keeper.canKeep ? DLTheme.safeFg : DLTheme.errorFg)
+            .lineLimit(1)
     }
 
     // MARK: - Current Roster Preview
@@ -860,6 +989,7 @@ struct LeagueDetailView: View {
         if let updated {
             detailEntry = updated
             syncEditableFieldsFromEntry()
+            DLHaptics.success()
             showFeedback("Saved lineup mode & bench holds.")
         }
     }
@@ -879,6 +1009,8 @@ struct LeagueDetailView: View {
             if entry.platform.lowercased() == "yahoo" {
                 pendingTrades = SampleData.samplePendingTrades(for: leagueId)
             }
+            latestWaiverReport = SampleData.sampleWaiverReport(for: leagueId)
+            waiverTickets = SampleData.sampleWaiverTickets(for: leagueId)
             if entry.isRoto {
                 categoryGaps = SampleData.sampleCategoryGaps
                 tradePartners = SampleData.sampleTradePartners
@@ -893,6 +1025,15 @@ struct LeagueDetailView: View {
                 detailEntry = cov
                 syncEditableFieldsFromEntry()
             }
+        }
+
+        // Load latest saved Waiver Lab report & tickets (read-only KV).
+        if let reports = try? await appState.api.fetchWaiverReportsIndex(leagueId: leagueId),
+           let newest = reports.first {
+            latestWaiverReport = try? await appState.api.fetchWaiverReport(leagueId: leagueId, reportId: newest.id)
+        }
+        if let tickets = try? await appState.api.fetchWaiverTickets(leagueId: leagueId) {
+            waiverTickets = tickets
         }
 
         // Load contextual roto/auction analysis tools.

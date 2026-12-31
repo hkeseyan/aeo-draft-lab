@@ -167,6 +167,28 @@ final class DraftLabAPI {
         )
     }
 
+    func fetchWaiverReportsIndex(leagueId: String) async throws -> [WaiverReportSummary] {
+        try await get(
+            path: "/api/inseason/reports",
+            query: [URLQueryItem(name: "league", value: leagueId)]
+        )
+    }
+
+    func fetchWaiverReport(leagueId: String, reportId: String) async throws -> WaiverReportDetail {
+        let encodedId = reportId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? reportId
+        return try await get(
+            path: "/api/inseason/reports/\(encodedId)",
+            query: [URLQueryItem(name: "league", value: leagueId)]
+        )
+    }
+
+    func fetchWaiverTickets(leagueId: String) async throws -> [WaiverTicketSummary] {
+        try await get(
+            path: "/api/inseason/tickets",
+            query: [URLQueryItem(name: "league", value: leagueId)]
+        )
+    }
+
     // MARK: - Mobile Push Preferences, Dry-Run Preview & APNs Devices
 
     func fetchPushPrefs() async throws -> MobilePushPrefsResponse {

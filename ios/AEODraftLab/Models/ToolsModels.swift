@@ -216,6 +216,177 @@ struct PendingTradePlayer: Codable, Sendable, Identifiable, Hashable {
     }
 }
 
+// MARK: - /api/inseason/reports & /api/inseason/tickets
+struct WaiverReportSummary: Codable, Sendable, Identifiable, Hashable {
+    let id: String
+    let createdAt: Double?
+    let week: Int?
+    let window: String?
+    let count: Int
+    let top: String?
+
+    init(id: String, createdAt: Double? = nil, week: Int? = nil, window: String? = nil, count: Int = 0, top: String? = nil) {
+        self.id = id
+        self.createdAt = createdAt
+        self.week = week
+        self.window = window
+        self.count = count
+        self.top = top
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        createdAt = try c.decodeIfPresent(Double.self, forKey: .createdAt)
+        week = try c.decodeIfPresent(Int.self, forKey: .week)
+        window = try c.decodeIfPresent(String.self, forKey: .window)
+        count = try c.decodeIfPresent(Int.self, forKey: .count) ?? 0
+        top = try c.decodeIfPresent(String.self, forKey: .top)
+    }
+}
+
+struct WaiverReportDetail: Codable, Sendable {
+    let id: String
+    let createdAt: Double?
+    let week: Int?
+    let planner: String?
+    let keeper: KeeperAdviceSummary?
+    let recommendations: [WaiverRecommendationRow]
+
+    init(
+        id: String,
+        createdAt: Double? = nil,
+        week: Int? = nil,
+        planner: String? = nil,
+        keeper: KeeperAdviceSummary? = nil,
+        recommendations: [WaiverRecommendationRow] = []
+    ) {
+        self.id = id
+        self.createdAt = createdAt
+        self.week = week
+        self.planner = planner
+        self.keeper = keeper
+        self.recommendations = recommendations
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? "latest"
+        createdAt = try c.decodeIfPresent(Double.self, forKey: .createdAt)
+        week = try c.decodeIfPresent(Int.self, forKey: .week)
+        planner = try c.decodeIfPresent(String.self, forKey: .planner)
+        keeper = try c.decodeIfPresent(KeeperAdviceSummary.self, forKey: .keeper)
+        recommendations = try c.decodeIfPresent([WaiverRecommendationRow].self, forKey: .recommendations) ?? []
+    }
+}
+
+struct WaiverRecommendationRow: Codable, Sendable, Identifiable, Hashable {
+    var id: String { "\(name)|\(pos)|\(suggestedDrop ?? "")" }
+    let name: String
+    let pos: String
+    let team: String
+    let recommendedBid: Double?
+    let usableGames: Int?
+    let netGames: Int?
+    let suggestedDrop: String?
+    let verdict: String?
+    let reason: String?
+    let keeper: PlayerKeeperInfo?
+    let dropKeeper: PlayerKeeperInfo?
+
+    init(
+        name: String,
+        pos: String = "",
+        team: String = "",
+        recommendedBid: Double? = nil,
+        usableGames: Int? = nil,
+        netGames: Int? = nil,
+        suggestedDrop: String? = nil,
+        verdict: String? = nil,
+        reason: String? = nil,
+        keeper: PlayerKeeperInfo? = nil,
+        dropKeeper: PlayerKeeperInfo? = nil
+    ) {
+        self.name = name
+        self.pos = pos
+        self.team = team
+        self.recommendedBid = recommendedBid
+        self.usableGames = usableGames
+        self.netGames = netGames
+        self.suggestedDrop = suggestedDrop
+        self.verdict = verdict
+        self.reason = reason
+        self.keeper = keeper
+        self.dropKeeper = dropKeeper
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        pos = try c.decodeIfPresent(String.self, forKey: .pos) ?? ""
+        team = try c.decodeIfPresent(String.self, forKey: .team) ?? ""
+        recommendedBid = try c.decodeIfPresent(Double.self, forKey: .recommendedBid)
+        usableGames = try c.decodeIfPresent(Int.self, forKey: .usableGames)
+        netGames = try c.decodeIfPresent(Int.self, forKey: .netGames)
+        suggestedDrop = try c.decodeIfPresent(String.self, forKey: .suggestedDrop)
+        verdict = try c.decodeIfPresent(String.self, forKey: .verdict)
+        reason = try c.decodeIfPresent(String.self, forKey: .reason)
+        keeper = try c.decodeIfPresent(PlayerKeeperInfo.self, forKey: .keeper)
+        dropKeeper = try c.decodeIfPresent(PlayerKeeperInfo.self, forKey: .dropKeeper)
+    }
+}
+
+struct WaiverTicketSummary: Codable, Sendable, Identifiable, Hashable {
+    let id: String
+    let status: String
+    let action: String
+    let player: String
+    let pos: String
+    let team: String
+    let suggestedDrop: String
+    let recommendedBid: Double?
+    let deadline: String
+
+    init(
+        id: String,
+        status: String = "draft",
+        action: String = "add",
+        player: String,
+        pos: String = "",
+        team: String = "",
+        suggestedDrop: String = "",
+        recommendedBid: Double? = nil,
+        deadline: String = ""
+    ) {
+        self.id = id
+        self.status = status
+        self.action = action
+        self.player = player
+        self.pos = pos
+        self.team = team
+        self.suggestedDrop = suggestedDrop
+        self.recommendedBid = recommendedBid
+        self.deadline = deadline
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? "draft"
+        action = try c.decodeIfPresent(String.self, forKey: .action) ?? "add"
+        player = try c.decodeIfPresent(String.self, forKey: .player) ?? ""
+        pos = try c.decodeIfPresent(String.self, forKey: .pos) ?? ""
+        team = try c.decodeIfPresent(String.self, forKey: .team) ?? ""
+        suggestedDrop = try c.decodeIfPresent(String.self, forKey: .suggestedDrop) ?? ""
+        recommendedBid = try c.decodeIfPresent(Double.self, forKey: .recommendedBid)
+        deadline = try c.decodeIfPresent(String.self, forKey: .deadline) ?? ""
+    }
+
+    var isActive: Bool {
+        ["draft", "approved", "submitted"].contains(status.lowercased())
+    }
+}
+
 // MARK: - /api/tools/category_gaps
 struct CategoryGapsToolResponse: Codable, Sendable {
     let tool: String

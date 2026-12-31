@@ -428,4 +428,62 @@ final class AEODraftLabTests: XCTestCase {
         XCTAssertEqual(op.history.first?.version, 1)
         XCTAssertEqual(op.history.first?.reasoning, "Initial take")
     }
+
+    func testWaiverReportAndTicketsDecodingWithKeeperCosts() throws {
+        let reportJSON = """
+        {
+          "id": "rep-17",
+          "createdAt": 1798600000000,
+          "week": 17,
+          "planner": "faab",
+          "keeper": { "costType": "dollar", "maxKeepers": 8, "season": "2026", "notes": [] },
+          "recommendations": [
+            {
+              "name": "Jauan Jennings",
+              "pos": "WR",
+              "team": "SF",
+              "recommendedBid": 16,
+              "suggestedDrop": "Romeo Doubs",
+              "verdict": "Strong FLEX upgrade",
+              "keeper": { "cost": 2, "canKeep": true, "label": "keep $2" },
+              "dropKeeper": { "cost": 5, "canKeep": true, "label": "keep $5" }
+            }
+          ]
+        }
+        """
+        let report = try JSONDecoder().decode(WaiverReportDetail.self, from: Data(reportJSON.utf8))
+        XCTAssertEqual(report.recommendations.count, 1)
+        XCTAssertEqual(report.recommendations.first?.recommendedBid, 16)
+        XCTAssertEqual(report.recommendations.first?.keeper?.label, "keep $2")
+        XCTAssertEqual(report.recommendations.first?.dropKeeper?.label, "keep $5")
+
+        let schedJSON = """
+        {
+          "id": "rep-nba",
+          "planner": "schedule",
+          "recommendations": [
+            { "name": "Tari Eason", "pos": "SF/PF", "team": "HOU", "usableGames": 4, "netGames": 2, "suggestedDrop": "Caleb Martin" }
+          ]
+        }
+        """
+        let sched = try JSONDecoder().decode(WaiverReportDetail.self, from: Data(schedJSON.utf8))
+        XCTAssertEqual(sched.recommendations.first?.usableGames, 4)
+        XCTAssertEqual(sched.recommendations.first?.netGames, 2)
+
+        let ticketsJSON = """
+        [
+          { "id": "t1", "status": "approved", "action": "add", "player": "Jauan Jennings", "pos": "WR", "team": "SF", "suggestedDrop": "Romeo Doubs", "recommendedBid": 16, "deadline": "Tue 11:59 PM PT" },
+          { "id": "t2", "status": "cancelled", "action": "add", "player": "Old Claim", "pos": "RB", "team": "NYJ", "suggestedDrop": "", "recommendedBid": 0, "deadline": "" }
+        ]
+        """
+        let tickets = try JSONDecoder().decode([WaiverTicketSummary].self, from: Data(ticketsJSON.utf8))
+        XCTAssertEqual(tickets.filter(\.isActive).map(\.id), ["t1"])
+    }
+
+    @MainActor
+    func testFlaggedLeagueIdsSelectsActionRequiredAndErrorOnly() {
+        let state = AppState()
+        state.coverageSummary = SampleData.coverageSummary
+        XCTAssertEqual(state.flaggedLeagueIds, ["yahoo-exhibit-10", "fantastic-auction"])
+    }
 }

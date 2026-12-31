@@ -1505,12 +1505,14 @@ coverage contract from `docs/IN_SEASON_OPERATIONS_ROADMAP.md` (`VERIFIED_SAFE`,
     (5-minute briefing, 5-state strip, `TODAY`/`TOMORROW`/`NOW` urgency badges,
     grouped Action Required cards, 24h Injury Watch via `/api/injury-log`,
     30-day history, copy + `ShareLink`), **Leagues**
-    (urgency-sorted coverage with sport/status filters and `.searchable` search),
+    (urgency-sorted coverage with sport/status filters, `.searchable` search,
+    and 1-tap sequential **Re-check Flagged**),
     **League Detail & Tools** (live check, ack-settings, read-only Pending Yahoo
-    Trades with next-season keeper cost & eligibility badges, Current Roster
-    preview with 1-tap Intentional Bench Holds, hydrated `lineupMode`, manual
-    IL rules, false-negative logging, contextual Category Gaps / Trade Partners /
-    Auction Review, and Open-in-Web link), **Opinions** (P3 search, inline
+    Trades with next-season keeper cost & eligibility badges, read-only Waiver
+    Lab latest report & active tickets with pickup/drop keeper cost badges,
+    Current Roster preview with 1-tap Intentional Bench Holds, hydrated
+    `lineupMode`, manual IL rules, false-negative logging, contextual Category
+    Gaps / Trade Partners / Auction Review, and Open-in-Web link), **Opinions** (P3 search, inline
     version history, and 1-tap update), **Alert Preferences & Dry-Run Push
     Preview** (including temporary morning email toggle & device permission
     controls), `AppDelegate` APNs/deep-link wiring, stale-while-revalidate
