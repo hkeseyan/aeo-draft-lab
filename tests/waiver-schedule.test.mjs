@@ -25,6 +25,7 @@ assert.equal(run({acquisitionsRemaining:0}).recommendations[0].claimAction,'pass
 assert.equal(run({waiverProcessing:'free_agency_only',acquisitionsActiveFrom:''}).recommendations[0].claimAction,'review','Explicit host mechanics override default continuous profile');
 assert.throws(()=>run({acquisitionsActiveFrom:'not-a-date'}),/effective dates/);
 assert.equal(run({roster:input.roster.map(p=>({...p,drop_class:'protected'}))}).recommendations[0].suggestedDrop,null);
+assert.equal(run({keeperHolds:['Crowded LW']}).dropCandidates.some(p=>p.name==='Crowded LW'),false,'a player worth keeping is not offered as the drop');
 assert.equal(run({roster:input.roster.map(p=>({...p,drop_class:''}))}).dropCandidates.length,0);
 assert.equal(run({roster:input.roster.map(p=>p.name==='Crowded LW'?{...p,drop_class:'conditional',ros_rank:50}:p),available:[{...input.available[0],ros_rank:60}]}).recommendations[0].claimAction,'pass');
 assert.equal(run({roster:input.roster.map(p=>p.name==='Crowded LW'?{...p,drop_class:'conditional',ros_rank:50}:p),available:[{...input.available[0],ros_rank:40}]}).recommendations[0].claimAction,'review');

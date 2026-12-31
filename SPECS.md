@@ -405,8 +405,7 @@ labels, bids and trade verdicts, and marks the price as yours. Saved in KV
 under “Next season's Goes” also values AEO keepers for trade verdicts and bids
 on the server, ahead of pasted ROS ranks; it expires with the estimate.
 **My round calls** (the same private box, in rounds) replaces the estimate for a
-player in the keeper table and in that advice, including who is assumed kept. There is no season-after value
-for snake yet.
+player in the keeper table and in that advice, including who is assumed kept.
 
 - **Trade offers:** each pending offer says whether the best players you could
   keep, up to the league's limit, are worth more or less after it. It says it
@@ -417,6 +416,11 @@ for snake yet.
   year on. It adds 30% of any gain to keeper value, and only when the player is
   worth keeping next season. No value without a known age. A verdict says when
   this is what decides the keeping side.
+- **The season after next in AEO (snake):** the round he'd go next season is
+  priced on the auction estimate's curve, moved by the same age step and turned
+  back into a round; the rounds saved against keeping him again (one round
+  earlier) count at 30%, and only when he is worth keeping next season. Nothing
+  when that would pass the three keeper seasons, or without a known age.
 - **This season (football auction leagues):** while the season priced by the
   draft is under way and ROS ranks are pasted, each traded player is worth the
   auction price of his rank, above the minimum, times the share of 17 weeks
@@ -429,6 +433,13 @@ for snake yet.
   capped at 10% either way, net of the suggested drop, and claims are reordered
   by the new bid. A pickup who would not crack your keepers adds nothing. A bid
   or verdict set by hand, and a player with no rank, are left alone.
+- **Drops:** a player worth keeping is never suggested as the drop. That is the
+  best of the roster up to the keeper limit, saving at least a round (auction:
+  $3, so every such player where there is no limit). The report names them. If
+  only those could be dropped it suggests no drop, and the cheapest of them still
+  counts against the pickup. A drop set by hand is left alone. This covers Waiver
+  Lab reports, the scheduled ones included, not the assistant's separate waiver
+  opportunities tool.
 - **Basketball waiver reports** have no suggested bid, so keeper value only
   reorders players within their group.
 - The MCP trade result carries each player's value but not the verdict.
