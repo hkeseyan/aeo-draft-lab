@@ -41,8 +41,9 @@ checks in `tests/boot-smoke.mjs`.
   "Yrs kept" column player by player; pricing a renewed league from last
   season's draft before its own draft (only possible once Yahoo opens the next
   season).
-- **Known gap:** a newly imported Game of Zones season does not carry over the
-  league's custom auction values.
+- **Next season's import** carries each auction league's price model (see
+  `SPECS.md`), not last season's dollar values. Tested with made-up Yahoo data
+  only; check it when Yahoo opens the 2027 leagues.
 
 ## Next steps
 

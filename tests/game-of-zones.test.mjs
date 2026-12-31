@@ -272,6 +272,36 @@ const tradeRows=[...w.document.querySelectorAll('#reportTradeTable tbody tr')];
 assert.equal(tradeRows.length,reportModel.teams.length-1,'every other team is a candidate partner');
 assert.ok(tradeRows.every(tr=>teamNames.some(n=>n&&new RegExp('^'+escRe(n)).test(tr.textContent))),'every row names a real team');
 
+// Next season: a newly imported Game of Zones keeps the pricing model, but none
+// of 2026's rosters, keepers, budgets or injury review. Yahoo's import is made up.
+const carried=ev('yahooAuctionCarryover(LEAGUES_DEFAULT["game-of-zones-2026"],{scoringMode:"roto"})');
+assert.equal(carried.auctionValuation,'nba-roto-v1');
+assert.equal(carried.auctionCompetitiveness,4);
+assert.equal(carried.auctionModelRevision,undefined);
+assert.equal(carried.keeperDataRevision,undefined);
+assert.equal(ev('yahooAuctionCarryover(LEAGUES_DEFAULT["game-of-zones-2026"],{scoringMode:"points"}).auctionValuation'),undefined);
+assert.equal(ev('yahooAuctionCarryover(LEAGUES_DEFAULT["fantastic-auction"],{}).auctionDecay'),42);
+const nextOwners=Object.fromEntries(def.owners.map((o,i)=>[o,i+1]));
+const next={...def,...carried,id:'fixture-next-season',name:'Game of Zones Dynasty (Yahoo)',yahooLeagueKey:'999.l.1',ownerSlot:nextOwners,
+  keeperDataRevision:undefined,auctionModelRevision:undefined,rosterSettingsRevision:undefined,leagueKeepers:[],
+  rostersRaw:"Ball Don't Lie|Scottie Barnes|32|40"};
+cloud=[JSON.parse(JSON.stringify(next))];puts.length=0;
+const later=await ev('fetchCloudLeagues()');
+assert.equal(later['fixture-next-season'].rostersRaw,next.rostersRaw,'2026 data must not overwrite a later season');
+assert.ok(!puts.some(p=>p.id==='fixture-next-season'));
+w.__later=later;ev('LEAGUES=window.__later;delete window.__later;');
+setups.set('fixture-next-season',{assigned:["Ball Don't Lie|Scottie Barnes"],picks:[],auctionPicks:[]});
+ev('applyLeagueProfile("fixture-next-season")');
+await new Promise(r=>setTimeout(r,100));
+assert.equal(ev('isNbaRotoAuction()'),true);
+assert.equal(ev('PLAYERS.some(p=>p.review)'),false,'the 2026 injury review stays with 2026');
+assert.equal(ev('KEEPERS.length'),1,'keepers chosen by hand survive a reload');
+assert.equal(ev('auctionTeamState(mySlot).left'),160);
+const scenario=w.document.querySelector('#keeperScenarioCard').textContent;
+assert.ok(!scenario.includes('Murphy')&&!scenario.includes('final keepers'));
+const open=ev('OWNERS.reduce((n,o)=>n+auctionTeamState(OWNER_SLOT[o]).open,0)');
+assert.equal(ev('auctionTargetValues().size'),open);
+assert.equal(ev('[...auctionTargetValues().values()].reduce((a,v)=>a+v,0)'),6*200-40);
 assert.deepEqual(errors,[]);
 dom.window.close();
 console.log('Game of Zones: final keepers, existing-league migration, category tiers, exact budgets, persistence and complete auction passed.');

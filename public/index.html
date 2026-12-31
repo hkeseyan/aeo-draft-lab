@@ -4050,8 +4050,10 @@ const NBA_PROJECTION_SOURCES=[
 ];
 const NBA_BLEND_KEYS=['gp','min','pts','reb','ast','stl','blk','to','tpm','fgm','fga','ftm','fta'];
 const NBA_ATTEMPT_KEYS=['fgm','fga','ftm','fta'];
+// The injury and role review was written for one season's auction.
+function nbaReviewApplies(){return isNbaRotoAuction()&&LEAGUE.auctionModelRevision===NBA_ROTO_REVIEW.revision;}
 function applyNbaRotoReview(){
-  if(!isNbaRotoAuction())return;
+  if(!nbaReviewApplies())return;
   const observed=new Map(NBA_ROTO_REVIEW.observations.rows.map(r=>[nbaNameKey(r[0]),r]));
   PLAYERS.forEach(p=>{
     if(!p.reviewPrior)p.reviewPrior={gp:p.gp,minutes:p.minutes,st:{...p.st},proj:p.proj};
@@ -5510,7 +5512,8 @@ function renderKeeperScenario(){
   const top=best?pool.filter(p=>tiers.get(p.id).tier===tiers.get(best.id).tier):[],next=pool.find(p=>best&&tiers.get(p.id).tier!==tiers.get(best.id).tier);
   const guide=best?nbaAuctionBidGuide(best,targets,market):null;
   const starterCount=Object.values(LEAGUE.starters||{}).reduce((n,v)=>n+v,0),benchCount=LEAGUE.rosterSize-starterCount;
-  card.innerHTML=`<h2>Game of Zones · final keepers loaded</h2><p>${LEAGUE.teams} teams · $${LEAGUE.auctionBudget} · ${starterCount} starters / ${benchCount} bench · ${LEAGUE.irSlots} IL. <b>Contend · 4/5. Nine-category roto · adjust priorities above.</b></p><p>${KEEPERS.length} keepers · $${cash} left league-wide · ${open} auction spots. Your budget: <b>$${auctionTeamState(mySlot).left}</b> for ${auctionTeamState(mySlot).open} spots. Keeper declarations: Murphy kept at $15; Barnes, Davis, Zion and Powell released.</p>${best?`<p><b>Top remaining tier: ${top.map(p=>p.name).join(', ')}.</b> ${next?'Next tier starts with '+next.name+'.':''} ${top.length===1?'Only one player remains in this tier.':''} ${guide?'For '+best.name+': target $'+guide.target+' · projected win $'+guide.winning+' · stretch $'+guide.stretch+'.':''}</p>`:'<p>Auction complete.</p>'}<p class="small muted">Targets and tier drops follow remaining roto category value; winning bids separately estimate rival spending and legal budgets. All prices update after sales. These are estimates, not quoted Yahoo salaries. Reviewed ${NBA_ROTO_REVIEW.asOf}: ${NBA_ROTO_REVIEW.observations.rows.length} ESPN observations; official injury report Oct 27. Production is strongly regressed; opportunity changes carry more weight. Contribution tiers do not use dollars or market perception. Occasional missed games are covered; long absences receive less replacement credit. Use the nomination controls to record sales or run mocks. Nomination order remains unverified unless already imported.</p>`;
+  const finalKeepers=LEAGUES[CURRENT_LEAGUE_ID]?.keeperDataRevision===GAME_OF_ZONES_2026.revision;
+  card.innerHTML=`<h2>${finalKeepers?'Game of Zones · final keepers loaded':'Keeper auction'}</h2><p>${LEAGUE.teams} teams · $${LEAGUE.auctionBudget} · ${starterCount} starters / ${benchCount} bench · ${LEAGUE.irSlots} IL. <b>Contend · 4/5. Nine-category roto · adjust priorities above.</b></p><p>${KEEPERS.length} keepers · $${cash} left league-wide · ${open} auction spots. Your budget: <b>$${auctionTeamState(mySlot).left}</b> for ${auctionTeamState(mySlot).open} spots.${finalKeepers?' Keeper declarations: Murphy kept at $15; Barnes, Davis, Zion and Powell released.':''}</p>${best?`<p><b>Top remaining tier: ${top.map(p=>p.name).join(', ')}.</b> ${next?'Next tier starts with '+next.name+'.':''} ${top.length===1?'Only one player remains in this tier.':''} ${guide?'For '+best.name+': target $'+guide.target+' · projected win $'+guide.winning+' · stretch $'+guide.stretch+'.':''}</p>`:'<p>Auction complete.</p>'}<p class="small muted">Targets and tier drops follow remaining roto category value; winning bids separately estimate rival spending and legal budgets. All prices update after sales. These are estimates, not quoted Yahoo salaries. Reviewed ${NBA_ROTO_REVIEW.asOf}: ${NBA_ROTO_REVIEW.observations.rows.length} ESPN observations; official injury report Oct 27. Production is strongly regressed; opportunity changes carry more weight. Contribution tiers do not use dollars or market perception. Occasional missed games are covered; long absences receive less replacement credit. Use the nomination controls to record sales or run mocks. Nomination order remains unverified unless already imported.</p>`;
 }
 function renderAuctionRoom(){
   refreshLiveSyncButton();
@@ -7828,6 +7831,15 @@ function yahooKnownKeeperLeague(built,meta){
   if(!hit)return null;
   return hit.id==='aeo-keepers'?{...hit,keeperRules:{...LEAGUES_DEFAULT['aeo-keepers'].keeperRules,...(hit.keeperRules||{})},maxKeepers:hit.maxKeepers!=null?hit.maxKeepers:3}:hit;
 }
+// How a keeper league prices its auction carries into its next season. Dollar
+// columns, injury reviews and keeper lists belong to one season and do not.
+function yahooAuctionCarryover(known,built){
+  const out={};
+  ['auctionDecay','auctionShape','auctionMaxPriceShare','keeperHorizon','auctionCompetitiveness','categoryWeights','scoringRules']
+    .forEach(f=>{if(known[f]!=null)out[f]=known[f];});
+  if(known.auctionValuation==='nba-roto-v1'&&built.scoringMode==='roto')out.auctionValuation=known.auctionValuation;
+  return out;
+}
 async function importYahooProfile(slotOverride){
   const built=yahooCompared.profile, teamCount=Number(built.teams)||12, slot=Number(slotOverride||el('yahooImportSlot').value);
   if(!Number.isInteger(slot)||slot<1||slot>teamCount){el('yahooStatus').textContent='Enter your draft slot from 1 to '+teamCount+'.';return;}
@@ -7848,6 +7860,7 @@ async function importYahooProfile(slotOverride){
       if(extra.leagueType==='keeper')Object.assign(extra,{keeperRules:rules,keeperCostType:auction?'dollar':'round'});
       if(auction)Object.assign(extra,{auctionBudget:built.auctionBudget||(known&&known.auctionBudget)||200,minBid:1});
       if(known&&known.maxKeepers!=null)extra.maxKeepers=known.maxKeepers;
+      if(known&&auction)Object.assign(extra,yahooAuctionCarryover(known,built));
     }
     if(Object.values(LEAGUES).some(p=>p.name===built.name))extra.name=built.name+' (Yahoo)';
     const body={...built,...extra,...yahooImportOwners(teamList,teamCount,slot)};
@@ -9163,7 +9176,7 @@ async function loadSetup(){try{
   }
   if(s&&(s.assigned||s.cutPlayers||s.pickOwnerOverride||s.syncedKeepers||s.tendencies||s.categoryWeights||s.rotoForecast||s.seededLiveSnapshot||(Array.isArray(s.picks)&&s.picks.length)||(Array.isArray(s.auctionPicks)&&s.auctionPicks.length))){
   ROTO_FORECAST=s.rotoForecast&&typeof s.rotoForecast==='object'?s.rotoForecast:{};
-  if(Array.isArray(s.assigned))assigned=new Set(isNbaRotoAuction()?s.assigned.filter(k=>leagueKeeperKeys().includes(k)):s.assigned);
+  if(Array.isArray(s.assigned))assigned=new Set(isNbaRotoAuction()&&leagueKeeperKeys().length?s.assigned.filter(k=>leagueKeeperKeys().includes(k)):s.assigned);
   if(Array.isArray(s.cutPlayers))cutPlayers=new Set(s.cutPlayers);
   if(Array.isArray(s.queued))queued=new Set(s.queued);
   if(s.streamConfidence)STREAM_CONFIDENCE={...DEFAULT_STREAM_CONFIDENCE,...(LEAGUE.defaultStreamConfidence||{}),...s.streamConfidence};
@@ -9297,6 +9310,7 @@ function applyLeagueProfile(id){
     keeperRules:profile.keeperRules||{},
     auctionValuation:profile.auctionValuation||null,
     auctionCompetitiveness:profile.auctionCompetitiveness||4,
+    auctionModelRevision:profile.auctionModelRevision||null,
     auctionBudget:profile.auctionBudget||200,rosterSize:profile.rosterSize||profile.rounds||16,irSlots:profile.irSlots||0,minBid:profile.minBid||1,
     scoringLabel:profile.scoringLabel||'TBD', draftDateLabel:profile.draftDateLabel||'TBD', keeperDeadlineLabel:profile.keeperDeadlineLabel||'TBD',
     sport:SPORT.id, platform:profile.platform||null, scoringMode:profile.scoringMode||'points', scoring:profile.scoring||null,
@@ -9392,8 +9406,12 @@ function switchLeague(id){
 // Cloud-backed league list. Falls back to (and, on a truly first run, seeds the
 // cloud with) LEAGUES_DEFAULT so the app still works offline or before the API
 // has ever been reached — see the LEAGUES_DEFAULT comment above for why.
+// The embedded Game of Zones rosters, keepers and budgets are the 2026 season's.
+// Yahoo gives each season a new game code (2026 NBA is 478), so a later season's
+// import must not be upgraded with them.
 function isGameOfZonesProfile(p){
-  return !!p&&(p.id==='game-of-zones-2026'||((p.sport==='nba'||/game.*of.*zones/i.test(p.name||''))&&/game.*of.*zones/i.test(p.name||'')&&!/202[0-5]/.test(p.name||'')));
+  if(!p||/^(?!478\.)\d+\.l\./.test(p.yahooLeagueKey||''))return false;
+  return (p.id==='game-of-zones-2026'||((p.sport==='nba'||/game.*of.*zones/i.test(p.name||''))&&/game.*of.*zones/i.test(p.name||'')&&!/202[0-5]/.test(p.name||'')));
 }
 function gameOfZonesFinalProfile(existing){
   const def=LEAGUES_DEFAULT['game-of-zones-2026'];
