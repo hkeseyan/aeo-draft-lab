@@ -11,6 +11,7 @@ struct TodayView: View {
     @State private var showDropped = true
     @State private var showCatalysts = true
     @State private var showInjuryWatch = false
+    @State private var injurySportFilter = "all"
     @State private var showAdvisories = false
     @State private var showUncertainty = false
 
@@ -374,58 +375,94 @@ struct TodayView: View {
     }
 
     private func injuryWatchSection(_ changes: [InjuryChangeRecord]) -> some View {
-        let ruledOutCount = changes.filter { $0.severity == .ruledOut }.count
+        let sportsPresent = Array(Set(changes.map { $0.sport.lowercased() }.filter { !$0.isEmpty })).sorted()
+        let filtered = injurySportFilter == "all"
+            ? changes
+            : changes.filter { $0.sport.lowercased() == injurySportFilter }
+        let ruledOutCount = filtered.filter { $0.severity == .ruledOut }.count
 
         return DisclosureGroup(isExpanded: $showInjuryWatch) {
-            VStack(spacing: 8) {
-                ForEach(changes.prefix(12)) { ch in
-                    HStack(spacing: 8) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 6) {
-                                Text(ch.player)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(DLTheme.ink)
-                                if !ch.team.isEmpty {
-                                    Text(ch.team)
-                                        .font(.caption.weight(.medium))
-                                        .foregroundStyle(DLTheme.muted)
-                                }
-                                SportBadge(sport: ch.sport)
-                            }
-                            HStack(spacing: 5) {
-                                Text(ch.fromDisplay)
+            VStack(alignment: .leading, spacing: 8) {
+                if sportsPresent.count > 1 {
+                    HStack(spacing: 6) {
+                        ForEach(["all"] + sportsPresent, id: \.self) { sp in
+                            let selected = injurySportFilter == sp
+                            Button {
+                                DLHaptics.selection()
+                                injurySportFilter = sp
+                            } label: {
+                                Text(sp == "all" ? "All" : sp.uppercased())
                                     .font(.caption2.weight(.bold))
-                                    .foregroundStyle(DLTheme.muted)
-                                Image(systemName: "arrow.right")
-                                    .font(.system(size: 9, weight: .bold))
-                                    .foregroundStyle(DLTheme.muted)
-                                Text(ch.toDisplay)
-                                    .font(.caption2.weight(.heavy))
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 1)
-                                    .background(Capsule().fill(injurySeverityColor(ch.severity).opacity(0.22)))
-                                    .foregroundStyle(injurySeverityColor(ch.severity))
-                                if let note = ch.toNote, !note.isEmpty {
-                                    Text("· \(note)")
-                                        .font(.caption2)
-                                        .foregroundStyle(DLTheme.muted)
-                                        .lineLimit(1)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4)
+                                    .background(Capsule().fill(selected ? DLTheme.accent : DLTheme.surfaceElevated))
+                                    .foregroundStyle(selected ? .white : DLTheme.muted)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Spacer()
+                    }
+                }
+
+                ForEach(filtered.prefix(12)) { ch in
+                    Button {
+                        DLHaptics.selection()
+                        appState.openOpinionReview(sport: ch.sport, player: ch.player)
+                    } label: {
+                        HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(ch.player)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(DLTheme.ink)
+                                    if !ch.team.isEmpty {
+                                        Text(ch.team)
+                                            .font(.caption.weight(.medium))
+                                            .foregroundStyle(DLTheme.muted)
+                                    }
+                                    SportBadge(sport: ch.sport)
                                 }
+                                HStack(spacing: 5) {
+                                    Text(ch.fromDisplay)
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(DLTheme.muted)
+                                    Image(systemName: "arrow.right")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .foregroundStyle(DLTheme.muted)
+                                    Text(ch.toDisplay)
+                                        .font(.caption2.weight(.heavy))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 1)
+                                        .background(Capsule().fill(injurySeverityColor(ch.severity).opacity(0.22)))
+                                        .foregroundStyle(injurySeverityColor(ch.severity))
+                                    if let note = ch.toNote, !note.isEmpty {
+                                        Text("· \(note)")
+                                            .font(.caption2)
+                                            .foregroundStyle(DLTheme.muted)
+                                            .lineLimit(1)
+                                    }
+                                }
+                            }
+                            Spacer(minLength: 4)
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text(DLTimeFormat.relativeOrShort(ms: ch.seenAt))
+                                    .font(.caption2)
+                                    .foregroundStyle(DLTheme.muted)
+                                Text("Opinion ›")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(DLTheme.accent)
                             }
                         }
-                        Spacer(minLength: 4)
-                        Text(DLTimeFormat.relativeOrShort(ms: ch.seenAt))
-                            .font(.caption2)
-                            .foregroundStyle(DLTheme.muted)
+                        .padding(10)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DLTheme.surfaceElevated))
                     }
-                    .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DLTheme.surfaceElevated))
+                    .buttonStyle(.plain)
                 }
             }
             .padding(.top, 8)
         } label: {
             HStack(spacing: 8) {
-                Label("Injury Watch 24h (\(changes.count))", systemImage: "cross.case.fill")
+                Label("Injury Watch 24h (\(filtered.count))", systemImage: "cross.case.fill")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(DLTheme.ink)
                 if ruledOutCount > 0 {

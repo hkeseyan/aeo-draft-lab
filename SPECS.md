@@ -1706,7 +1706,9 @@ coverage contract from `docs/IN_SEASON_OPERATIONS_ROADMAP.md` (`VERIFIED_SAFE`,
     temporary morning/nightly email cadence, 1-tap **Send
     Now** via `/api/inseason/briefing/send-email`, & device permission
     controls), `scenePhase` foreground staleness auto-refresh + Home Screen
-    badge sync, `AppDelegate` APNs/deep-link wiring, stale-while-revalidate
+    badge sync, native Siri & Apple Shortcuts (`AppIntents`: `CheckLineupSafetyIntent`
+    & `OpenTodayBriefingIntent` in `AppShortcuts.swift`), cross-screen Roster /
+    Injury Watch → Opinions quick-add & Leagues context menus, `AppDelegate` APNs/deep-link wiring, stale-while-revalidate
     `LocalCache` (cleared on sign-out), native `AppIcon`, `AEODraftLabTests`
     XCTest target, and an explicitly badged offline Sample Preview mode.
 - **Actionable-only APNs push engine (`mobile-push.js`):**

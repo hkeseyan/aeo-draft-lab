@@ -64,6 +64,24 @@ struct OpinionsView: View {
                                     .font(.caption)
                                     .foregroundStyle(DLTheme.muted)
                                     .multilineTextAlignment(.center)
+
+                                let trimmedQuery = appState.opinionSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+                                if !trimmedQuery.isEmpty {
+                                    Button {
+                                        DLHaptics.selection()
+                                        isEditingExisting = false
+                                        editorDraft = OpinionDraft(player: trimmedQuery, sport: appState.opinionsSport)
+                                    } label: {
+                                        Label("Add Opinion for “\(trimmedQuery)”", systemImage: "plus.circle.fill")
+                                            .font(.caption.weight(.semibold))
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 7)
+                                            .background(Capsule().fill(DLTheme.accent))
+                                            .foregroundStyle(.white)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .padding(.top, 4)
+                                }
                             }
                             .frame(maxWidth: .infinity)
                             .dlCard()

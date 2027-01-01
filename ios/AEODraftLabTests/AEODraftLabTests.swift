@@ -1425,4 +1425,72 @@ final class AEODraftLabTests: XCTestCase {
         // Stale (200s ago >= 180s threshold) -> refresh!
         XCTAssertTrue(state.shouldAutoRefreshOnForeground(now: t0.addingTimeInterval(200), threshold: 180))
     }
+
+    func testBriefingSpeechFormatterAllClearAndUrgencyPriority() {
+        let clearBriefing = DailyBriefingResponse(
+            generatedAt: nil,
+            coverage: .init(total: 15, counts: CoverageCounts(verifiedSafe: 15)),
+            waiverOutcomes: [],
+            newlyDropped: [],
+            actionItems: [],
+            advisories: [],
+            opinionCatalysts: [],
+            uncertainty: [],
+            textSummary: ""
+        )
+        let clearSpoken = BriefingSpeechFormatter.spokenSummary(for: clearBriefing)
+        XCTAssertTrue(clearSpoken.contains("All clear across 15 active fantasy leagues"))
+
+        // Action items sort TODAY/NOW ahead of TOMORROW and cap at maxItems with overflow summary.
+        let busyBriefing = DailyBriefingResponse(
+            generatedAt: nil,
+            coverage: .init(total: 15, counts: CoverageCounts(verifiedSafe: 13, actionRequired: 2)),
+            waiverOutcomes: [],
+            newlyDropped: [],
+            actionItems: [
+                BriefingActionItem(leagueId: "l1", leagueName: "Exhibit 10", sport: "nba", status: .actionRequired, code: "idle_starter_with_playing_bench", urgencyTier: 1, urgencyLabel: "TOMORROW", message: "Bench swap tomorrow"),
+                BriefingActionItem(leagueId: "l2", leagueName: "Fantastic", sport: "nfl", status: .actionRequired, code: "injured_starter_with_replacement", urgencyTier: 0, urgencyLabel: "TODAY", message: "Chris Olave OUT at FLEX"),
+                BriefingActionItem(leagueId: "l2", leagueName: "Fantastic", sport: "nfl", status: .actionRequired, code: "commissioner_settings_changed", urgencyTier: 0, urgencyLabel: "NOW", message: "waiver_time changed"),
+            ],
+            advisories: [],
+            opinionCatalysts: [],
+            uncertainty: [],
+            textSummary: ""
+        )
+        let busySpoken = BriefingSpeechFormatter.spokenSummary(for: busyBriefing, maxItems: 2)
+        XCTAssertTrue(busySpoken.contains("You have 3 action items across 2 leagues."))
+        // TODAY/NOW items from Fantastic must appear before TOMORROW item from Exhibit 10.
+        XCTAssertTrue(busySpoken.contains("Fantastic (TODAY): Chris Olave OUT at FLEX"))
+        XCTAssertTrue(busySpoken.contains("Plus 1 more in AEO Draft Lab."))
+        XCTAssertFalse(busySpoken.contains("Bench swap tomorrow"))
+    }
+
+    @MainActor
+    func testOpenOpinionReviewSelectsSportTabAndPrefillsSearch() {
+        let state = AppState()
+        state.auth.enterDemoMode()
+        state.selectedTab = .today
+        state.opinionsSport = "nba"
+
+        state.openOpinionReview(sport: "NHL", player: "Auston Matthews")
+        XCTAssertEqual(state.selectedTab, .opinions)
+        XCTAssertEqual(state.opinionSearchText, "Auston Matthews")
+    }
+
+    func testInjuryLogRecentChangesOrderAndSportSplit() {
+        let nowMs = 1_800_000_000_000.0
+        let log = InjuryLogResponse(
+            lastCheckAt: nowMs,
+            checks: 10,
+            changes: [
+                InjuryChangeRecord(sport: "nba", player: "Player A", team: "GSW", from: "Q", to: "O", seenAt: nowMs - 600_000),
+                InjuryChangeRecord(sport: "nhl", player: "Player B", team: "EDM", from: "DTD", to: "IR", seenAt: nowMs - 300_000),
+                InjuryChangeRecord(sport: "nba", player: "Old C", team: "BOS", from: "Q", to: "O", seenAt: nowMs - 30 * 3_600_000),
+            ]
+        )
+        let recent = log.recentChanges(withinHours: 24, nowMs: nowMs)
+        XCTAssertEqual(recent.map(\.player), ["Player B", "Player A"])
+        XCTAssertEqual(recent.filter { $0.sport == "nhl" }.map(\.player), ["Player B"])
+        XCTAssertEqual(recent.filter { $0.sport == "nba" }.map(\.player), ["Player A"])
+    }
 }
