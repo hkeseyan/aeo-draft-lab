@@ -943,6 +943,21 @@ struct LeagueDetailView: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
                 .background(RoundedRectangle(cornerRadius: 8).fill(DLTheme.surfaceElevated))
+                .contextMenu {
+                    Button {
+                        DLHaptics.selection()
+                        appState.openOpinionReview(sport: entry.sport, player: player.name)
+                    } label: {
+                        Label("Add / Review Opinion (P3)", systemImage: "text.bubble.fill")
+                    }
+                    if allowBenchHold {
+                        Button {
+                            toggleBenchHold(playerName: player.name, leagueId: entry.leagueId)
+                        } label: {
+                            Label(isHeld ? "Release Bench Hold" : "Hold on Bench", systemImage: isHeld ? "lock.open" : "lock.fill")
+                        }
+                    }
+                }
             }
         }
     }

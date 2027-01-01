@@ -335,6 +335,37 @@ struct LeaguesView: View {
                     Label("Acknowledge Setting Change", systemImage: "checkmark.circle")
                 }
             }
+            Button {
+                Task {
+                    let lm = entry.lineupMode
+                    _ = await appState.saveLineupMode(
+                        leagueId: entry.leagueId,
+                        efficiencyMode: lm?.efficiencyMode ?? false,
+                        ignoreIdleSwaps: lm?.ignoreIdleSwaps ?? entry.isRoto,
+                        intentionalBench: lm?.intentionalBench ?? [],
+                        note: lm?.note ?? "Updated from iOS context menu",
+                        archiveOnly: !entry.isArchiveOnly
+                    )
+                    DLHaptics.success()
+                }
+            } label: {
+                Label(
+                    entry.isArchiveOnly ? "Unarchive League" : "Mark Archive-Only",
+                    systemImage: entry.isArchiveOnly ? "tray.and.arrow.up" : "archivebox"
+                )
+            }
+            if let webURL = webLeagueURL(for: entry) {
+                Link(destination: webURL) {
+                    Label("Open in Web App", systemImage: "safari")
+                }
+            }
         }
+    }
+
+    private func webLeagueURL(for entry: CoverageLeagueEntry) -> URL? {
+        var comps = URLComponents(url: appState.auth.baseURL, resolvingAgainstBaseURL: false)
+        comps?.queryItems = [URLQueryItem(name: "league", value: entry.leagueId)]
+        comps?.fragment = entry.isRoto ? "inseason/roto" : "inseason/coverage"
+        return comps?.url
     }
 }
