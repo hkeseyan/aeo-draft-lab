@@ -12,6 +12,8 @@ struct FalseNegativeSheet: View {
     @State private var descriptionText = ""
     @State private var isSubmitting = false
     @State private var errorMessage: String?
+    @State private var history: [FalseNegativeRecord] = []
+    @State private var isLoadingHistory = false
 
     private let categories = ["lineup", "injury", "settings", "transactions", "other"]
 
@@ -45,6 +47,43 @@ struct FalseNegativeSheet: View {
                         }
                         .listRowBackground(DLTheme.surface)
                     }
+
+                    if isLoadingHistory {
+                        Section("Previously Logged") {
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.small).tint(DLTheme.accent)
+                                Text("Loading log history…")
+                                    .font(.caption)
+                                    .foregroundStyle(DLTheme.muted)
+                            }
+                        }
+                        .listRowBackground(DLTheme.surface)
+                    } else if !history.isEmpty {
+                        Section("Previously Logged (\(history.count))") {
+                            ForEach(history.prefix(15)) { entry in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(spacing: 6) {
+                                        MetaTagPill(text: entry.category.capitalized, tint: DLTheme.accent)
+                                        if !entry.player.isEmpty {
+                                            Text(entry.player)
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(DLTheme.ink)
+                                        }
+                                        Spacer()
+                                        Text(entry.date)
+                                            .font(.caption2)
+                                            .foregroundStyle(DLTheme.muted)
+                                    }
+                                    Text(entry.description)
+                                        .font(.caption)
+                                        .foregroundStyle(DLTheme.ink.opacity(0.9))
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .padding(.vertical, 2)
+                            }
+                        }
+                        .listRowBackground(DLTheme.surface)
+                    }
                 }
                 .scrollContentBackground(.hidden)
             }
@@ -61,6 +100,21 @@ struct FalseNegativeSheet: View {
                     .disabled(isSubmitting || descriptionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
+            .task {
+                await loadHistory()
+            }
+        }
+    }
+
+    private func loadHistory() async {
+        if appState.auth.isDemoMode {
+            history = SampleData.sampleFalseNegatives(for: leagueId)
+            return
+        }
+        isLoadingHistory = true
+        defer { isLoadingHistory = false }
+        if let res = try? await appState.api.fetchFalseNegatives(leagueId: leagueId) {
+            history = res.entries
         }
     }
 
@@ -72,6 +126,7 @@ struct FalseNegativeSheet: View {
         defer { isSubmitting = false }
 
         if appState.auth.isDemoMode {
+            DLHaptics.success()
             dismiss()
             return
         }
@@ -82,6 +137,7 @@ struct FalseNegativeSheet: View {
                 player: player.trimmingCharacters(in: .whitespacesAndNewlines),
                 description: desc
             )
+            DLHaptics.success()
             dismiss()
         } catch {
             errorMessage = error.localizedDescription

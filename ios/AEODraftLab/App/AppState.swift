@@ -27,14 +27,17 @@ final class AppState {
     var isShowingCachedBriefing = false
     var isShowingCachedCoverage = false
 
-    // MARK: - Push & Temporary Email Preferences State
+    // MARK: - Push, Registered Devices & Platform Health State
     var pushPrefs: MobilePushPrefs = .defaults
     var emailConfig: BriefingEmailConfig = BriefingEmailConfig()
     var apnsConfigured = false
     var registeredDevicesCount = 0
+    var registeredDevices: [MobileDeviceRecord] = []
     var pushPreview: MobilePushPreviewResponse?
     var isLoadingPush = false
     var pushError: String?
+    var yahooStatus: YahooConnectionStatus?
+    var isLoadingYahooStatus = false
 
     // MARK: - Today / Briefing & Injury Watch State
     var briefing: DailyBriefingResponse?
@@ -353,7 +356,8 @@ final class AppState {
             pushPrefs = .defaults
             emailConfig = BriefingEmailConfig(enabled: false, to: "", hourPt: 8, emailConfigured: true)
             apnsConfigured = false
-            registeredDevicesCount = 0
+            registeredDevices = SampleData.sampleMobileDevices
+            registeredDevicesCount = registeredDevices.count
             pushError = nil
             return
         }
@@ -368,8 +372,61 @@ final class AppState {
         } catch {
             pushError = error.localizedDescription
         }
+        if let devicesRes = try? await api.fetchMobileDevices() {
+            registeredDevices = devicesRes.devices
+            registeredDevicesCount = devicesRes.count
+            apnsConfigured = devicesRes.apnsConfigured
+        }
         if let email = try? await api.fetchBriefingEmailConfig() {
             emailConfig = email
+        }
+    }
+
+    func removeMobileDevice(tokenHash: String) async -> Bool {
+        if auth.isDemoMode {
+            registeredDevices.removeAll { $0.tokenHash == tokenHash }
+            registeredDevicesCount = registeredDevices.count
+            return true
+        }
+        isLoadingPush = true
+        pushError = nil
+        defer { isLoadingPush = false }
+        do {
+            try await api.deleteDevice(tokenHash: tokenHash)
+            registeredDevices.removeAll { $0.tokenHash == tokenHash }
+            registeredDevicesCount = registeredDevices.count
+            return true
+        } catch {
+            pushError = error.localizedDescription
+            return false
+        }
+    }
+
+    func loadYahooStatus() async {
+        if auth.isDemoMode {
+            yahooStatus = SampleData.sampleYahooStatus
+            return
+        }
+        isLoadingYahooStatus = true
+        defer { isLoadingYahooStatus = false }
+        yahooStatus = try? await api.fetchYahooStatus()
+    }
+
+    func saveBriefingSnapshotNow() async -> (ok: Bool, message: String) {
+        if auth.isDemoMode {
+            return (true, "Sample Preview — snapshot saved locally.")
+        }
+        do {
+            let res = try await api.saveBriefingSnapshot()
+            if let index = try? await api.fetchSavedBriefingsIndex() {
+                savedBriefings = index.entries
+            }
+            if res.ok {
+                return (true, res.written ? "Saved briefing snapshot (\(res.date))." : "Briefing \(res.date) already up to date.")
+            }
+            return (false, "Could not save briefing snapshot.")
+        } catch {
+            return (false, error.localizedDescription)
         }
     }
 
@@ -574,6 +631,9 @@ final class AppState {
         opinions = []
         opinionSearchText = ""
         pushPreview = nil
+        registeredDevices = []
+        registeredDevicesCount = 0
+        yahooStatus = nil
         cachedBriefingSavedAt = nil
         cachedCoverageSavedAt = nil
         isShowingCachedBriefing = false

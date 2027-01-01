@@ -14,7 +14,11 @@ struct LeagueDetailView: View {
     @State private var pendingTrades: PendingYahooTradesResponse?
     @State private var pendingTradesLoading = false
     @State private var pendingTradesNote: String?
+    @State private var tradeStance: KeeperTradeEvaluator.Stance = .contending
 
+    @State private var waiverReportsIndex: [WaiverReportSummary] = []
+    @State private var selectedWaiverReportId: String?
+    @State private var isLoadingWaiverReport = false
     @State private var latestWaiverReport: WaiverReportDetail?
     @State private var waiverTickets: [WaiverTicketSummary] = []
     @State private var waiverOpportunities: WaiverOpportunitiesResponse?
@@ -525,7 +529,31 @@ struct LeagueDetailView: View {
                         .font(.caption)
                         .foregroundStyle(DLTheme.muted)
                 } else {
+                    if trades.keeper?.thisSeason == true {
+                        HStack(spacing: 8) {
+                            Text("MY SEASON")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(DLTheme.muted)
+                            Picker("Trade Stance", selection: $tradeStance) {
+                                ForEach(KeeperTradeEvaluator.Stance.allCases) { s in
+                                    Text(s.label).tag(s)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                        }
+                    }
+
                     ForEach(trades.offers) { offer in
+                        let verdict = KeeperTradeEvaluator.evaluate(
+                            info: trades.keeper,
+                            offer: offer,
+                            stance: tradeStance
+                        )
+                        let totalsLine = KeeperTradeEvaluator.auctionTotals(
+                            info: trades.keeper,
+                            offer: offer
+                        )
+
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 6) {
                                 MetaTagPill(
@@ -535,16 +563,58 @@ struct LeagueDetailView: View {
                                 Text(offer.partnerTeamName)
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(DLTheme.ink)
+                                    .lineLimit(1)
                                 Spacer()
-                                Text(offer.status.capitalized)
-                                    .font(.caption2)
-                                    .foregroundStyle(DLTheme.muted)
+                                if let pill = verdict?.compactPill, let delta = verdict?.netDelta {
+                                    MetaTagPill(
+                                        text: pill,
+                                        tint: delta > 0 ? DLTheme.positive : (delta < 0 ? DLTheme.danger : DLTheme.muted)
+                                    )
+                                } else {
+                                    Text(offer.status.capitalized)
+                                        .font(.caption2)
+                                        .foregroundStyle(DLTheme.muted)
+                                }
                             }
                             if !offer.receiving.isEmpty {
                                 tradeSideRows(prefix: "GET", tint: DLTheme.positive, players: offer.receiving)
                             }
                             if !offer.giving.isEmpty {
                                 tradeSideRows(prefix: "GIVE", tint: DLTheme.muted, players: offer.giving)
+                            }
+                            if let totalsLine {
+                                Text(totalsLine)
+                                    .font(.caption2)
+                                    .foregroundStyle(DLTheme.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            if let verdict {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(verdict.headline)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(
+                                            (verdict.netDelta ?? 0) > 0
+                                                ? DLTheme.safeFg
+                                                : ((verdict.netDelta ?? 0) < 0 ? DLTheme.errorFg : DLTheme.ink)
+                                        )
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    if !verdict.notes.isEmpty {
+                                        Text(verdict.notes.joined(separator: " "))
+                                            .font(.caption2)
+                                            .foregroundStyle(DLTheme.muted)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(8)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8)
+                                        .fill(
+                                            (verdict.netDelta ?? 0) > 0
+                                                ? DLTheme.safeBg.opacity(0.32)
+                                                : ((verdict.netDelta ?? 0) < 0 ? DLTheme.errorBg.opacity(0.32) : DLTheme.surface)
+                                        )
+                                )
                             }
                             if offer.containsDraftPicks {
                                 Text("Includes draft picks — inspect full terms on Yahoo.")
@@ -613,12 +683,39 @@ struct LeagueDetailView: View {
                 }
 
                 if let report = latestWaiverReport, !report.recommendations.isEmpty {
-                    HStack {
+                    HStack(spacing: 8) {
                         Text(report.planner == "schedule" ? "TOP STREAM / SCHEDULE ADDS" : "TOP WAIVER RECOMMENDATIONS")
                             .font(.caption2.weight(.bold))
                             .foregroundStyle(DLTheme.muted)
                         Spacer()
-                        if let ts = report.createdAt {
+                        if isLoadingWaiverReport {
+                            ProgressView().controlSize(.mini).tint(DLTheme.accent)
+                        } else if waiverReportsIndex.count > 1 {
+                            Menu {
+                                ForEach(waiverReportsIndex.prefix(12)) { summary in
+                                    Button {
+                                        Task { await selectWaiverReport(summary.id) }
+                                    } label: {
+                                        Label(
+                                            waiverReportLabel(summary),
+                                            systemImage: selectedWaiverReportId == summary.id ? "checkmark" : "doc.text"
+                                        )
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Text(
+                                        waiverReportsIndex
+                                            .first(where: { $0.id == selectedWaiverReportId })
+                                            .map(waiverReportLabel) ?? "History"
+                                    )
+                                    .font(.caption2.weight(.semibold))
+                                    Image(systemName: "chevron.up.chevron.down")
+                                        .font(.system(size: 8, weight: .bold))
+                                }
+                                .foregroundStyle(DLTheme.accent)
+                            }
+                        } else if let ts = report.createdAt {
                             Text(DLTimeFormat.relativeOrShort(ms: ts))
                                 .font(.caption2)
                                 .foregroundStyle(DLTheme.muted)
@@ -1280,6 +1377,8 @@ struct LeagueDetailView: View {
             if entry.platform.lowercased() == "yahoo" {
                 pendingTrades = SampleData.samplePendingTrades(for: leagueId)
             }
+            waiverReportsIndex = SampleData.sampleWaiverReportsIndex(for: leagueId)
+            selectedWaiverReportId = waiverReportsIndex.first?.id
             latestWaiverReport = SampleData.sampleWaiverReport(for: leagueId)
             waiverTickets = SampleData.sampleWaiverTickets(for: leagueId)
             waiverOpportunities = SampleData.sampleWaiverOpportunities(for: leagueId)
@@ -1318,10 +1417,13 @@ struct LeagueDetailView: View {
         }
         portfolioExposure = await exposureReq
 
-        // Load latest saved Waiver Lab report & tickets (read-only KV).
-        if let reports = try? await appState.api.fetchWaiverReportsIndex(leagueId: leagueId),
-           let newest = reports.first {
-            latestWaiverReport = try? await appState.api.fetchWaiverReport(leagueId: leagueId, reportId: newest.id)
+        // Load saved Waiver Lab reports index & newest report + tickets (read-only KV).
+        if let reports = try? await appState.api.fetchWaiverReportsIndex(leagueId: leagueId) {
+            waiverReportsIndex = reports
+            if let newest = reports.first {
+                selectedWaiverReportId = newest.id
+                latestWaiverReport = try? await appState.api.fetchWaiverReport(leagueId: leagueId, reportId: newest.id)
+            }
         }
         if let tickets = try? await appState.api.fetchWaiverTickets(leagueId: leagueId) {
             waiverTickets = tickets
@@ -1422,6 +1524,29 @@ struct LeagueDetailView: View {
         } catch {
             startWorthinessNote = error.localizedDescription
         }
+    }
+
+    private func selectWaiverReport(_ reportId: String) async {
+        selectedWaiverReportId = reportId
+        if appState.auth.isDemoMode {
+            latestWaiverReport = SampleData.sampleWaiverReport(for: leagueId)
+            return
+        }
+        isLoadingWaiverReport = true
+        defer { isLoadingWaiverReport = false }
+        if let detail = try? await appState.api.fetchWaiverReport(leagueId: leagueId, reportId: reportId) {
+            latestWaiverReport = detail
+        }
+    }
+
+    private func waiverReportLabel(_ summary: WaiverReportSummary) -> String {
+        if let wk = summary.week {
+            return "Wk \(wk) · \(summary.count) rec\(summary.count == 1 ? "" : "s")"
+        }
+        if let win = summary.window, !win.isEmpty {
+            return "\(win) · \(summary.count)"
+        }
+        return "\(DLTimeFormat.relativeOrShort(ms: summary.createdAt)) · \(summary.count)"
     }
 
     private func archiveLeagueTransactions(entry: CoverageLeagueEntry) async {

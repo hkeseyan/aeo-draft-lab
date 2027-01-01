@@ -145,12 +145,57 @@ struct KeeperAdviceSummary: Codable, Sendable, Hashable {
     let maxKeepers: Int?
     let season: String?
     let notes: [String]
+    let roster: [KeeperRosterPlayer]?
+    let valueFrom: ValueSource?
+    let valueNote: String?
+    let thisSeason: Bool
 
-    init(costType: String? = nil, maxKeepers: Int? = nil, season: String? = nil, notes: [String] = []) {
+    struct ValueSource: Codable, Sendable, Hashable {
+        let source: String
+        let date: String
+    }
+
+    struct KeeperRosterPlayer: Codable, Sendable, Identifiable, Hashable {
+        var id: String { "\(key)|\(name)" }
+        let key: String
+        let name: String
+        let pos: String
+        let keeper: PlayerKeeperInfo?
+
+        init(key: String, name: String, pos: String = "", keeper: PlayerKeeperInfo? = nil) {
+            self.key = key
+            self.name = name
+            self.pos = pos
+            self.keeper = keeper
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            key = try c.decodeIfPresent(String.self, forKey: .key) ?? ""
+            name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+            pos = try c.decodeIfPresent(String.self, forKey: .pos) ?? ""
+            keeper = try c.decodeIfPresent(PlayerKeeperInfo.self, forKey: .keeper)
+        }
+    }
+
+    init(
+        costType: String? = nil,
+        maxKeepers: Int? = nil,
+        season: String? = nil,
+        notes: [String] = [],
+        roster: [KeeperRosterPlayer]? = nil,
+        valueFrom: ValueSource? = nil,
+        valueNote: String? = nil,
+        thisSeason: Bool = false
+    ) {
         self.costType = costType
         self.maxKeepers = maxKeepers
         self.season = season
         self.notes = notes
+        self.roster = roster
+        self.valueFrom = valueFrom
+        self.valueNote = valueNote
+        self.thisSeason = thisSeason
     }
 
     init(from decoder: Decoder) throws {
@@ -159,6 +204,10 @@ struct KeeperAdviceSummary: Codable, Sendable, Hashable {
         maxKeepers = try c.decodeIfPresent(Int.self, forKey: .maxKeepers)
         season = try c.decodeIfPresent(String.self, forKey: .season)
         notes = try c.decodeIfPresent([String].self, forKey: .notes) ?? []
+        roster = try c.decodeIfPresent([KeeperRosterPlayer].self, forKey: .roster)
+        valueFrom = try c.decodeIfPresent(ValueSource.self, forKey: .valueFrom)
+        valueNote = try c.decodeIfPresent(String.self, forKey: .valueNote)
+        thisSeason = try c.decodeIfPresent(Bool.self, forKey: .thisSeason) ?? false
     }
 }
 
@@ -168,13 +217,28 @@ struct PlayerKeeperInfo: Codable, Sendable, Hashable {
     let yearsKept: Int?
     let why: String?
     let label: String
+    let value: Double?
+    let next: Double?
+    let later: Double?
 
-    init(cost: Double? = nil, canKeep: Bool, yearsKept: Int? = nil, why: String? = nil, label: String) {
+    init(
+        cost: Double? = nil,
+        canKeep: Bool,
+        yearsKept: Int? = nil,
+        why: String? = nil,
+        label: String,
+        value: Double? = nil,
+        next: Double? = nil,
+        later: Double? = nil
+    ) {
         self.cost = cost
         self.canKeep = canKeep
         self.yearsKept = yearsKept
         self.why = why
         self.label = label
+        self.value = value
+        self.next = next
+        self.later = later
     }
 
     init(from decoder: Decoder) throws {
@@ -184,6 +248,9 @@ struct PlayerKeeperInfo: Codable, Sendable, Hashable {
         yearsKept = try c.decodeIfPresent(Int.self, forKey: .yearsKept)
         why = try c.decodeIfPresent(String.self, forKey: .why)
         label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
+        value = try c.decodeIfPresent(Double.self, forKey: .value)
+        next = try c.decodeIfPresent(Double.self, forKey: .next)
+        later = try c.decodeIfPresent(Double.self, forKey: .later)
     }
 }
 
@@ -207,12 +274,184 @@ struct PendingTradePlayer: Codable, Sendable, Identifiable, Hashable {
     let name: String
     let position: String
     let keeper: PlayerKeeperInfo?
+    let now: Double?
 
-    init(key: String, name: String, position: String, keeper: PlayerKeeperInfo? = nil) {
+    init(key: String, name: String, position: String, keeper: PlayerKeeperInfo? = nil, now: Double? = nil) {
         self.key = key
         self.name = name
         self.position = position
         self.keeper = keeper
+        self.now = now
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        key = try c.decodeIfPresent(String.self, forKey: .key) ?? ""
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        position = try c.decodeIfPresent(String.self, forKey: .position) ?? ""
+        keeper = try c.decodeIfPresent(PlayerKeeperInfo.self, forKey: .keeper)
+        now = try c.decodeIfPresent(Double.self, forKey: .now)
+    }
+}
+
+/// Pure deterministic keeper trade verdict & auction cost total calculator mirroring
+/// `public/index.html` (`keeperTotals`, `keeperVerdict`, `keeperVerdictLine`) and `public/keeper-rules.js`.
+enum KeeperTradeEvaluator {
+    enum Stance: String, CaseIterable, Identifiable, Sendable {
+        case contending
+        case out
+        var id: String { rawValue }
+        var label: String { self == .contending ? "Contending" : "Out of it" }
+        var nowWeight: Double { self == .contending ? 1.0 : 0.25 }
+        var keepWeight: Double { 0.5 }
+    }
+
+    struct Verdict: Sendable, Equatable {
+        let headline: String
+        let compactPill: String?
+        let netDelta: Double?
+        let notes: [String]
+        let usesThisSeason: Bool
+    }
+
+    /// Auction keeper cost totals per side (`Receive $14 (1/1 keepable) · Send $9 (1/1 keepable)`).
+    /// Snake leagues return `nil` because rounds do not add up.
+    static func auctionTotals(info: KeeperAdviceSummary?, offer: PendingTradeOffer) -> String? {
+        guard info?.costType == "dollar" else { return nil }
+        func sideText(_ list: [PendingTradePlayer]) -> String? {
+            guard !list.isEmpty, list.allSatisfy({ $0.keeper != nil }) else { return nil }
+            let keepable = list.filter { $0.keeper?.canKeep == true }
+            let total = keepable.reduce(0.0) { $0 + ($1.keeper?.cost ?? 0) }
+            return "$\(Int(total.rounded())) (\(keepable.count)/\(list.count) keepable)"
+        }
+        guard let rec = sideText(offer.receiving), let give = sideText(offer.giving) else { return nil }
+        return "Keep all next season: receive \(rec) · send \(give)"
+    }
+
+    static func evaluate(info: KeeperAdviceSummary?, offer: PendingTradeOffer, stance: Stance = .contending) -> Verdict? {
+        guard let info else { return nil }
+        let dollars = info.costType == "dollar"
+
+        if let valueNote = info.valueNote, !valueNote.isEmpty {
+            return Verdict(
+                headline: "Next season: can’t judge. \(valueNote)",
+                compactPill: nil,
+                netDelta: nil,
+                notes: [],
+                usesThisSeason: false
+            )
+        }
+        guard let roster = info.roster, !roster.isEmpty, offer.complete else {
+            return nil
+        }
+
+        func size(_ n: Double) -> String {
+            let mag = Int(abs(n).rounded())
+            if dollars { return "$\(mag)" }
+            return "\(mag) round\(mag == 1 ? "" : "s")"
+        }
+        func signed(_ n: Double) -> String {
+            let rounded = Int(n.rounded())
+            if rounded > 0 { return "+\(size(Double(rounded)))" }
+            if rounded < 0 { return "−\(size(Double(rounded)))" }
+            return size(0)
+        }
+        func better(_ n: Double) -> String {
+            let rounded = Int(n.rounded())
+            if rounded > 0 { return "better for you by \(size(Double(rounded)))" }
+            if rounded < 0 { return "worse for you by \(size(Double(rounded)))" }
+            return "no change"
+        }
+
+        func bestSum(_ values: [Double], maxKeepers: Int?) -> Double {
+            let positive = values.filter { $0 > 0 }.sorted(by: >)
+            if let limit = maxKeepers, limit > 0 {
+                return positive.prefix(limit).reduce(0, +)
+            }
+            return positive.reduce(0, +)
+        }
+
+        func keeperDelta(useNextOnly: Bool) -> (delta: Double?, unknown: [String]) {
+            func worth(_ k: PlayerKeeperInfo?) -> Double? {
+                guard let k else { return nil }
+                if !k.canKeep { return 0 }
+                if useNextOnly, let nextVal = k.next { return nextVal }
+                return k.value
+            }
+            let unknown = (offer.giving + offer.receiving).compactMap { p -> String? in
+                worth(p.keeper) == nil ? p.name : nil
+            }
+            if !unknown.isEmpty { return (nil, unknown) }
+            let before = bestSum(roster.map { worth($0.keeper) ?? 0 }, maxKeepers: info.maxKeepers)
+            let goneKeys = Set(offer.giving.map(\.key))
+            let afterValues = roster.filter { !goneKeys.contains($0.key) }.map { worth($0.keeper) ?? 0 }
+                + offer.receiving.map { worth($0.keeper) ?? 0 }
+            let after = bestSum(afterValues, maxKeepers: info.maxKeepers)
+            return (after - before, [])
+        }
+
+        var notes: [String] = []
+        let main = keeperDelta(useNextOnly: false)
+        guard let keepDelta = main.delta else {
+            return Verdict(
+                headline: "Next season: can’t judge, no value for \(main.unknown.joined(separator: ", ")).",
+                compactPill: nil,
+                netDelta: nil,
+                notes: info.valueFrom.map { ["From \($0.source) (\($0.date))."] } ?? [],
+                usesThisSeason: false
+            )
+        }
+
+        let headline: String
+        let compactPill: String
+        let netDelta: Double
+        var usesThisSeason = false
+
+        if info.thisSeason {
+            let missingNow = (offer.giving + offer.receiving).filter { $0.now == nil }.map(\.name)
+            if missingNow.isEmpty {
+                usesThisSeason = true
+                let seasonGain = offer.receiving.compactMap(\.now).reduce(0, +) - offer.giving.compactMap(\.now).reduce(0, +)
+                let weighted = (stance.nowWeight * seasonGain + stance.keepWeight * keepDelta).rounded()
+                let nowShare = stance == .contending ? "" : " (quarter)"
+                headline = "Overall: \(better(weighted)). This season \(signed(seasonGain))\(nowShare), keeping \(signed(keepDelta)) (half)."
+                compactPill = "\(signed(weighted)) overall"
+                netDelta = weighted
+            } else {
+                headline = "Next season: \(better(keepDelta)) of keeper value."
+                compactPill = "\(signed(keepDelta)) keeper"
+                netDelta = keepDelta
+                notes.append("This season isn’t counted: no rank for \(missingNow.joined(separator: ", ")).")
+            }
+        } else {
+            headline = "Next season: \(better(keepDelta)) of keeper value."
+            compactPill = "\(signed(keepDelta)) keeper"
+            netDelta = keepDelta
+        }
+
+        // Flag if the keeping verdict flips when considering only next season vs. year-after-next.
+        let firstYear = keeperDelta(useNextOnly: true)
+        if let firstDelta = firstYear.delta {
+            let s1 = firstDelta > 0 ? 1 : (firstDelta < 0 ? -1 : 0)
+            let s2 = keepDelta > 0 ? 1 : (keepDelta < 0 ? -1 : 0)
+            if s1 != s2 {
+                notes.append("The keeping side turns on the season after next.")
+            }
+        }
+        if (offer.giving + offer.receiving).contains(where: { $0.keeper?.later != nil }) {
+            notes.append("Keeping includes the season after, at a small weight.")
+        }
+        if let vf = info.valueFrom {
+            notes.append("From \(vf.source) (\(vf.date)).")
+        }
+
+        return Verdict(
+            headline: headline,
+            compactPill: compactPill,
+            netDelta: netDelta,
+            notes: notes,
+            usesThisSeason: usesThisSeason
+        )
     }
 }
 

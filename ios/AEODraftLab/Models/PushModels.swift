@@ -135,6 +135,25 @@ struct MobileDeviceRegisterResponse: Codable, Sendable {
     let count: Int
 }
 
+struct MobileDevicesListResponse: Codable, Sendable {
+    let apnsConfigured: Bool
+    let count: Int
+    let devices: [MobileDeviceRecord]
+
+    init(apnsConfigured: Bool = false, count: Int = 0, devices: [MobileDeviceRecord] = []) {
+        self.apnsConfigured = apnsConfigured
+        self.count = count
+        self.devices = devices
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        apnsConfigured = try c.decodeIfPresent(Bool.self, forKey: .apnsConfigured) ?? false
+        count = try c.decodeIfPresent(Int.self, forKey: .count) ?? 0
+        devices = try c.decodeIfPresent([MobileDeviceRecord].self, forKey: .devices) ?? []
+    }
+}
+
 struct BriefingEmailConfig: Codable, Sendable, Equatable {
     var enabled: Bool
     var to: String

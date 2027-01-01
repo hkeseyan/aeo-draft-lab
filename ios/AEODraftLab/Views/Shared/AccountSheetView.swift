@@ -59,6 +59,73 @@ struct AccountSheetView: View {
                         }
                         .dlCard()
 
+                        // Platform Connections Health Card (Read-Only)
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Label("Platform Connections", systemImage: "antenna.radiowaves.left.and.right")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(DLTheme.ink)
+                                Spacer()
+                                if appState.isLoadingYahooStatus {
+                                    ProgressView().controlSize(.mini).tint(DLTheme.accent)
+                                }
+                            }
+
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Yahoo Fantasy OAuth")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(DLTheme.ink)
+                                    if let ys = appState.yahooStatus {
+                                        if ys.connected {
+                                            Text("Connected \(DLTimeFormat.relativeOrShort(ms: ys.connectedAt))")
+                                                .font(.caption2)
+                                                .foregroundStyle(DLTheme.muted)
+                                        } else if ys.staleGrant {
+                                            Text("OAuth client rotated — reconnect Yahoo in web app")
+                                                .font(.caption2)
+                                                .foregroundStyle(DLTheme.warning)
+                                        } else {
+                                            Text("Not connected — sign in to Yahoo from web Leagues tab")
+                                                .font(.caption2)
+                                                .foregroundStyle(DLTheme.danger)
+                                        }
+                                    } else {
+                                        Text("Checking live Worker token health…")
+                                            .font(.caption2)
+                                            .foregroundStyle(DLTheme.muted)
+                                    }
+                                }
+                                Spacer()
+                                if let ys = appState.yahooStatus {
+                                    MetaTagPill(
+                                        text: ys.connected ? "Connected" : (ys.staleGrant ? "Stale Grant" : "Disconnected"),
+                                        tint: ys.connected ? DLTheme.positive : (ys.staleGrant ? DLTheme.warning : DLTheme.danger)
+                                    )
+                                }
+                            }
+
+                            if let ys = appState.yahooStatus, !ys.connected || ys.staleGrant,
+                               let reconnectURL = yahooReconnectWebURL {
+                                Link(destination: reconnectURL) {
+                                    Label("Reconnect Yahoo in Web App", systemImage: "safari")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(DLTheme.accent)
+                                }
+                            }
+
+                            Divider().overlay(DLTheme.border)
+
+                            HStack {
+                                Text("Sleeper & Fantrax")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(DLTheme.ink)
+                                Spacer()
+                                MetaTagPill(text: "Public Read-Only", tint: DLTheme.positive)
+                            }
+                        }
+                        .dlCard()
+
                         // Push Notifications & Dry-Run Preview Card
                         NavigationLink {
                             AlertPreferencesView()
@@ -133,6 +200,9 @@ struct AccountSheetView: View {
                     showAlerts = true
                 }
             }
+            .task {
+                await appState.loadYahooStatus()
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
@@ -140,6 +210,12 @@ struct AccountSheetView: View {
                 }
             }
         }
+    }
+
+    private var yahooReconnectWebURL: URL? {
+        var comps = URLComponents(url: appState.auth.baseURL, resolvingAgainstBaseURL: false)
+        comps?.fragment = "leagues"
+        return comps?.url
     }
 
     private var initials: String {
