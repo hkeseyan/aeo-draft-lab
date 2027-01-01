@@ -9,7 +9,7 @@ import {
   normalizeSleeperTransactions,
   starterCountsFromSleeper,
 } from '../sleeper-inseason.js';
-import { COVERAGE_STATUS } from '../coverage-ledger.js';
+import { COVERAGE_STATUS, diffLeagueSettings } from '../coverage-ledger.js';
 import { auditSingleDayLineup, normalizeSlotKey } from '../lineup-audit.js';
 
 const NOW = Date.parse('2026-12-28T08:00:00Z');
@@ -226,6 +226,30 @@ try {
   assert.equal(entryStuck.status, COVERAGE_STATUS.ACTION_REQUIRED, 'Sleeper stuck-IR must escalate to ACTION_REQUIRED');
   assert.ok(entryStuck.issues.some((i) => i.code === 'sleeper_stuck_ir_blocks_lineup'));
   assert.ok(entryStuck.locks?.nextLockLabel, 'coverage entry carries Pacific lock timing label');
+
+  // 8. diffLeagueSettings handles Sleeper/Fantrax plain-object rosterPositions without crashing
+  //    (regression test for "(arr || []).map is not a function") AND co-owner matching resolves Die-Nasty.
+  const sPrev = extractSleeperSettingsSummary(league);
+  const sNext = extractSleeperSettingsSummary(leagueWithOutAllowed);
+  const diffed = diffLeagueSettings(sPrev, sNext, NOW);
+  assert.ok(Array.isArray(diffed) && diffed.some((c) => c.area === 'ilEligibility' && c.field === 'reserve_allow_out'));
+
+  const coOwnerSnap = normalizeSleeperRosterSnapshot({
+    leagueId: 'die-nasty-2',
+    league,
+    users: [
+      { user_id: 'u_eas', display_name: 'EAS10', metadata: { team_name: 'Team EAS' } },
+      { user_id: 'u_kyos', display_name: 'kyos' },
+    ],
+    rosters: [
+      { roster_id: 3, owner_id: 'u_eas', co_owners: ['u_kyos'], starters: ['p1', 'p2', 'p3', 'p4', 'p5'], reserve: [], taxi: [], players: ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'] },
+    ],
+    playersById,
+    meOwner: 'kyos',
+    now: NOW,
+  });
+  assert.equal(coOwnerSnap.sourceStatus.sleeper.ok, true, 'co-owner user matches roster via co_owners[]');
+  assert.equal(coOwnerSnap.myTeam.name, 'Team EAS');
 } finally {
   globalThis.fetch = origFetch;
 }

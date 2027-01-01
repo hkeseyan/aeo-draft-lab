@@ -3,11 +3,27 @@ import worker from '../worker.js';
 import {
   auditFantraxWeeklyLineup,
   extractFantraxSettingsSummary,
+  fantraxScoringWeekDates,
   normalizeFantraxRosterSnapshot,
 } from '../fantrax-inseason.js';
 import { COVERAGE_STATUS } from '../coverage-ledger.js';
 
-const NOW = Date.parse('2026-12-31T18:00:00Z'); // 2026-12-31 10:00 AM PT
+const NOW = Date.parse('2027-01-01T18:00:00Z'); // Fri 2027-01-01 10:00 AM PT -> Next week Mon 2027-01-04..Sun 2027-01-10
+
+// 0. Fantrax scoring-week calculation: Fri Jan 1 -> Next week (Mon Jan 4 – Sun Jan 10); Mon Jan 4 -> This week.
+{
+  const friWeek = fantraxScoringWeekDates(NOW);
+  assert.equal(friWeek.start, '2027-01-04');
+  assert.equal(friWeek.end, '2027-01-10');
+  assert.equal(friWeek.isNextWeek, true);
+  assert.match(friWeek.label, /Next week \(Mon 2027-01-04 – Sun 2027-01-10\)/);
+
+  const monWeek = fantraxScoringWeekDates(Date.parse('2027-01-04T18:00:00Z'));
+  assert.equal(monWeek.start, '2027-01-04');
+  assert.equal(monWeek.end, '2027-01-10');
+  assert.equal(monWeek.isNextWeek, false);
+  assert.match(monWeek.label, /This week \(Mon 2027-01-04 – Sun 2027-01-10\)/);
+}
 
 const leagueInfo = {
   leagueName: 'TRAX50 Classic Draft (76)',
@@ -62,11 +78,11 @@ const teamRosters = {
 };
 
 const nhlSchedules = {
-  EDM: ['2027-01-01', '2027-01-03', '2027-01-05'],
-  FLA: ['2027-01-02', '2027-01-04'],
-  COL: [], // 0 games this week!
-  NYR: ['2026-12-31', '2027-01-02', '2027-01-04'],
-  BOS: ['2027-01-01', '2027-01-03', '2027-01-06'],
+  EDM: ['2027-01-04', '2027-01-06', '2027-01-08'],
+  FLA: ['2027-01-05', '2027-01-07'],
+  COL: [], // 0 games next week!
+  NYR: ['2027-01-04', '2027-01-06', '2027-01-09'],
+  BOS: ['2027-01-05', '2027-01-07', '2027-01-10'],
 };
 
 // 1. Settings extraction & roster normalization ("Last, First" flipping + slot mapping).
@@ -107,6 +123,12 @@ const nhlSchedules = {
   assert.ok(audit.issues.some((i) => i.code === 'zero_game_starter_weekly' && i.starter.name === 'Cale Makar'), '0-game weekly starter flagged when bench D plays');
   assert.ok(!audit.issues.some((i) => i.starter?.name === 'Igor Shesterkin'), 'DTD alone never triggers alert');
   assert.match(audit.nextLockLabel, /Monday period/);
+  assert.equal(audit.weeklySchedule.start, '2027-01-04');
+  assert.equal(audit.weeklySchedule.players.length, 6, 'weeklySchedule includes both starters and bench players');
+  const benchPastrnak = audit.weeklySchedule.players.find((p) => p.name === 'David Pastrnak');
+  assert.equal(benchPastrnak.isStarter, false);
+  assert.equal(benchPastrnak.posGroup, 'F');
+  assert.equal(benchPastrnak.gamesInWindow, 3);
 }
 
 // 3. Empty starter slot detection + Best Ball quiet pass + fail-closed owner / error handling.
@@ -137,7 +159,7 @@ const nhlSchedules = {
   });
   const auditEmpty = auditFantraxWeeklyLineup({
     snapshot: snapEmpty,
-    schedulesByTeam: { ...nhlSchedules, COL: ['2027-01-02'] },
+    schedulesByTeam: { ...nhlSchedules, COL: ['2027-01-06'] },
     profile: { sport: 'nhl', starters: { F: 2, D: 1, G: 1 } },
     now: NOW,
   });
@@ -262,13 +284,13 @@ try {
     throw new Error('Unexpected fetch: ' + u);
   };
 
-  const today = new Date().toISOString().slice(0, 10);
+  const activeWeek = fantraxScoringWeekDates(Date.now());
   const kvLive = makeKv({
     'fantraxAuth:igipngyxmuhscxf5': { apiKey: 'fx-secret-key' },
     'nba:schedule:v2:season:2026': {
       teams: {
-        GSW: [today],
-        BOS: [today],
+        GSW: [activeWeek.start, activeWeek.end],
+        BOS: [activeWeek.start, activeWeek.end],
       },
     },
     'league:trax50-nba-classic-12': {
@@ -311,14 +333,9 @@ try {
   assert.ok(entryClean.uncertainty.some((u) => /Fantrax free-agent pool and transaction diff/i.test(u)));
   assert.equal(entryClean.weeklyGames.length, 2, 'weekly starter games summary exposed on coverage entry');
 
-  // 4c. Live NHL Fantrax sync passes 7-day `days` array to NHL schedule API AND cross-references
+  // 4c. Live NHL Fantrax sync passes Mon–Sun scoring week `days` array to NHL schedule API AND cross-references
   //     live Yahoo injuryLog statuses when Fantrax getTeamRosters omits injuryStatus.
-  const nhlToday = new Date().toISOString().slice(0, 10);
-  const nhlDays = Array.from({ length: 7 }, (_, i) => {
-    const d = new Date(`${nhlToday}T12:00:00Z`);
-    d.setUTCDate(d.getUTCDate() + i);
-    return d.toISOString().slice(0, 10);
-  });
+  const nhlDays = fantraxScoringWeekDates(Date.now()).dates;
   globalThis.fetch = async (url) => {
     const u = String(url);
     if (u.includes('api-web.nhle.com/v1/schedule/')) {
