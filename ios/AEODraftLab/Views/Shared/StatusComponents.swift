@@ -123,7 +123,7 @@ struct DemoPreviewBanner: View {
             Image(systemName: "eye.fill")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(DLTheme.warning)
-            Text("Sample Preview — offline demo data, not live Yahoo/Sleeper reads.")
+            Text("Sample Preview — offline demo data, not live Yahoo/Sleeper/Fantrax reads.")
                 .font(.caption)
                 .foregroundStyle(DLTheme.ink)
             Spacer(minLength: 4)

@@ -287,7 +287,12 @@ enum SampleData {
     static var dailyBriefing: DailyBriefingResponse {
         DailyBriefingResponse(
             generatedAt: nowMs,
-            coverage: .init(total: 5, counts: coverageSummary.counts),
+            coverage: .init(
+                total: 7,
+                counts: CoverageCounts(verifiedSafe: 3, actionRequired: 2, partial: 2, unverified: 0, error: 0),
+                archivedCount: 1,
+                archivedLeagues: [.init(leagueId: "guillotine-archived-2026", leagueName: "Off With Their Heads")]
+            ),
             waiverOutcomes: [
                 BriefingWaiverOutcome(
                     leagueId: "fantastic-auction",
@@ -794,6 +799,39 @@ enum SampleData {
             connectedAt: twelveMinAgoMs - 3 * 86400 * 1000,
             expiresAt: nowMs + 3600 * 1000
         )
+    }
+
+    static func sampleMyPrices(for leagueId: String) -> MyPricesResponse {
+        if leagueId == "fantastic-auction" {
+            return MyPricesResponse(
+                updatedAt: "2026-12-31T18:00:00Z",
+                text: "Josh Allen 48-55\nSaquon Barkley 52-60",
+                prices: ["josh allen": [48, 55], "saquon barkley": [52, 60]]
+            )
+        }
+        return MyPricesResponse()
+    }
+
+    static func sampleROSRanks(for leagueId: String) -> ROSRanksSummaryResponse {
+        if leagueId == "fantastic-auction" {
+            return ROSRanksSummaryResponse(
+                source: "2027 early price estimate",
+                scope: "league",
+                updatedAt: "2026-12-31T12:00:00Z",
+                count: 185,
+                top: ["Ja'Marr Chase", "Bijan Robinson", "Justin Jefferson"]
+            )
+        }
+        if leagueId == "game-of-zones-dynasty" || leagueId == "yahoo-exhibit-10" {
+            return ROSRanksSummaryResponse(
+                source: "Hashtag Basketball ROS",
+                scope: "sport",
+                updatedAt: "2026-12-31T16:00:00Z",
+                count: 412,
+                top: ["Nikola Jokic", "Shai Gilgeous-Alexander", "Victor Wembanyama"]
+            )
+        }
+        return ROSRanksSummaryResponse()
     }
 
     static func sampleWaiverReport(for leagueId: String) -> WaiverReportDetail? {

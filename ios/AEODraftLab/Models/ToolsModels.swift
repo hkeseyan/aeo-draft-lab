@@ -624,6 +624,92 @@ struct WaiverTicketSummary: Codable, Sendable, Identifiable, Hashable {
     var isActive: Bool {
         ["draft", "approved", "submitted"].contains(status.lowercased())
     }
+
+    struct ChecklistTransition: Sendable, Equatable, Identifiable {
+        var id: String { targetStatus }
+        let label: String
+        let targetStatus: String
+        let isDestructive: Bool
+    }
+
+    /// Private Draft Lab ticket workflow transitions (never writes to Yahoo/Sleeper/Fantrax).
+    var nextChecklistActions: [ChecklistTransition] {
+        switch status.lowercased() {
+        case "draft":
+            return [
+                ChecklistTransition(label: "Approve", targetStatus: "approved", isDestructive: false),
+                ChecklistTransition(label: "Cancel", targetStatus: "cancelled", isDestructive: true),
+            ]
+        case "approved":
+            return [
+                ChecklistTransition(label: "Mark Submitted", targetStatus: "submitted", isDestructive: false),
+                ChecklistTransition(label: "Cancel", targetStatus: "cancelled", isDestructive: true),
+            ]
+        case "submitted":
+            return [
+                ChecklistTransition(label: "Won / Verified", targetStatus: "verified", isDestructive: false),
+                ChecklistTransition(label: "Not Won", targetStatus: "not_won", isDestructive: true),
+            ]
+        default:
+            return []
+        }
+    }
+}
+
+struct WaiverTicketDraft: Encodable, Sendable {
+    let status: String
+    let action: String
+    let player: String
+    let pos: String
+    let team: String
+    let suggestedDrop: String
+    let recommendedBid: Double?
+    let rationale: String
+}
+
+// MARK: - /api/my-prices & /api/ros-ranks (Private Keeper Valuation Inputs)
+struct MyPricesResponse: Codable, Sendable {
+    let updatedAt: String?
+    let text: String
+    let prices: [String: [Double]]
+
+    init(updatedAt: String? = nil, text: String = "", prices: [String: [Double]] = [:]) {
+        self.updatedAt = updatedAt
+        self.text = text
+        self.prices = prices
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt)
+        text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+        prices = try c.decodeIfPresent([String: [Double]].self, forKey: .prices) ?? [:]
+    }
+}
+
+struct ROSRanksSummaryResponse: Codable, Sendable {
+    let source: String?
+    let scope: String?
+    let updatedAt: String?
+    let count: Int
+    let top: [String]
+
+    init(source: String? = nil, scope: String? = nil, updatedAt: String? = nil, count: Int = 0, top: [String] = []) {
+        self.source = source
+        self.scope = scope
+        self.updatedAt = updatedAt
+        self.count = count
+        self.top = top
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        source = try c.decodeIfPresent(String.self, forKey: .source)
+        scope = try c.decodeIfPresent(String.self, forKey: .scope)
+        updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt)
+        count = try c.decodeIfPresent(Int.self, forKey: .count) ?? 0
+        top = try c.decodeIfPresent([String].self, forKey: .top) ?? []
+    }
 }
 
 // MARK: - /api/tools/category_gaps
