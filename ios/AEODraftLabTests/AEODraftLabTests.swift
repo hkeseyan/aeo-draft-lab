@@ -1147,4 +1147,187 @@ final class AEODraftLabTests: XCTestCase {
         XCTAssertFalse(errRes.ok)
         XCTAssertEqual(errRes.reason, "RESEND_API_KEY not configured")
     }
+
+    func testKeeperTradeVerdictAuctionTotalsAndContendingVsOutWeights() throws {
+        // Test auction totals, Contending (1.0/0.5) vs Out-of-it (0.25/0.5) weights,
+        // and season-after-next flip detection.
+        let json = """
+        {
+          "source": "Yahoo Fantasy Sports API",
+          "verifiedLiveYahoo": true,
+          "keeper": {
+            "costType": "dollar",
+            "maxKeepers": 2,
+            "season": "2027",
+            "thisSeason": true,
+            "valueFrom": { "source": "2027 price estimate", "date": "2027-01-01" },
+            "roster": [
+              { "key": "p1", "name": "Star A", "pos": "WR", "keeper": { "cost": 20, "canKeep": true, "label": "keep $20", "value": 25, "next": 25, "later": 0 } },
+              { "key": "p2", "name": "Vet B", "pos": "RB", "keeper": { "cost": 15, "canKeep": true, "label": "keep $15", "value": 10, "next": 10, "later": 0 } }
+            ],
+            "notes": []
+          },
+          "count": 1,
+          "offers": [
+            {
+              "transactionKey": "tr-100",
+              "status": "proposed",
+              "direction": "incoming",
+              "partnerTeamName": "Rival",
+              "note": "",
+              "giving": [
+                { "key": "p2", "name": "Vet B", "position": "RB", "now": 24, "keeper": { "cost": 15, "canKeep": true, "label": "keep $15", "value": 10, "next": 10, "later": 0 } }
+              ],
+              "receiving": [
+                { "key": "p9", "name": "Young C", "position": "WR", "now": 12, "keeper": { "cost": 14, "canKeep": true, "label": "keep $14", "value": 14, "next": 8, "later": 20 } }
+              ],
+              "containsDraftPicks": false,
+              "complete": true
+            }
+          ]
+        }
+        """
+        let resp = try JSONDecoder().decode(PendingYahooTradesResponse.self, from: Data(json.utf8))
+        let offer = try XCTUnwrap(resp.offers.first)
+
+        // Auction keeper cost totals.
+        let totals = KeeperTradeEvaluator.auctionTotals(info: resp.keeper, offer: offer)
+        XCTAssertEqual(totals, "Keep all next season: receive $14 (1/1 keepable) · send $15 (1/1 keepable)")
+
+        // Season gain = 12 - 24 = -12; Keeper gain = (25 + 14) - (25 + 10) = +4.
+        // Contending: 1.0 * (-12) + 0.5 * 4 = -10.
+        let contending = try XCTUnwrap(KeeperTradeEvaluator.evaluate(info: resp.keeper, offer: offer, stance: .contending))
+        XCTAssertTrue(contending.usesThisSeason)
+        XCTAssertEqual(contending.netDelta, -10)
+        XCTAssertEqual(contending.compactPill, "−$10 overall")
+        // Next-year-only delta = (25 + 8) - (25 + 10) = -2 (negative) vs keepDelta = +4 (positive) -> flips!
+        XCTAssertTrue(contending.notes.contains(where: { $0.contains("turns on the season after next") }))
+        XCTAssertTrue(contending.notes.contains(where: { $0.contains("2027 price estimate (2027-01-01)") }))
+
+        // Out of it: 0.25 * (-12) + 0.5 * 4 = -3 + 2 = -1.
+        let out = try XCTUnwrap(KeeperTradeEvaluator.evaluate(info: resp.keeper, offer: offer, stance: .out))
+        XCTAssertEqual(out.netDelta, -1)
+        XCTAssertEqual(out.compactPill, "−$1 overall")
+    }
+
+    func testKeeperTradeVerdictSnakeRoundsAndUnknownPlayerHandling() throws {
+        let snakeInfo = KeeperAdviceSummary(
+            costType: "round",
+            maxKeepers: 2,
+            season: "2027",
+            roster: [
+                .init(key: "k1", name: "Anchor", pos: "WR", keeper: PlayerKeeperInfo(cost: 10, canKeep: true, label: "keep R10", value: 6)),
+                .init(key: "k2", name: "GiveMe", pos: "RB", keeper: PlayerKeeperInfo(cost: 8, canKeep: true, label: "keep R8", value: 2)),
+            ],
+            thisSeason: false
+        )
+        let offer = PendingTradeOffer(
+            transactionKey: "sn-1",
+            status: "proposed",
+            direction: "incoming",
+            partnerTeamName: "Partner",
+            proposedAt: nil,
+            note: "",
+            giving: [PendingTradePlayer(key: "k2", name: "GiveMe", position: "RB", keeper: PlayerKeeperInfo(cost: 8, canKeep: true, label: "keep R8", value: 2))],
+            receiving: [PendingTradePlayer(key: "k9", name: "GetMe", position: "WR", keeper: PlayerKeeperInfo(cost: 12, canKeep: true, label: "keep R12", value: 5))],
+            containsDraftPicks: false,
+            complete: true
+        )
+        // Snake leagues never produce auction dollar totals.
+        XCTAssertNil(KeeperTradeEvaluator.auctionTotals(info: snakeInfo, offer: offer))
+        let verdict = try XCTUnwrap(KeeperTradeEvaluator.evaluate(info: snakeInfo, offer: offer))
+        XCTAssertEqual(verdict.netDelta, 3)
+        XCTAssertEqual(verdict.compactPill, "+3 rounds keeper")
+        XCTAssertTrue(verdict.headline.contains("better for you by 3 rounds"))
+
+        // Fail-closed when a traded keepable player has no value.
+        let unknownOffer = PendingTradeOffer(
+            transactionKey: "sn-2",
+            status: "proposed",
+            direction: "incoming",
+            partnerTeamName: "Partner",
+            proposedAt: nil,
+            note: "",
+            giving: offer.giving,
+            receiving: [PendingTradePlayer(key: "k10", name: "Mystery Rookie", position: "WR", keeper: PlayerKeeperInfo(cost: 14, canKeep: true, label: "keep R14", value: nil))],
+            containsDraftPicks: false,
+            complete: true
+        )
+        let unknownVerdict = try XCTUnwrap(KeeperTradeEvaluator.evaluate(info: snakeInfo, offer: unknownOffer))
+        XCTAssertNil(unknownVerdict.netDelta)
+        XCTAssertTrue(unknownVerdict.headline.contains("Mystery Rookie"))
+    }
+
+    func testMobileDevicesListAndYahooConnectionStatusDecoding() throws {
+        let devJSON = """
+        {
+          "apnsConfigured": false,
+          "count": 1,
+          "devices": [
+            {
+              "tokenHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "tokenHint": "a1b2c3…d4e5f6",
+              "environment": "sandbox",
+              "deviceName": "Glacier",
+              "bundleId": "com.hkeseyan.aeodraftlab",
+              "registeredAt": 1798600000000,
+              "updatedAt": 1798650000000
+            }
+          ]
+        }
+        """
+        let list = try JSONDecoder().decode(MobileDevicesListResponse.self, from: Data(devJSON.utf8))
+        XCTAssertEqual(list.count, 1)
+        XCTAssertEqual(list.devices.first?.deviceName, "Glacier")
+        XCTAssertEqual(list.devices.first?.environment, "sandbox")
+
+        let yahooJSON = """
+        {
+          "connected": false,
+          "stale_grant": true,
+          "connected_at": 1798500000000,
+          "expires_at": 1798503600000
+        }
+        """
+        let status = try JSONDecoder().decode(YahooConnectionStatus.self, from: Data(yahooJSON.utf8))
+        XCTAssertFalse(status.connected)
+        XCTAssertTrue(status.staleGrant)
+        XCTAssertEqual(status.connectedAt, 1798500000000)
+    }
+
+    func testFalseNegativesListAndBriefingSaveResponseDecoding() throws {
+        let fnJSON = """
+        {
+          "leagueId": "fantastic-auction",
+          "count": 1,
+          "entries": [
+            {
+              "id": "fn-123",
+              "loggedAt": 1798600000000,
+              "date": "2026-12-30",
+              "category": "lineup",
+              "player": "Chris Olave",
+              "expectedStatus": "ACTION_REQUIRED",
+              "actualStatus": "VERIFIED_SAFE",
+              "description": "Missed late scratch before kickoff."
+            }
+          ]
+        }
+        """
+        let fnList = try JSONDecoder().decode(FalseNegativesListResponse.self, from: Data(fnJSON.utf8))
+        XCTAssertEqual(fnList.count, 1)
+        XCTAssertEqual(fnList.entries.first?.player, "Chris Olave")
+
+        let saveJSON = """
+        {
+          "ok": true,
+          "date": "2027-01-01",
+          "written": true
+        }
+        """
+        let saved = try JSONDecoder().decode(BriefingSaveResponse.self, from: Data(saveJSON.utf8))
+        XCTAssertTrue(saved.ok)
+        XCTAssertEqual(saved.date, "2027-01-01")
+        XCTAssertTrue(saved.written)
+    }
 }

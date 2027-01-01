@@ -65,6 +65,54 @@ struct AlertPreferencesView: View {
                                 .font(.caption.weight(.bold))
                                 .foregroundStyle(DLTheme.ink)
                         }
+                        if !appState.registeredDevices.isEmpty {
+                            VStack(spacing: 6) {
+                                ForEach(appState.registeredDevices) { device in
+                                    HStack(spacing: 8) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            HStack(spacing: 6) {
+                                                Text(device.deviceName)
+                                                    .font(.caption.weight(.semibold))
+                                                    .foregroundStyle(DLTheme.ink)
+                                                    .lineLimit(1)
+                                                MetaTagPill(
+                                                    text: device.environment == "sandbox" ? "Sandbox" : "Prod",
+                                                    tint: device.environment == "sandbox" ? DLTheme.warning : DLTheme.positive
+                                                )
+                                            }
+                                            Text("\(device.tokenHint) · \(DLTimeFormat.relativeOrShort(ms: device.updatedAt ?? device.registeredAt))")
+                                                .font(.caption2.monospaced())
+                                                .foregroundStyle(DLTheme.muted)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer(minLength: 4)
+                                        Button(role: .destructive) {
+                                            Task {
+                                                if await appState.removeMobileDevice(tokenHash: device.tokenHash) {
+                                                    DLHaptics.success()
+                                                    savedBanner = "Removed \(device.deviceName) from APNs delivery."
+                                                    Task {
+                                                        try? await Task.sleep(for: .seconds(2.5))
+                                                        savedBanner = nil
+                                                    }
+                                                }
+                                            }
+                                        } label: {
+                                            Image(systemName: "trash")
+                                                .font(.caption)
+                                                .foregroundStyle(DLTheme.danger)
+                                                .padding(6)
+                                                .background(Circle().fill(DLTheme.errorBg.opacity(0.4)))
+                                        }
+                                        .buttonStyle(.plain)
+                                        .disabled(appState.isLoadingPush)
+                                        .accessibilityLabel("Remove \(device.deviceName)")
+                                    }
+                                    .padding(8)
+                                    .background(RoundedRectangle(cornerRadius: 8).fill(DLTheme.surfaceElevated))
+                                }
+                            }
+                        }
                         if let regErr = appState.pushManager.registrationError {
                             Text("APNs note: \(regErr)")
                                 .font(.caption2)

@@ -43,3 +43,32 @@ struct MeResponse: Codable, Sendable {
 struct APIErrorBody: Codable, Sendable {
     let error: String?
 }
+
+struct YahooConnectionStatus: Codable, Sendable, Equatable {
+    let connected: Bool
+    let staleGrant: Bool
+    let connectedAt: Double?
+    let expiresAt: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case connected
+        case staleGrant = "stale_grant"
+        case connectedAt = "connected_at"
+        case expiresAt = "expires_at"
+    }
+
+    init(connected: Bool, staleGrant: Bool = false, connectedAt: Double? = nil, expiresAt: Double? = nil) {
+        self.connected = connected
+        self.staleGrant = staleGrant
+        self.connectedAt = connectedAt
+        self.expiresAt = expiresAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        connected = try c.decodeIfPresent(Bool.self, forKey: .connected) ?? false
+        staleGrant = try c.decodeIfPresent(Bool.self, forKey: .staleGrant) ?? false
+        connectedAt = try c.decodeIfPresent(Double.self, forKey: .connectedAt)
+        expiresAt = try c.decodeIfPresent(Double.self, forKey: .expiresAt)
+    }
+}

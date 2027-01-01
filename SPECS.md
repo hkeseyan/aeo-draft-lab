@@ -1665,16 +1665,20 @@ coverage contract from `docs/IN_SEASON_OPERATIONS_ROADMAP.md` (`VERIFIED_SAFE`,
     (5-minute briefing, 5-state strip, `TODAY`/`TOMORROW`/`NOW` urgency badges,
     grouped Action Required cards, auto-scanned **Opinion Catalysts** with
     1-tap deep-link into Opinions, 24h Injury Watch via `/api/injury-log`,
-    Newly Dropped watchlist with waiver-clear countdown pills, 30-day history,
+    Newly Dropped watchlist with waiver-clear countdown pills, 30-day history
+    with 1-tap **Save Snapshot Now** (`/api/inseason/briefings/save`),
     copy + `ShareLink`), **Leagues**
     (urgency-sorted coverage with sport/status/platform filters, **Hide Archived**
     toggle, `.searchable` search, Archive-only league muting/sorting, and 1-tap
     sequential **Re-check Flagged** with live `X/Y` progress),
     **League Detail & Tools** (live check, ack-settings, collapsible **Weekly
     Starter Games** breakdown for Fantrax weekly-lock leagues, read-only Pending
-    Yahoo Trades with next-season keeper cost & eligibility badges, read-only live
+    Yahoo Trades with next-season keeper cost & eligibility badges, auction cost
+    totals, and deterministic **Keeper Trade Verdicts** supporting Contending vs.
+    Out-of-it weights, read-only live
     **Waiver Targets** via `/api/inseason/waiver-opportunities` with stuck-IR
-    drop cost & keeper-protected drop guards, Waiver Lab saved reports & active
+    drop cost & keeper-protected drop guards, Waiver Lab saved reports history
+    picker & active
     tickets with pickup/drop keeper cost badges, read-only **Games-Cap Start
     Worthiness** via `/api/inseason/roto-start-worthiness`, read-only Guillotine
     FAAB Market history with phase/position medians, contextual bids, chop waves,
@@ -1685,13 +1689,17 @@ coverage contract from `docs/IN_SEASON_OPERATIONS_ROADMAP.md` (`VERIFIED_SAFE`,
     uneven-package trade calculator), Current Roster preview with cross-league
     **Portfolio Exposure** badges via `/api/exposure` and 1-tap
     Intentional Bench Holds, hydrated
-    `lineupMode` + Archive-only toggle, manual IL rules, false-negative logging,
+    `lineupMode` + Archive-only toggle, manual IL rules, false-negative logging
+    with prior history via `/api/inseason/coverage/false-negatives`,
     deterministic + server-enriched **Roto Progression** via `/api/roto-current`
     & `/api/tools/roto_progression`, contextual Category Gaps / Trade Partners /
     Auction Review, and Open-in-Web link), **Opinions** (P3 search, inline
     version history, 1-tap update, and Catalyst Trigger Check scanning
-    24h Injury Watch or custom catalysts via `/api/opinions/review-triggers`), **Alert Preferences & Dry-Run Push
-    Preview** (including temporary morning/nightly email cadence, 1-tap **Send
+    24h Injury Watch or custom catalysts via `/api/opinions/review-triggers`),
+    **Account & Safety** (live Yahoo OAuth health via `/api/yahoo/status`),
+    **Alert Preferences & Dry-Run Push
+    Preview** (including registered iOS device list/remove via `/api/mobile/devices`,
+    temporary morning/nightly email cadence, 1-tap **Send
     Now** via `/api/inseason/briefing/send-email`, & device permission
     controls), `AppDelegate` APNs/deep-link wiring, stale-while-revalidate
     `LocalCache` (cleared on sign-out), native `AppIcon`, `AEODraftLabTests`

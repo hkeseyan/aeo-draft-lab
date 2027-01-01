@@ -33,6 +33,14 @@ final class DraftLabAPI {
         try await get(path: "/api/inseason/briefings")
     }
 
+    func saveBriefingSnapshot() async throws -> BriefingSaveResponse {
+        try await post(path: "/api/inseason/briefings/save", body: EmptyBody())
+    }
+
+    func fetchYahooStatus() async throws -> YahooConnectionStatus {
+        try await get(path: "/api/yahoo/status")
+    }
+
     func fetchInjuryLog() async throws -> InjuryLogResponse {
         try await get(path: "/api/injury-log")
     }
@@ -289,6 +297,10 @@ final class DraftLabAPI {
             path: "/api/mobile/push/preview",
             query: includeSent ? [URLQueryItem(name: "includeSent", value: "1")] : []
         )
+    }
+
+    func fetchMobileDevices() async throws -> MobileDevicesListResponse {
+        try await get(path: "/api/mobile/devices")
     }
 
     func registerDeviceToken(

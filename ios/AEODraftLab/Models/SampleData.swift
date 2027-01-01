@@ -671,7 +671,20 @@ enum SampleData {
                 fetchedAt: ISO8601DateFormatter().string(from: Date()),
                 leagueKey: "478.l.69840",
                 leagueName: "Exhibit 10",
-                keeper: KeeperAdviceSummary(costType: "dollar", maxKeepers: 4, season: "2026", notes: []),
+                keeper: KeeperAdviceSummary(
+                    costType: "dollar",
+                    maxKeepers: 4,
+                    season: "2027",
+                    notes: [],
+                    roster: [
+                        .init(key: "p0", name: "Stephen Curry", pos: "PG", keeper: PlayerKeeperInfo(cost: 34, canKeep: true, label: "keep $34", value: 18, next: 16, later: 7)),
+                        .init(key: "p1", name: "Cameron Johnson", pos: "SF,PF", keeper: PlayerKeeperInfo(cost: 9, canKeep: true, label: "keep $9", value: 6, next: 6, later: 0)),
+                        .init(key: "p3", name: "Jayson Tatum", pos: "SF,PF", keeper: PlayerKeeperInfo(cost: 42, canKeep: true, label: "keep $42", value: 22, next: 20, later: 7)),
+                        .init(key: "p4", name: "Donovan Clingan", pos: "C", keeper: PlayerKeeperInfo(cost: 5, canKeep: true, label: "keep $5", value: 10, next: 8, later: 7)),
+                    ],
+                    valueFrom: .init(source: "Hashtag ROS ranks", date: "2026-12-31"),
+                    thisSeason: true
+                ),
                 count: 1,
                 offers: [
                     PendingTradeOffer(
@@ -686,7 +699,8 @@ enum SampleData {
                                 key: "p1",
                                 name: "Cameron Johnson",
                                 position: "SF,PF",
-                                keeper: PlayerKeeperInfo(cost: 9, canKeep: true, yearsKept: 0, why: "drafted $8", label: "keep $9")
+                                keeper: PlayerKeeperInfo(cost: 9, canKeep: true, yearsKept: 0, why: "drafted $8", label: "keep $9", value: 6, next: 6, later: 0),
+                                now: 12
                             ),
                         ],
                         receiving: [
@@ -694,7 +708,8 @@ enum SampleData {
                                 key: "p2",
                                 name: "Walker Kessler",
                                 position: "C",
-                                keeper: PlayerKeeperInfo(cost: 14, canKeep: true, yearsKept: 1, why: "drafted $13", label: "keep $14")
+                                keeper: PlayerKeeperInfo(cost: 14, canKeep: true, yearsKept: 1, why: "drafted $13", label: "keep $14", value: 18, next: 15, later: 10),
+                                now: 16
                             ),
                         ],
                         containsDraftPicks: false,
@@ -724,6 +739,60 @@ enum SampleData {
                 InjuryChangeRecord(sport: "nhl", player: "Auston Matthews", team: "TOR", from: "DTD", to: "IR", toNote: "Lower-body", seenAt: nowMs - 95 * 60 * 1000.0),
                 InjuryChangeRecord(sport: "nba", player: "Tari Eason", team: "HOU", from: "O", to: "", toNote: "Cleared to play", seenAt: nowMs - 3 * 3600 * 1000.0),
             ]
+        )
+    }
+
+    static func sampleWaiverReportsIndex(for leagueId: String) -> [WaiverReportSummary] {
+        if leagueId == "fantastic-auction" {
+            return [
+                WaiverReportSummary(id: "rep-wk17", createdAt: twelveMinAgoMs, week: 17, count: 1, top: "Jauan Jennings"),
+                WaiverReportSummary(id: "rep-wk16", createdAt: twelveMinAgoMs - 7 * 86400 * 1000, week: 16, count: 3, top: "Tee Higgins"),
+            ]
+        }
+        if leagueId == "yahoo-exhibit-10" {
+            return [
+                WaiverReportSummary(id: "rep-nba-1", createdAt: twelveMinAgoMs, window: "7d stream", count: 1, top: "Tari Eason"),
+            ]
+        }
+        return []
+    }
+
+    static func sampleFalseNegatives(for leagueId: String) -> [FalseNegativeRecord] {
+        guard leagueId == "fantastic-auction" else { return [] }
+        return [
+            FalseNegativeRecord(
+                id: "fn-sample-1",
+                loggedAt: twelveMinAgoMs - 2 * 86400 * 1000,
+                date: "2026-12-27",
+                category: "lineup",
+                player: "Chris Olave",
+                expectedStatus: "ACTION_REQUIRED",
+                actualStatus: "VERIFIED_SAFE",
+                description: "FLEX slot alias W/R/T initially flagged false empty slot before normalization fix."
+            ),
+        ]
+    }
+
+    static var sampleMobileDevices: [MobileDeviceRecord] {
+        [
+            MobileDeviceRecord(
+                tokenHash: String(repeating: "a", count: 64),
+                tokenHint: "a1b2c3…d4e5f6",
+                environment: "sandbox",
+                deviceName: "Glacier",
+                bundleId: "com.hkeseyan.aeodraftlab",
+                registeredAt: twelveMinAgoMs - 86400 * 1000,
+                updatedAt: twelveMinAgoMs
+            ),
+        ]
+    }
+
+    static var sampleYahooStatus: YahooConnectionStatus {
+        YahooConnectionStatus(
+            connected: true,
+            staleGrant: false,
+            connectedAt: twelveMinAgoMs - 3 * 86400 * 1000,
+            expiresAt: nowMs + 3600 * 1000
         )
     }
 

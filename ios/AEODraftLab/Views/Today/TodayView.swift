@@ -6,6 +6,7 @@ struct TodayView: View {
     @Environment(AppState.self) private var appState
     @State private var path = NavigationPath()
     @State private var copiedToast = false
+    @State private var snapshotToast: String?
     @State private var showWaivers = true
     @State private var showDropped = true
     @State private var showCatalysts = true
@@ -40,6 +41,20 @@ struct TodayView: View {
                             InlineErrorBanner(message: err) {
                                 Task { await appState.refreshAll() }
                             }
+                            .padding(.horizontal, 16)
+                        }
+
+                        if let snapshotToast {
+                            HStack(spacing: 8) {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(DLTheme.positive)
+                                Text(snapshotToast)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(DLTheme.safeFg)
+                                Spacer()
+                            }
+                            .padding(10)
+                            .background(RoundedRectangle(cornerRadius: 10).fill(DLTheme.safeBg.opacity(0.4)))
                             .padding(.horizontal, 16)
                         }
 
@@ -172,6 +187,19 @@ struct TodayView: View {
                 Task { await appState.loadBriefing(date: "live") }
             } label: {
                 Label("Live (Current)", systemImage: appState.selectedBriefingDate == "live" ? "checkmark" : "bolt.fill")
+            }
+            Button {
+                Task {
+                    let res = await appState.saveBriefingSnapshotNow()
+                    if res.ok { DLHaptics.success() } else { DLHaptics.warning() }
+                    snapshotToast = res.message
+                    Task {
+                        try? await Task.sleep(for: .seconds(3.0))
+                        if snapshotToast == res.message { snapshotToast = nil }
+                    }
+                }
+            } label: {
+                Label("Save Snapshot Now", systemImage: "square.and.arrow.down")
             }
             if !appState.savedBriefings.isEmpty {
                 Divider()

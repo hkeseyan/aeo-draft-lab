@@ -301,6 +301,28 @@ struct SavedBriefingsIndexResponse: Codable, Sendable {
     let entries: [SavedBriefingEntry]
 }
 
+struct BriefingSaveResponse: Codable, Sendable {
+    let ok: Bool
+    let date: String
+    let written: Bool
+    let briefing: DailyBriefingResponse?
+
+    init(ok: Bool = true, date: String, written: Bool = true, briefing: DailyBriefingResponse? = nil) {
+        self.ok = ok
+        self.date = date
+        self.written = written
+        self.briefing = briefing
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? false
+        date = try c.decodeIfPresent(String.self, forKey: .date) ?? ""
+        written = try c.decodeIfPresent(Bool.self, forKey: .written) ?? false
+        briefing = try c.decodeIfPresent(DailyBriefingResponse.self, forKey: .briefing)
+    }
+}
+
 struct SavedBriefingEntry: Codable, Sendable, Identifiable, Hashable {
     var id: String { date }
     let date: String
