@@ -2015,21 +2015,24 @@ async function refreshYahooRosterStats(env, kv, originUrl, profile, snapshot, se
   return { stats: stored, written: true };
 }
 __name(refreshYahooRosterStats, "refreshYahooRosterStats");
-// Who on the synced roster is worth keeping, in a Yahoo keeper league. Empty
-// when that can't be worked out: the drop list is then as it was.
+// Who on the synced roster is worth keeping, in a Yahoo keeper league, and why
+// nobody could be judged when that is so: the drop list is then as it was.
 async function snapshotKeeperHolds(env, kv, profile, roster) {
-  if (!env || !roster?.length || !isKeeperLeague(profile) || !(profile.yahooLeagueKey || profile.yahooLeagueId || profile.platform === "yahoo")) return [];
+  const none = (note) => ({ holds: [], note });
+  if (!env || !roster?.length || !isKeeperLeague(profile) || !(profile.yahooLeagueKey || profile.yahooLeagueId || profile.platform === "yahoo")) return none(null);
   try {
     const originUrl = new URL(env.PUBLIC_ORIGIN || "https://aeo-draft-lab.hkeseyan.workers.dev");
     const token = await getYahooAccessToken(env, kv, originUrl);
-    if (!token) return [];
+    if (!token) return none("Yahoo is not connected, so keeper value was not checked.");
     const key = await resolveYahooLeagueKey(token, profile);
     const advice = await yahooKeeperAdvice(token, kv, profile, key);
-    if (!advice) return [];
-    const { valuer } = await yahooKeeperValues(kv, token, profile, key, advice);
-    return valuer?.value ? keeperHolds(roster, advice, valuer) : [];
-  } catch {
-    return [];
+    const { valuer, note } = await yahooKeeperValues(kv, token, profile, key, advice);
+    if (!valuer?.value) return none(`Keeper value was not checked. ${[note, ...(advice.summary.notes || [])].filter(Boolean).join(" ")}`.trim());
+    const holds = keeperHolds(roster, advice, valuer);
+    const priced = roster.some((p) => advice.player({ key: p.player_key || p.provider_player_id, pos: p.pos }));
+    return { holds, note: priced ? null : `Keeper value was not checked. ${(advice.summary.notes || []).join(" ")}`.trim() };
+  } catch (e) {
+    return none(`Keeper value was not checked (${e.message}).`);
   }
 }
 __name(snapshotKeeperHolds, "snapshotKeeperHolds");
@@ -2057,6 +2060,7 @@ async function computeWaiverOpportunitiesForLeague(kv, targetId, { limit = 15, n
   const schedulesByTeam = sport === "nba"
     ? (nbaSeasonSnap?.teams || null)
     : (sport === "nhl" ? (nhlSched7d?.teams || nhlSched3d?.teams || null) : null);
+  const keeping = await snapshotKeeperHolds(env, kv, resolvedProfile, snapshot?.roster);
   const report = evaluateWaiverOpportunities({
     leagueId: targetId,
     profile: resolvedProfile,
@@ -2068,12 +2072,13 @@ async function computeWaiverOpportunitiesForLeague(kv, targetId, { limit = 15, n
     schedulesByTeam,
     opinionsDoc,
     yahooRosterStats,
-    keeperHolds: await snapshotKeeperHolds(env, kv, resolvedProfile, snapshot?.roster),
+    keeperHolds: keeping.holds,
     now,
     limit
   });
   return {
     ...report,
+    ...(keeping.note && { keeperNote: keeping.note }),
     provenance: {
       readOnly: true,
       source: "kv:inseason_waiver_opportunities",
