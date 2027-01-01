@@ -125,13 +125,45 @@
           .join('')}</ul></div>`
       : '';
 
-    const weeklyGames = Array.isArray(entry.weeklyGames) ? entry.weeklyGames : [];
-    const totalWeeklyGames = weeklyGames.reduce((sum, g) => sum + (Number.isFinite(Number(g?.gamesInWindow)) ? Number(g.gamesInWindow) : 0), 0);
-    const weeklyGamesHtml = weeklyGames.length
-      ? `<details class="small" style="margin-top:8px"><summary class="muted">Weekly starter games (${weeklyGames.length} starters · ${totalWeeklyGames} total games)</summary><ul class="small muted" style="margin:4px 0 0 18px;padding:0">${weeklyGames
-          .map((g) => `<li><b>${esc(g.slot)}</b> · ${esc(g.name)}${g.team ? ` (${esc(g.team)})` : ''}: <b>${g.gamesInWindow != null ? `${esc(g.gamesInWindow)}g` : '?'}</b>${g.status ? ` [${esc(g.status)}]` : ''}</li>`)
-          .join('')}</ul></details>`
-      : '';
+    const weeklySched = entry.weeklySchedule;
+    const weeklyPlayers = Array.isArray(weeklySched?.players) && weeklySched.players.length
+      ? weeklySched.players
+      : (Array.isArray(entry.weeklyGames) ? entry.weeklyGames.map((g) => ({ ...g, isStarter: true, posGroup: g.posGroup || g.slot })) : []);
+    let weeklyGamesHtml = '';
+    if (weeklyPlayers.length) {
+      const starterCount = weeklyPlayers.filter((p) => p.isStarter).length;
+      const benchCount = weeklyPlayers.length - starterCount;
+      const posOrder = String(entry.sport || '').toLowerCase() === 'nhl'
+        ? ['F', 'D', 'G']
+        : ['G', 'F', 'C', 'UTIL'];
+      const groups = new Map();
+      for (const p of weeklyPlayers) {
+        const key = p.posGroup || p.slot || 'OTHER';
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(p);
+      }
+      const orderedKeys = [...groups.keys()].sort((a, b) => {
+        const ia = posOrder.indexOf(a);
+        const ib = posOrder.indexOf(b);
+        return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
+      });
+      const groupHtml = orderedKeys.map((posKey) => {
+        const rows = groups.get(posKey)
+          .slice()
+          .sort((a, b) => (b.gamesInWindow ?? -1) - (a.gamesInWindow ?? -1) || Number(b.isStarter) - Number(a.isStarter) || String(a.name).localeCompare(String(b.name)));
+        return `<div style="margin-top:6px"><b class="small">${esc(posKey)}</b><ul class="small muted" style="margin:2px 0 0 18px;padding:0">${rows
+          .map((g) => {
+            const roleTag = g.isStarter
+              ? '<span class="tag" style="margin-right:4px">Start</span>'
+              : `<span class="tag" style="margin-right:4px;opacity:.75">${esc(g.slot || 'BN')}</span>`;
+            return `<li>${roleTag}${esc(g.name)}${g.team ? ` (${esc(g.team)})` : ''}: <b>${g.gamesInWindow != null ? `${esc(g.gamesInWindow)}g` : '?'}</b>${g.status ? ` [${esc(g.status)}]` : ''}</li>`;
+          })
+          .join('')}</ul></div>`;
+      }).join('');
+      const weekTitle = weeklySched?.label || 'Weekly roster games';
+      const countNote = benchCount > 0 ? `${starterCount} starters, ${benchCount} bench` : `${starterCount} starters`;
+      weeklyGamesHtml = `<details class="small" style="margin-top:8px"><summary class="muted"><b>Weekly games — ${esc(weekTitle)}</b> (${esc(countNote)})</summary>${groupHtml}</details>`;
+    }
 
     const ackBtn =
       (entry.settings?.unacknowledgedChangeCount || 0) > 0

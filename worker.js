@@ -6,7 +6,7 @@ import { isKeeperLeague, keeperAdvice, keeperHolds, keeperSeasons, keeperValuer,
 import { chooseSleeperDraft, needsSleeperPlayerLookup, normalizeSleeperDraft } from './sleeper-draft.js';
 import { extractSleeperSettingsSummary, nextSleeperIrState, normalizeSleeperRosterSnapshot, normalizeSleeperTransactions } from './sleeper-inseason.js';
 import { normalizeFantraxDraft } from './fantrax-draft.js';
-import { auditFantraxWeeklyLineup, extractFantraxSettingsSummary, normalizeFantraxRosterSnapshot } from './fantrax-inseason.js';
+import { auditFantraxWeeklyLineup, extractFantraxSettingsSummary, fantraxScoringWeekDates, normalizeFantraxRosterSnapshot } from './fantrax-inseason.js';
 import { MARKET_GRID, MARKET_KEY, buildDynastyBoard, dueMarketKeys, marketHistoryKey, marketKey, refreshMarket, settingsFromSleeper } from './dynasty-values.js';
 import { NFL_PRODUCTION } from './nfl-production.js';
 import { IR_SLOTS, nextIrState } from './ir-alerts.js';
@@ -2495,16 +2495,14 @@ async function syncFantraxInseason(env, kv, profile, { now = Date.now(), forceSe
 
   let lineupAudit = await kv.get(lineupAuditKey(profile.id), { type: "json" });
   if (snapshot.sourceStatus?.fantrax?.ok && snapshot.myTeam?.key) {
-    const today = localDate(new Date(now));
-    const days = Array.from({ length: 7 }, (_, i) => shiftDate(today, i));
-    const end7 = days[days.length - 1];
+    const week = fantraxScoringWeekDates(now);
     let schedulesByTeam = null;
     if (sport === "nba") {
       const nbaSeasonSnap = await kv.get(nbaSeasonKey(currentNbaSeason(new Date(now))), { type: "json" });
       schedulesByTeam = nbaSeasonSnap?.teams || null;
     } else if (sport === "nhl") {
       try {
-        const sched = await fetchGameSchedule(kv, "nhl", { start: today, end: end7, days }, { env });
+        const sched = await fetchGameSchedule(kv, "nhl", { start: week.start, end: week.end, days: week.dates }, { env });
         schedulesByTeam = sched?.teams || null;
       } catch (e) {
         console.error({ event: "fantrax_nhl_schedule_failed", leagueId: profile.id, error: e.message });

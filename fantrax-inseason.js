@@ -29,6 +29,41 @@ function shiftIsoDate(iso, days) {
   return d.toISOString().slice(0, 10);
 }
 
+// Compute the exact Fantrax Monday–Sunday scoring week for pre-lock planning.
+// On Monday (PT), returns THIS Mon–Sun scoring week; on Tuesday–Sunday (after
+// this week's Monday lock has already passed), returns NEXT Mon–Sun scoring week.
+export function fantraxScoringWeekDates(now = Date.now()) {
+  const todayPt = localDatePt(now);
+  const dt = new Date(`${todayPt}T12:00:00Z`);
+  const dow = dt.getUTCDay(); // 0=Sun, 1=Mon, ..., 6=Sat
+  const isMonday = dow === 1;
+  const daysUntilMonday = isMonday ? 0 : (dow === 0 ? 1 : 8 - dow);
+  const start = shiftIsoDate(todayPt, daysUntilMonday);
+  const dates = Array.from({ length: 7 }, (_, idx) => shiftIsoDate(start, idx));
+  const end = dates[dates.length - 1];
+  const label = `${isMonday ? 'This week' : 'Next week'} (Mon ${start} – Sun ${end})`;
+  return { start, end, dates, label, isNextWeek: !isMonday };
+}
+
+function primaryPositionGroup(player, sport) {
+  const slot = String(player?.roster_slot || '').trim().toUpperCase();
+  const tokens = Array.isArray(player?.eligible_positions) && player.eligible_positions.length
+    ? player.eligible_positions.map((t) => String(t).trim().toUpperCase())
+    : parsePosTokens(player?.pos);
+  if (sport === 'nhl') {
+    if (slot === 'G' || tokens.includes('G')) return 'G';
+    if (slot === 'D' || tokens.includes('D')) return 'D';
+    return 'F';
+  }
+  if (sport === 'nba') {
+    if (slot === 'G' || tokens.some((t) => ['PG', 'SG', 'G'].includes(t))) return 'G';
+    if (slot === 'F' || tokens.some((t) => ['SF', 'PF', 'F'].includes(t))) return 'F';
+    if (slot === 'C' || tokens.includes('C')) return 'C';
+    return 'UTIL';
+  }
+  return tokens[0] || slot || 'OTHER';
+}
+
 function normalizeTeamCode(team, sport) {
   const raw = String(team || '').trim().toUpperCase();
   if (!raw) return '';
@@ -375,8 +410,9 @@ export function auditFantraxWeeklyLineup({
   now = Date.now(),
 } = {}) {
   const sport = String(profile?.sport || 'nhl').toLowerCase();
-  const todayPt = localDatePt(now);
-  const dates = Array.from({ length: 7 }, (_, idx) => shiftIsoDate(todayPt, idx));
+  const week = fantraxScoringWeekDates(now);
+  const dates = week.dates;
+  const periodDate = week.start;
   const dateSet = new Set(dates);
   const nextLockLabel =
     String(profile?.lineupLock || '').trim() ||
@@ -395,6 +431,7 @@ export function auditFantraxWeeklyLineup({
       advisories: [{ code: 'fantrax_best_ball', message: 'Best Ball league — Fantrax optimizes weekly lineups automatically.' }],
       uncertainty: [],
       gamesByStarter: [],
+      weeklySchedule: { label: week.label, start: week.start, end: week.end, players: [] },
       nextLockAt: null,
       nextLockLabel,
       auditedAt: now,
@@ -462,20 +499,20 @@ export function auditFantraxWeeklyLineup({
       issues.push({
         code: 'empty_starter_slot',
         severity: 'action',
-        date: todayPt,
+        date: periodDate,
         slot,
-        message: `${todayPt} (7d weekly lock): ${missing} empty ${slot} slot(s) while healthy bench player(s) fit (${repStr}).`,
+        message: `${periodDate} (${week.label}): ${missing} empty ${slot} slot(s) while healthy bench player(s) fit (${repStr}).`,
         replacements: replacements.slice(0, 3).map((r) => ({ name: r.name, team: r.team, gamesInWindow: r.gamesInWindow })),
       });
     } else {
       advisories.push({
         code: 'empty_starter_slot_no_bench_fit',
-        message: `${todayPt} (7d weekly lock): ${missing} empty ${slot} slot(s) with no healthy eligible bench replacement.`,
+        message: `${periodDate} (${week.label}): ${missing} empty ${slot} slot(s) with no healthy eligible bench replacement.`,
       });
     }
   }
 
-  // 2. OUT/INJ starters & 0-game weekly starters.
+  // 2. OUT/INJ starters & 0-game weekly starters + full-roster weekly games schedule (starters + bench/IR).
   const gamesByStarter = [];
   for (const st of starters) {
     const slot = String(st.roster_slot || '').toUpperCase();
@@ -486,6 +523,8 @@ export function auditFantraxWeeklyLineup({
     gamesByStarter.push({
       name: st.name,
       slot,
+      posGroup: primaryPositionGroup(st, sport),
+      isStarter: true,
       team: st.team || '',
       status: injStatus || null,
       gamesInWindow,
@@ -503,11 +542,11 @@ export function auditFantraxWeeklyLineup({
       issues.push({
         code: 'injured_starter_weekly',
         severity: 'action',
-        date: todayPt,
+        date: periodDate,
         slot,
         starter: { name: st.name, team: st.team || '', status: injStatus },
         replacements: eligibleBench.slice(0, 3).map((r) => ({ name: r.name, team: r.team, gamesInWindow: r.gamesInWindow })),
-        message: `${todayPt} (7d weekly lock): ${st.name} (${injStatus}) is in active ${slot}${repStr}.`,
+        message: `${periodDate} (${week.label}): ${st.name} (${injStatus}) is in active ${slot}${repStr}.`,
       });
     } else if (gamesInWindow === 0 && eligibleBench.length) {
       const repStr = eligibleBench
@@ -517,14 +556,29 @@ export function auditFantraxWeeklyLineup({
       issues.push({
         code: 'zero_game_starter_weekly',
         severity: 'action',
-        date: todayPt,
+        date: periodDate,
         slot,
         starter: { name: st.name, team: st.team || '', gamesInWindow: 0 },
         replacements: eligibleBench.slice(0, 3).map((r) => ({ name: r.name, team: r.team, gamesInWindow: r.gamesInWindow })),
-        message: `${todayPt} (7d weekly lock): ${st.name} (${st.team || 'team'}) has 0 scheduled games this week at ${slot} while bench player(s) play (${repStr}).`,
+        message: `${periodDate} (${week.label}): ${st.name} (${st.team || 'team'}) has 0 scheduled games at ${slot} while bench player(s) play (${repStr}).`,
       });
     }
   }
+
+  const gamesByPlayer = roster.map((p) => {
+    const slot = String(p?.roster_slot || 'BN').toUpperCase();
+    const isStarter = !NON_STARTER_SLOTS.has(slot);
+    const injStatus = String(p?.injury_status || p?.status || '').trim().toUpperCase();
+    return {
+      name: p.name,
+      slot,
+      posGroup: primaryPositionGroup(p, sport),
+      isStarter,
+      team: p.team || '',
+      status: injStatus || null,
+      gamesInWindow: gamesForPlayer(p),
+    };
+  });
 
   if (!hasSchedules) {
     uncertainty.push(`7-day ${sport.toUpperCase()} schedule unresolved; weekly game counts and 0-game starters could not be verified.`);
@@ -540,6 +594,12 @@ export function auditFantraxWeeklyLineup({
     advisories,
     uncertainty,
     gamesByStarter,
+    weeklySchedule: {
+      label: week.label,
+      start: week.start,
+      end: week.end,
+      players: gamesByPlayer,
+    },
     nextLockAt: null,
     nextLockLabel,
     auditedAt: now,

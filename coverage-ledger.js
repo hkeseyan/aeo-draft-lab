@@ -274,7 +274,10 @@ export function diffLeagueSettings(previous, next, detectedAt = Date.now()) {
   diffMaps('rules', previous.rules, next.rules);
   diffMaps('seasonDates', previous.seasonDates, next.seasonDates);
 
-  const indexBy = (arr, keyFn) => Object.fromEntries((arr || []).map((item) => [keyFn(item), item]));
+  const indexBy = (arr, keyFn) =>
+    Array.isArray(arr)
+      ? Object.fromEntries(arr.map((item) => [keyFn(item), item]))
+      : (arr && typeof arr === 'object' ? arr : {});
   diffMaps(
     'rosterPositions',
     indexBy(previous.rosterPositions, (r) => `${r.position}:${r.positionType || ''}`),
@@ -603,6 +606,9 @@ export function buildCoverageEntry({
     uncertainty,
     ...(Array.isArray(lineupAudit?.gamesByStarter) && lineupAudit.gamesByStarter.length
       ? { weeklyGames: lineupAudit.gamesByStarter }
+      : {}),
+    ...(lineupAudit?.weeklySchedule?.players?.length
+      ? { weeklySchedule: lineupAudit.weeklySchedule }
       : {}),
     evidence: {
       rosterSource,

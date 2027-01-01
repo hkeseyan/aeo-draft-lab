@@ -235,7 +235,11 @@ export function normalizeSleeperRosterSnapshot({
   const userById = new Map((users || []).map((u) => [String(u.user_id), u]));
   const matchedUser = matchUser(users, meOwner);
   const myRoster = matchedUser
-    ? (rosters || []).find((r) => String(r.owner_id) === String(matchedUser.user_id))
+    ? (rosters || []).find((r) => {
+        const uid = String(matchedUser.user_id);
+        if (String(r?.owner_id) === uid) return true;
+        return Array.isArray(r?.co_owners) && r.co_owners.map(String).includes(uid);
+      })
     : null;
   const starterCounts = starterCountsFromSleeper(league?.roster_positions || [], league?.sport || 'nfl');
 
