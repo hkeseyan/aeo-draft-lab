@@ -1677,10 +1677,12 @@ coverage contract from `docs/IN_SEASON_OPERATIONS_ROADMAP.md` (`VERIFIED_SAFE`,
     totals, and deterministic **Keeper Trade Verdicts** supporting Contending vs.
     Out-of-it weights, read-only live
     **Waiver Targets** via `/api/inseason/waiver-opportunities` with stuck-IR
-    drop cost & keeper-protected drop guards, Waiver Lab saved reports history
-    picker & active
-    tickets with pickup/drop keeper cost badges, read-only **Games-Cap Start
-    Worthiness** via `/api/inseason/roto-start-worthiness`, read-only Guillotine
+    drop cost, keeper-protected drop guards, and 1-tap private **Draft Ticket**
+    creation, Waiver Lab saved reports history picker & active private checklist
+    tickets (`POST`/`PUT /api/inseason/tickets`: Draft → Approve → Submitted →
+    Verified/Not Won/Cancel) with pickup/drop keeper cost badges, read-only
+    **Games-Cap Start Worthiness** via `/api/inseason/roto-start-worthiness`,
+    read-only Guillotine
     FAAB Market history with phase/position medians, contextual bids, chop waves,
     and 1-tap **Archive Waiver History** via `/api/inseason/archive-transactions`,
     NFL **Dynasty Values & Trade Check** for Sleeper NFL leagues via
@@ -1689,7 +1691,9 @@ coverage contract from `docs/IN_SEASON_OPERATIONS_ROADMAP.md` (`VERIFIED_SAFE`,
     uneven-package trade calculator), Current Roster preview with cross-league
     **Portfolio Exposure** badges via `/api/exposure` and 1-tap
     Intentional Bench Holds, hydrated
-    `lineupMode` + Archive-only toggle, manual IL rules, false-negative logging
+    `lineupMode` + Archive-only toggle, manual IL rules, private **Keeper Price
+    / Round Calls** (`GET`/`PUT /api/my-prices`) + ROS ranks freshness
+    (`GET /api/ros-ranks`), false-negative logging
     with prior history via `/api/inseason/coverage/false-negatives`,
     deterministic + server-enriched **Roto Progression** via `/api/roto-current`
     & `/api/tools/roto_progression`, contextual Category Gaps / Trade Partners /
@@ -1701,7 +1705,8 @@ coverage contract from `docs/IN_SEASON_OPERATIONS_ROADMAP.md` (`VERIFIED_SAFE`,
     Preview** (including registered iOS device list/remove via `/api/mobile/devices`,
     temporary morning/nightly email cadence, 1-tap **Send
     Now** via `/api/inseason/briefing/send-email`, & device permission
-    controls), `AppDelegate` APNs/deep-link wiring, stale-while-revalidate
+    controls), `scenePhase` foreground staleness auto-refresh + Home Screen
+    badge sync, `AppDelegate` APNs/deep-link wiring, stale-while-revalidate
     `LocalCache` (cleared on sign-out), native `AppIcon`, `AEODraftLabTests`
     XCTest target, and an explicitly badged offline Sample Preview mode.
 - **Actionable-only APNs push engine (`mobile-push.js`):**

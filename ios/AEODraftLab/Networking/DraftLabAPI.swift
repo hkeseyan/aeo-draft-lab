@@ -200,6 +200,55 @@ final class DraftLabAPI {
         )
     }
 
+    func createWaiverTicket(leagueId: String, draft: WaiverTicketDraft) async throws -> WaiverTicketSummary {
+        try await post(
+            path: "/api/inseason/tickets",
+            query: [URLQueryItem(name: "league", value: leagueId)],
+            body: draft
+        )
+    }
+
+    func updateWaiverTicketStatus(leagueId: String, ticketId: String, status: String) async throws -> WaiverTicketSummary {
+        struct Payload: Encodable {
+            let status: String
+        }
+        let encodedId = ticketId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ticketId
+        return try await send(
+            method: "PUT",
+            path: "/api/inseason/tickets/\(encodedId)",
+            query: [URLQueryItem(name: "league", value: leagueId)],
+            bodyData: try encoder.encode(Payload(status: status)),
+            allowRefreshRetry: true
+        )
+    }
+
+    func fetchMyPrices(leagueId: String) async throws -> MyPricesResponse {
+        try await get(
+            path: "/api/my-prices",
+            query: [URLQueryItem(name: "league", value: leagueId)]
+        )
+    }
+
+    func saveMyPrices(leagueId: String, text: String) async throws -> MyPricesResponse {
+        struct Payload: Encodable {
+            let text: String
+        }
+        return try await send(
+            method: "PUT",
+            path: "/api/my-prices",
+            query: [URLQueryItem(name: "league", value: leagueId)],
+            bodyData: try encoder.encode(Payload(text: text)),
+            allowRefreshRetry: true
+        )
+    }
+
+    func fetchROSRanksSummary(leagueId: String) async throws -> ROSRanksSummaryResponse {
+        try await get(
+            path: "/api/ros-ranks",
+            query: [URLQueryItem(name: "league", value: leagueId)]
+        )
+    }
+
     func fetchGuillotineHistory(leagueId: String, season: String? = nil) async throws -> GuillotineHistoryResponse {
         var query = [URLQueryItem(name: "league", value: leagueId)]
         if let season, !season.isEmpty {

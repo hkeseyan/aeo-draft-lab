@@ -8,6 +8,7 @@ struct WaiverOpportunitiesCard: View {
     let isLoading: Bool
     let note: String?
     let onScan: () -> Void
+    var onDraftTicket: ((WaiverOpportunitiesResponse.WaiverCandidateRow) -> Void)? = nil
 
     @State private var isExpanded = false
 
@@ -233,6 +234,23 @@ struct WaiverOpportunitiesCard: View {
                                 .font(.caption2)
                                 .foregroundStyle(DLTheme.muted)
                                 .lineLimit(2)
+                        }
+                        if let onDraftTicket {
+                            HStack {
+                                Spacer()
+                                Button {
+                                    DLHaptics.selection()
+                                    onDraftTicket(cand)
+                                } label: {
+                                    Label("Draft Ticket", systemImage: "plus.circle.fill")
+                                        .font(.caption2.weight(.semibold))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(Capsule().fill(DLTheme.accent.opacity(0.18)))
+                                        .foregroundStyle(DLTheme.accent)
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
                     }
                     .padding(9)

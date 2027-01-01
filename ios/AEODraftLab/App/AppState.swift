@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UserNotifications
 
 enum MainTab: String, Hashable, CaseIterable {
     case today
@@ -21,11 +22,12 @@ final class AppState {
     var autoOpenAlertsInAccount = false
     var pendingDeepLinkLeagueId: String?
 
-    // MARK: - Offline Cache Freshness
+    // MARK: - Offline Cache Freshness & Auto-Refresh
     var cachedBriefingSavedAt: Date?
     var cachedCoverageSavedAt: Date?
     var isShowingCachedBriefing = false
     var isShowingCachedCoverage = false
+    var lastLiveRefreshAt: Date?
 
     // MARK: - Push, Registered Devices & Platform Health State
     var pushPrefs: MobilePushPrefs = .defaults
@@ -169,6 +171,28 @@ final class AppState {
             group.addTask { await self.loadSavedBriefingsIndex() }
             group.addTask { await self.loadInjuryLog() }
         }
+        lastLiveRefreshAt = Date()
+        await syncAppIconBadge()
+    }
+
+    func shouldAutoRefreshOnForeground(now: Date = Date(), threshold: TimeInterval = 180) -> Bool {
+        guard auth.isAuthenticated, !auth.isDemoMode else { return false }
+        guard !isLoadingBriefing && !isLoadingCoverage else { return false }
+        guard let last = lastLiveRefreshAt else { return true }
+        return now.timeIntervalSince(last) >= threshold
+    }
+
+    func refreshIfStaleOnForeground() async {
+        guard shouldAutoRefreshOnForeground() else { return }
+        await refreshAll()
+    }
+
+    func syncAppIconBadge() async {
+        guard !auth.isDemoMode else { return }
+        let authorized = pushManager.authorizationStatus == .authorized || pushManager.authorizationStatus == .provisional
+        guard authorized else { return }
+        let count = auth.isAuthenticated ? (briefing?.actionItems.count ?? 0) : 0
+        try? await UNUserNotificationCenter.current().setBadgeCount(count)
     }
 
     func loadBriefing(date: String = "live") async {
@@ -638,6 +662,8 @@ final class AppState {
         cachedCoverageSavedAt = nil
         isShowingCachedBriefing = false
         isShowingCachedCoverage = false
+        lastLiveRefreshAt = nil
+        Task { try? await UNUserNotificationCenter.current().setBadgeCount(0) }
         briefingError = nil
         coverageError = nil
         opinionsError = nil

@@ -50,6 +50,12 @@ struct LeagueDetailView: View {
     @State private var showControls = false
     @State private var showFalseNegativeSheet = false
     @State private var isArchivingTransactions = false
+    @State private var updatingTicketIds: Set<String> = []
+    @State private var myPricesText = ""
+    @State private var myPricesCount = 0
+    @State private var rosRanksSummary: ROSRanksSummaryResponse?
+    @State private var isSavingMyPrices = false
+    @State private var myPricesError: String?
     @State private var actionFeedback: String?
 
     // Editable controls state (hydrated from entry.lineupMode & entry.settings)
@@ -125,10 +131,12 @@ struct LeagueDetailView: View {
                             WaiverOpportunitiesCard(
                                 data: waiverOpportunities,
                                 isLoading: waiverOpportunitiesLoading,
-                                note: waiverOpportunitiesNote
-                            ) {
-                                Task { await loadWaiverOpportunities() }
-                            }
+                                note: waiverOpportunitiesNote,
+                                onScan: { Task { await loadWaiverOpportunities() } },
+                                onDraftTicket: { cand in
+                                    Task { await draftWaiverTicket(candidate: cand, entry: entry) }
+                                }
+                            )
                         }
 
                         // Latest Waiver Lab Report & Active Waiver Tickets (read-only)
@@ -660,12 +668,14 @@ struct LeagueDetailView: View {
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(DLTheme.accent)
                     ForEach(activeTickets.prefix(5)) { ticket in
-                        VStack(alignment: .leading, spacing: 4) {
+                        let isUpdating = updatingTicketIds.contains(ticket.id)
+                        VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 6) {
                                 MetaTagPill(text: ticket.status.uppercased(), tint: DLTheme.accent)
                                 Text(ticket.player)
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(DLTheme.ink)
+                                    .lineLimit(1)
                                 Spacer()
                                 if let bid = ticket.recommendedBid, bid > 0 {
                                     MetaTagPill(text: "$\(Int(bid))", tint: DLTheme.warning)
@@ -675,6 +685,40 @@ struct LeagueDetailView: View {
                                 Text("Drop: \(ticket.suggestedDrop)")
                                     .font(.caption2)
                                     .foregroundStyle(DLTheme.muted)
+                            }
+                            if !ticket.nextChecklistActions.isEmpty {
+                                HStack(spacing: 6) {
+                                    if isUpdating {
+                                        ProgressView().controlSize(.mini).tint(DLTheme.accent)
+                                    } else {
+                                        ForEach(ticket.nextChecklistActions) { step in
+                                            Button {
+                                                Task { await advanceTicket(ticket: ticket, toStatus: step.targetStatus) }
+                                            } label: {
+                                                Text(step.label)
+                                                    .font(.system(size: 10, weight: .bold))
+                                                    .padding(.horizontal, 8)
+                                                    .padding(.vertical, 4)
+                                                    .background(
+                                                        Capsule().fill(
+                                                            step.isDestructive
+                                                                ? DLTheme.surface
+                                                                : DLTheme.accent.opacity(0.2)
+                                                        )
+                                                    )
+                                                    .overlay(
+                                                        Capsule().strokeBorder(
+                                                            step.isDestructive ? DLTheme.border : DLTheme.accent.opacity(0.55),
+                                                            lineWidth: 1
+                                                        )
+                                                    )
+                                                    .foregroundStyle(step.isDestructive ? DLTheme.muted : DLTheme.accent)
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                    Spacer()
+                                }
                             }
                         }
                         .padding(9)
@@ -1245,6 +1289,66 @@ struct LeagueDetailView: View {
                     .disabled(isSavingControls)
                 }
 
+                // Private Keeper Price / Round Calls & ROS Ranks Freshness
+                if entry.format.lowercased().contains("keeper") || entry.isAuction {
+                    Divider().overlay(DLTheme.border)
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("KEEPER PRICE / ROUND CALLS")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(DLTheme.muted)
+                            Spacer()
+                            if myPricesCount > 0 {
+                                MetaTagPill(text: "\(myPricesCount) saved", tint: DLTheme.positive)
+                            }
+                        }
+
+                        if let ros = rosRanksSummary, ros.count > 0 {
+                            Text("Valuation basis: \(ros.source ?? "ROS ranks") · \(ros.count) ranked")
+                                .font(.caption2)
+                                .foregroundStyle(DLTheme.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        Text("One player per line with your own next-season dollar price or round range (e.g. Josh Allen 48-55). Private to Draft Lab KV.")
+                            .font(.caption2)
+                            .foregroundStyle(DLTheme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        TextField("Player 25-32 (one per line)", text: $myPricesText, axis: .vertical)
+                            .lineLimit(3...6)
+                            .font(.caption.monospaced())
+                            .padding(8)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(DLTheme.surfaceElevated))
+                            .foregroundStyle(DLTheme.ink)
+
+                        if let myPricesError {
+                            Text(myPricesError)
+                                .font(.caption2)
+                                .foregroundStyle(DLTheme.danger)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        Button {
+                            Task { await saveMyPriceCalls(leagueId: entry.leagueId) }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if isSavingMyPrices {
+                                    ProgressView().controlSize(.mini).tint(DLTheme.accent)
+                                }
+                                Text(isSavingMyPrices ? "Saving…" : "Save Price Calls")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(DLTheme.surfaceElevated))
+                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(DLTheme.border, lineWidth: 1))
+                            .foregroundStyle(DLTheme.accent)
+                        }
+                        .disabled(isSavingMyPrices)
+                    }
+                }
+
                 // Yahoo Full-Season Transaction & FAAB Archive (Read-Only toward Yahoo)
                 if entry.platform.lowercased() == "yahoo" {
                     Divider().overlay(DLTheme.border)
@@ -1382,6 +1486,10 @@ struct LeagueDetailView: View {
             latestWaiverReport = SampleData.sampleWaiverReport(for: leagueId)
             waiverTickets = SampleData.sampleWaiverTickets(for: leagueId)
             waiverOpportunities = SampleData.sampleWaiverOpportunities(for: leagueId)
+            let samplePrices = SampleData.sampleMyPrices(for: leagueId)
+            myPricesText = samplePrices.text
+            myPricesCount = samplePrices.prices.count
+            rosRanksSummary = SampleData.sampleROSRanks(for: leagueId)
             if entry.isGuillotine {
                 guillotineHistory = SampleData.sampleGuillotineHistory(for: leagueId)
                 guillotineNote = guillotineHistory == nil ? "No transaction archive yet for this league." : nil
@@ -1427,6 +1535,17 @@ struct LeagueDetailView: View {
         }
         if let tickets = try? await appState.api.fetchWaiverTickets(leagueId: leagueId) {
             waiverTickets = tickets
+        }
+
+        // Load private keeper price/round calls & ROS rank freshness for keeper/auction leagues.
+        if entry.format.lowercased().contains("keeper") || entry.isAuction {
+            async let pricesReq = try? appState.api.fetchMyPrices(leagueId: leagueId)
+            async let rosReq = try? appState.api.fetchROSRanksSummary(leagueId: leagueId)
+            if let mp = await pricesReq {
+                myPricesText = mp.text
+                myPricesCount = mp.prices.count
+            }
+            rosRanksSummary = await rosReq
         }
 
         // Load Guillotine FAAB historical market (read-only KV archive).
@@ -1523,6 +1642,117 @@ struct LeagueDetailView: View {
             startWorthiness = try await appState.api.fetchRotoStartWorthiness(leagueId: leagueId)
         } catch {
             startWorthinessNote = error.localizedDescription
+        }
+    }
+
+    private func draftWaiverTicket(candidate: WaiverOpportunitiesResponse.WaiverCandidateRow, entry: CoverageLeagueEntry) async {
+        let suggestedDrop = waiverOpportunities?.pairings
+            .first(where: { $0.addPlayer.caseInsensitiveCompare(candidate.name) == .orderedSame })?
+            .suggestedDrops.first
+            ?? waiverOpportunities?.suggestedDrops.first?.name
+            ?? ""
+        let rationale = candidate.reasons.prefix(3).joined(separator: "; ")
+
+        if appState.auth.isDemoMode {
+            let demoTicket = WaiverTicketSummary(
+                id: "demo-\(UUID().uuidString.prefix(6))",
+                status: "draft",
+                action: "add",
+                player: candidate.name,
+                pos: candidate.pos,
+                team: candidate.team,
+                suggestedDrop: suggestedDrop,
+                recommendedBid: nil,
+                deadline: candidate.clearLabel
+            )
+            waiverTickets.insert(demoTicket, at: 0)
+            showWaiverReport = true
+            DLHaptics.success()
+            showFeedback("Drafted private ticket for \(candidate.name) (Sample Preview).")
+            return
+        }
+
+        let draft = WaiverTicketDraft(
+            status: "draft",
+            action: "add",
+            player: candidate.name,
+            pos: candidate.pos,
+            team: candidate.team,
+            suggestedDrop: suggestedDrop,
+            recommendedBid: nil,
+            rationale: rationale
+        )
+        do {
+            let created = try await appState.api.createWaiverTicket(leagueId: entry.leagueId, draft: draft)
+            waiverTickets.insert(created, at: 0)
+            showWaiverReport = true
+            DLHaptics.success()
+            showFeedback("Drafted private ticket for \(created.player).")
+        } catch {
+            DLHaptics.warning()
+            showFeedback("Could not draft ticket: \(error.localizedDescription)")
+        }
+    }
+
+    private func advanceTicket(ticket: WaiverTicketSummary, toStatus: String) async {
+        if appState.auth.isDemoMode {
+            let updated = WaiverTicketSummary(
+                id: ticket.id,
+                status: toStatus,
+                action: ticket.action,
+                player: ticket.player,
+                pos: ticket.pos,
+                team: ticket.team,
+                suggestedDrop: ticket.suggestedDrop,
+                recommendedBid: ticket.recommendedBid,
+                deadline: ticket.deadline
+            )
+            if let idx = waiverTickets.firstIndex(where: { $0.id == ticket.id }) {
+                waiverTickets[idx] = updated
+            }
+            DLHaptics.success()
+            showFeedback("Marked \(ticket.player) ticket as \(toStatus.replacingOccurrences(of: "_", with: " ")).")
+            return
+        }
+        updatingTicketIds.insert(ticket.id)
+        defer { updatingTicketIds.remove(ticket.id) }
+        do {
+            let updated = try await appState.api.updateWaiverTicketStatus(
+                leagueId: leagueId,
+                ticketId: ticket.id,
+                status: toStatus
+            )
+            if let idx = waiverTickets.firstIndex(where: { $0.id == ticket.id }) {
+                waiverTickets[idx] = updated
+            }
+            DLHaptics.success()
+            showFeedback("Updated \(ticket.player) ticket to \(toStatus.replacingOccurrences(of: "_", with: " ")).")
+        } catch {
+            DLHaptics.warning()
+            showFeedback("Ticket update failed: \(error.localizedDescription)")
+        }
+    }
+
+    private func saveMyPriceCalls(leagueId: String) async {
+        myPricesError = nil
+        if appState.auth.isDemoMode {
+            let lines = myPricesText.split(whereSeparator: \.isNewline).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+            myPricesCount = lines.count
+            DLHaptics.success()
+            showFeedback("Saved \(lines.count) price call(s) (Sample Preview).")
+            return
+        }
+        isSavingMyPrices = true
+        defer { isSavingMyPrices = false }
+        do {
+            let saved = try await appState.api.saveMyPrices(leagueId: leagueId, text: myPricesText)
+            myPricesText = saved.text
+            myPricesCount = saved.prices.count
+            DLHaptics.success()
+            showFeedback(saved.prices.isEmpty ? "Cleared private keeper price calls." : "Saved \(saved.prices.count) private keeper price call(s).")
+        } catch {
+            DLHaptics.warning()
+            myPricesError = error.localizedDescription
         }
     }
 

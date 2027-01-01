@@ -1330,4 +1330,99 @@ final class AEODraftLabTests: XCTestCase {
         XCTAssertEqual(saved.date, "2027-01-01")
         XCTAssertTrue(saved.written)
     }
+
+    func testWaiverTicketChecklistTransitionsAndDraftEncoding() throws {
+        let draft = WaiverTicketSummary(id: "t1", status: "draft", player: "Tari Eason")
+        XCTAssertEqual(draft.nextChecklistActions.map(\.targetStatus), ["approved", "cancelled"])
+
+        let approved = WaiverTicketSummary(id: "t2", status: "approved", player: "Jauan Jennings")
+        XCTAssertEqual(approved.nextChecklistActions.map(\.targetStatus), ["submitted", "cancelled"])
+
+        let submitted = WaiverTicketSummary(id: "t3", status: "submitted", player: "Walker Kessler")
+        XCTAssertEqual(submitted.nextChecklistActions.map(\.targetStatus), ["verified", "not_won"])
+
+        let closed = WaiverTicketSummary(id: "t4", status: "verified", player: "Done Player")
+        XCTAssertTrue(closed.nextChecklistActions.isEmpty)
+        XCTAssertFalse(closed.isActive)
+
+        let payload = WaiverTicketDraft(
+            status: "draft",
+            action: "add",
+            player: "Tari Eason",
+            pos: "SF/PF",
+            team: "HOU",
+            suggestedDrop: "Cameron Johnson",
+            recommendedBid: nil,
+            rationale: "4 usable games in 7d"
+        )
+        let encoded = try JSONEncoder().encode(payload)
+        let dict = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        XCTAssertEqual(dict["player"] as? String, "Tari Eason")
+        XCTAssertEqual(dict["suggestedDrop"] as? String, "Cameron Johnson")
+    }
+
+    func testMyPricesAndROSRanksSummaryDecoding() throws {
+        let pricesJSON = """
+        {
+          "updatedAt": "2027-01-01T12:00:00Z",
+          "text": "Josh Allen 48-55\\nChris Olave 18-24",
+          "prices": {
+            "josh allen": [48, 55],
+            "chris olave": [18, 24]
+          }
+        }
+        """
+        let mp = try JSONDecoder().decode(MyPricesResponse.self, from: Data(pricesJSON.utf8))
+        XCTAssertEqual(mp.prices["josh allen"], [48, 55])
+        XCTAssertEqual(mp.prices.count, 2)
+
+        let rosJSON = """
+        {
+          "source": "Hashtag Basketball ROS",
+          "scope": "sport",
+          "updatedAt": "2027-01-01T10:00:00Z",
+          "count": 412,
+          "top": ["Nikola Jokic", "Shai Gilgeous-Alexander"]
+        }
+        """
+        let ros = try JSONDecoder().decode(ROSRanksSummaryResponse.self, from: Data(rosJSON.utf8))
+        XCTAssertEqual(ros.count, 412)
+        XCTAssertEqual(ros.source, "Hashtag Basketball ROS")
+        XCTAssertEqual(ros.top.first, "Nikola Jokic")
+    }
+
+    @MainActor
+    func testForegroundAutoRefreshStalenessThreshold() throws {
+        final class MemoryStore: SecretStore, @unchecked Sendable {
+            private var storage: [String: String] = [:]
+            func save(_ value: String, account: String) throws { storage[account] = value }
+            func read(account: String) -> String? { storage[account] }
+            func delete(account: String) { storage.removeValue(forKey: account) }
+        }
+
+        let auth = AuthManager(baseURL: URL(string: "http://127.0.0.1:1")!, keychain: MemoryStore())
+        let state = AppState(auth: auth)
+
+        // Signed out -> never auto-refresh.
+        XCTAssertFalse(state.shouldAutoRefreshOnForeground())
+
+        // Signed in with no prior refresh -> should refresh.
+        try auth.persist(tokenResponse: MobileTokenResponse(
+            accessToken: "dlm_" + String(repeating: "a", count: 64),
+            refreshToken: "dlr_" + String(repeating: "b", count: 64),
+            tokenType: "Bearer",
+            expiresIn: 604_800,
+            refreshExpiresIn: 7_776_000,
+            user: AuthUser(id: "u1", email: "admin@example.com", name: "Admin", picture: "", admin: true)
+        ))
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertTrue(state.shouldAutoRefreshOnForeground(now: t0))
+
+        // Recently refreshed (60s ago < 180s threshold) -> skip.
+        state.lastLiveRefreshAt = t0
+        XCTAssertFalse(state.shouldAutoRefreshOnForeground(now: t0.addingTimeInterval(60), threshold: 180))
+
+        // Stale (200s ago >= 180s threshold) -> refresh!
+        XCTAssertTrue(state.shouldAutoRefreshOnForeground(now: t0.addingTimeInterval(200), threshold: 180))
+    }
 }

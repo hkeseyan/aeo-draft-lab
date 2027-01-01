@@ -101,6 +101,7 @@ struct AEODraftLabApp: App {
 
 private struct RootView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Group {
@@ -109,6 +110,12 @@ private struct RootView: View {
                     .task {
                         await appState.loadInitialIfNeeded()
                         await appState.pushManager.refreshAuthorizationStatus()
+                        await appState.syncAppIconBadge()
+                    }
+                    .onChange(of: scenePhase) { _, phase in
+                        if phase == .active {
+                            Task { await appState.refreshIfStaleOnForeground() }
+                        }
                     }
             } else {
                 SignInView()
