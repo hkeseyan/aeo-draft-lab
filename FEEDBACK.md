@@ -204,6 +204,10 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
 
 ## Entries
 
+- ✅ 2027-01-02 — **Relative drop ranking checked on Game of Zones** (the user):
+  the five it offers are agreed; Herro is borderline and Sharpe an unlikely but
+  fair candidate. All five are players the user chooses not to start day to day,
+  which could become a signal later.
 - 🔧 2027-01-02 — **Drop advice must be relative and category-aware, with no
   fixed top-X cut and no hand-kept never-drop list** (the user). A good player
   (Clingan) should never come up while several weaker ones are on the roster, and
