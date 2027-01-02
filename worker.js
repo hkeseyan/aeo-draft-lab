@@ -2029,9 +2029,10 @@ async function snapshotKeeperHolds(env, kv, profile, roster) {
     const advice = await yahooKeeperAdvice(token, kv, profile, key);
     const { valuer, note, now, ranks } = await yahooKeeperValues(kv, token, profile, key, advice);
     if (!valuer?.value) return none(`Keeper value was not checked. ${[note, ...(advice.summary.notes || [])].filter(Boolean).join(" ")}`.trim());
-    const holds = keeperHolds(roster, advice, valuer, { now, ranks });
+    const explain = [];
+    const holds = keeperHolds(roster, advice, valuer, { now, ranks, explain });
     const priced = roster.some((p) => advice.player({ key: p.player_key || p.provider_player_id, pos: p.pos }));
-    return { holds, note: priced ? null : `Keeper value was not checked. ${(advice.summary.notes || []).join(" ")}`.trim() };
+    return { holds, explain, note: priced ? null : `Keeper value was not checked. ${(advice.summary.notes || []).join(" ")}`.trim() };
   } catch (e) {
     return none(`Keeper value was not checked (${e.message}).`);
   }
@@ -2080,6 +2081,7 @@ async function computeWaiverOpportunitiesForLeague(kv, targetId, { limit = 15, n
   return {
     ...report,
     ...(keeping.note && { keeperNote: keeping.note }),
+    ...(keeping.explain?.length && { holdDetail: keeping.explain }),
     provenance: {
       readOnly: true,
       source: "kv:inseason_waiver_opportunities",

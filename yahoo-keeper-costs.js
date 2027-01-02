@@ -285,7 +285,9 @@ const HOLD_FLOOR = { dollar: 3, round: 1 };
 //   keeper value reaches that of the last core player. A cheap keeper who does
 //   little now can still be dropped;
 // - otherwise, the best players to keep, up to the league's keeper limit.
-export function keeperHolds(roster, advice, valuer, { now, ranks } = {}) {
+// `explain`, when given, collects why: each player's rest-of-season place, value
+// this season, keeper value and the line to reach.
+export function keeperHolds(roster, advice, valuer, { now, ranks, explain } = {}) {
   const profile = advice.profile, dollar = profile.keeperCostType === 'dollar';
   const teams = Number(profile.teams) || 12;
   const starters = Object.values(profile.starters || {}).reduce((a, n) => a + (Number(n) || 0), 0) || 9;
@@ -301,7 +303,13 @@ export function keeperHolds(roster, advice, valuer, { now, ranks } = {}) {
   if (curve) {
     const line = Math.max(1, (curve[teams * starters - 1] ?? 0) - (Number(profile.minBid) || 1));
     const w = Rules.TRADE_WEIGHTS.contending;
-    return players.filter((p) => core(p) || w.now * (now(p.name, p.pos) || 0) + w.keep * Math.max(0, keeping(p) || 0) >= line).map((p) => p.name);
+    return players.filter((p) => {
+      const season = now(p.name, p.pos), keep = keeping(p);
+      const held = core(p) || w.now * (season || 0) + w.keep * Math.max(0, keep || 0) >= line;
+      const at = place.get(Rules.nameKey(p.name));
+      explain?.push({ name: p.name, rosRank: at == null ? null : at + 1, coreRanks: teams * starters, now: season, keep, line, held });
+      return held;
+    }).map((p) => p.name);
   }
   const floor = HOLD_FLOOR[dollar ? 'dollar' : 'round'];
   const worth = players.flatMap((p) => { const value = keeping(p); return value >= floor ? [{ name: p.name, value }] : []; })
