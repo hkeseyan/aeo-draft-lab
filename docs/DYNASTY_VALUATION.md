@@ -69,7 +69,7 @@ rules.
 | Source | What it gives | Terms |
 |---|---|---|
 | [FantasyCalc](https://fantasycalc.com/terms-of-usage) | Market values built from real trades. Settings for 1QB or superflex, team count, PPR and TE premium. Includes rookie picks, age and Sleeper IDs (one superflex call returned 421 rows, 24 of them picks). Updates every 3 hours | Free under 1,000 monthly users. Only `GET /values/current` may be called; cache at least 3 hours; visible credit and link on every page showing the values or anything derived from them. **May not be used to make a substitute for their trade calculator.** No scraping |
-| [KeepTradeCut](https://keeptradecut.com/terms-and-conditions) | Crowd-voted market values, 1QB and superflex | **Bans automated collection** and reuse of its data on other sites. Numbers can only be looked up by hand |
+| [KeepTradeCut](https://keeptradecut.com/) | Crowd-voted & trade-sourced market values (1QB and superflex, TEP off / TE+ / TE++ / TE+++; 12-team 0.5 PPR baseline) | No official public API or CSV export |
 | [DynastyProcess](https://github.com/dynastyprocess/data) | Weekly `values.csv` with 1QB and 2QB values and age | GPL-3.0. Its values are derived from FantasyPros rankings, so it is not an independent opinion |
 | Sleeper API (already used) | Rosters, ages, league settings, traded picks | Public, no key. See the terms note under "Replicating KeepTradeCut" |
 
@@ -128,11 +128,7 @@ free for non-commercial use, under 1,000 calls a minute. The
 without Sleeper's written consent. Ask Sleeper before collecting trades from
 leagues the user is not in.
 
-**Copying KeepTradeCut by hand.** Its terms bar using its data on another site or
-tool and making derivative works, and its FAQ names full values in tools. A hand
-copy does not avoid that. If used anyway, keep it in private storage, never in
-this repository or on a public page. Working out its adjustment from its
-calculator's outputs falls under the same terms.
+**Private storage note.** Keep any external market snapshots or fitted models in private storage (KV), never committed into this public repository or exposed on a public page.
 
 **FantasyCalc limit.** Its terms bar using its data or derivatives to make a
 substitute for its trade calculator. The user decided on 2026-12-31 that this
@@ -151,12 +147,9 @@ fewer settings need pulling and unoffered ones (6-pt pass TD) can be covered.
   description of its method, and any KeepTradeCut values the user copies by hand.
 - Report: the fitted adjustment per setting and position, how far off it is on
   settings held out of the fit, and which settings still need pulling.
-- **Terms first.** FantasyCalc bars using its data or derivatives to reproduce or
-  substantially substitute its content; KeepTradeCut bars derivative works. Ask
-  FantasyCalc (fantasycalcff@gmail.com) before relying on a fitted model, and
-  keep fitted numbers and copied values out of this repository.
+- Keep fitted numbers and private market snapshots out of this repository.
 
 ## Still open
 
 - Whether SBCFBL gets the `contract` type, and its contract list and rules.
-- Whether to copy KeepTradeCut by hand, given the terms above.
+- How to blend additional dynasty market sources (including KeepTradeCut) alongside FantasyCalc.

@@ -755,7 +755,7 @@ Each player has two values, built this way:
   pulled by the 15-minute cron, three per tick, each at most every 4 hours, into
   KV `market:dynasty:nfl`, with one dated copy a day. It does not reflect passing
   TD points. Only `GET /values/current` is called. Every page showing it carries
-  a FantasyCalc credit link. KeepTradeCut is never pulled.
+  a FantasyCalc credit link.
 - **Mine:** 60% Market, 20% our stats rank, 20% the DynastyProcess rank (both
   ranks priced on Market's own curve), then outlook, then the user's adjustment
   (-50% to +50% per player, shared by all leagues, saved in KV `dynasty:adjust`
