@@ -199,9 +199,50 @@ export function projectYears(ppg, pos, age, replacement, available = 1) {
   });
 }
 
-// How much of Mine is the market; the rest is the stats rank priced on the
-// market's own curve, so both halves are on one scale.
-export const MARKET_SHARE = 0.7;
+// A second opinion for Mine only: DynastyProcess values (from expert rankings,
+// GPL-3.0), updated weekly. They have no PPR or TE premium settings.
+export const EXPERT_KEY = 'market:dynasty:dp';
+export const EXPERT_URL = 'https://raw.githubusercontent.com/dynastyprocess/data/master/files/values.csv';
+export const EXPERT_CREDIT = { source: 'DynastyProcess', url: 'https://github.com/dynastyprocess/data' };
+const EXPERT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+export const expertName = (name, pos) => `${String(name).toLowerCase().replace(/[.']/g, '')
+  .replace(/\b(jr|sr|ii|iii|iv)\b/g, '').replace(/[^a-z0-9]/g, '')}|${pos}`;
+
+export function parseExpertValues(text) {
+  const [head, ...lines] = String(text).trim().split(/\r?\n/)
+    .map((line) => line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map((cell) => cell.replace(/^"|"$/g, '')));
+  const at = (name) => head.indexOf(name);
+  const values = {};
+  let date = '';
+  for (const row of lines) {
+    const oneQb = Number(row[at('value_1qb')]), superflex = Number(row[at('value_2qb')]);
+    if (row[at('pos')] === 'PICK' || !Number.isFinite(oneQb) || !Number.isFinite(superflex)) continue;
+    values[expertName(row[at('player')], row[at('pos')])] = [oneQb, superflex];
+    date = row[at('scrape_date')] || date;
+  }
+  if (Object.keys(values).length < 300) throw new Error('DynastyProcess returned too few players');
+  return { date, values };
+}
+
+// Mutates `store` once a day at most; returns whether it tried.
+export async function refreshExpert(store, fetchImpl, now) {
+  if (now - (store.attemptedAt || 0) < EXPERT_MAX_AGE_MS) return false;
+  store.attemptedAt = now;
+  try {
+    const res = await fetchImpl(EXPERT_URL, { signal: AbortSignal.timeout(15000) });
+    if (!res.ok) throw new Error(`DynastyProcess returned ${res.status}`);
+    Object.assign(store, parseExpertValues(await res.text()), { fetchedAt: now, error: '' });
+  } catch (e) {
+    store.error = String(e.message || e);
+  }
+  return true;
+}
+
+// What Mine is made of. The stats and expert ranks are each priced on the
+// market's own curve, so all three are on one scale. A part with nothing to say
+// (too few games, not listed) leaves its share with the market.
+export const MINE_SHARES = { market: 0.6, stats: 0.2, expert: 0.2 };
 
 // How far an outlook moves a value. A rebuilding team pays up for what is worth
 // more later than now, a contending team the reverse. "Now" is FantasyCalc's
@@ -220,23 +261,27 @@ export function outlookFactor({ market, redraft, pos, age }, direction) {
   return 1 + sign * later;
 }
 
+// The market value sitting at `own`'s place among `rated`, ranked by `score`.
+function priced(rated, score) {
+  const curve = rated.map((p) => p.market).sort((a, b) => b - a);
+  const order = rated.map(score).sort((a, b) => b - a);
+  const scoring = order.filter((v) => v > 0).length;
+  // All players at zero tie, so a zero can lower a player but never lift.
+  return (p, own) => (own > 0 ? curve[order.indexOf(own)] : Math.min(p.market, curve[scoring] ?? p.market));
+}
+
 export function blendMine(players) {
   const list = Object.values(players);
   for (const p of list) p.mine = p.market == null ? null : {};
+  const expertPrice = priced(list.filter((p) => p.market != null && p.expert > 0), (p) => p.expert);
   for (const direction of Object.keys(DIRECTION_WEIGHTS)) {
-    const rated = list.filter((p) => p.market != null && p.stats);
-    const curve = rated.map((p) => p.market).sort((a, b) => b - a);
-    const points = rated.map((p) => p.stats[direction]).sort((a, b) => b - a);
-    const scoring = points.filter((v) => v > 0).length;
+    const statsPrice = priced(list.filter((p) => p.market != null && p.stats), (p) => p.stats[direction]);
     for (const p of list) {
       if (p.market == null) continue;
-      let stats = p.market; // too few games: the market is all there is
-      if (p.stats) {
-        const own = p.stats[direction];
-        // All players at zero tie, so production can lower them but never lift.
-        stats = own > 0 ? curve[points.indexOf(own)] : Math.min(p.market, curve[scoring] ?? p.market);
-      }
-      p.mine[direction] = Math.round((MARKET_SHARE * p.market + (1 - MARKET_SHARE) * stats) * outlookFactor(p, direction));
+      const stats = p.stats ? statsPrice(p, p.stats[direction]) : p.market;
+      const expert = p.expert > 0 ? expertPrice(p, p.expert) : p.market;
+      const blend = MINE_SHARES.market * p.market + MINE_SHARES.stats * stats + MINE_SHARES.expert * expert;
+      p.mine[direction] = Math.round(blend * outlookFactor(p, direction));
     }
   }
   return players;
@@ -261,7 +306,7 @@ export function ownedPicks(league, rosters, traded = []) {
   return picks;
 }
 
-export function buildDynastyBoard({ league, rosters, users, traded, store, production, adjust = {} }) {
+export function buildDynastyBoard({ league, rosters, users, traded, store, production, adjust = {}, expert = {} }) {
   const scoring = league.scoring_settings || {};
   const settings = settingsFromSleeper(league);
   const key = marketKey(settings);
@@ -293,8 +338,12 @@ export function buildDynastyBoard({ league, rosters, users, traded, store, produ
       const ppg = rates.get(id);
       const years = ppg == null ? null
         : projectYears(ppg, pos, age, replacement[pos] ?? 0, availability(produced, production.season, production.maxGames));
+      const name = produced?.name || listed[0];
+      // Its values have no TE premium, so they are left out where the league pays one.
+      const opinion = pos === 'TE' && Number(scoring.bonus_rec_te) > 0 ? null
+        : expert.values?.[expertName(listed?.[0] || name, pos)]?.[settings.qbs === 2 ? 1 : 0] ?? null;
       players[id] = {
-        name: produced?.name || listed[0], pos, age,
+        name, pos, age, expert: opinion,
         market: values[id]?.[0] ?? null, trend: values[id]?.[1] ?? null, redraft: values[id]?.[2] ?? null,
         ppg: ppg == null ? null : Math.round(ppg * 10) / 10,
         stats: years && Object.fromEntries(Object.entries(DIRECTION_WEIGHTS)
@@ -324,7 +373,8 @@ export function buildDynastyBoard({ league, rosters, users, traded, store, produ
     market: { ...MARKET_CREDIT, key, fetchedAt: store?.combos?.[key]?.fetchedAt || null, error: store?.combos?.[key]?.error || '' },
     production: { season: production.season, maxGames: production.maxGames, builtAt: production.builtAt },
     uncounted: uncountedScoring(scoring),
-    marketShare: MARKET_SHARE,
+    shares: MINE_SHARES,
+    expert: { ...EXPERT_CREDIT, date: expert.date || '' },
     adjust,
     teams,
     players,

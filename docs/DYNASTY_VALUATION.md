@@ -104,7 +104,7 @@ search.
 
 Built: Market with its credit line, Mine, and a first trade check (it totals both). The
 screen reads each league's type and scoring live from Sleeper, so the saved
-`redraft` setting does not affect it. Mine now starts from the market (`SPECS.md`
+`redraft` setting does not affect it. Mine now starts from the market (with DynastyProcess at 20% since 2027-01-02) (`SPECS.md`
 → "Dynasty values").
 
 Not built: stats-based values for picks, the KeepTradeCut hand copy, cuts and
