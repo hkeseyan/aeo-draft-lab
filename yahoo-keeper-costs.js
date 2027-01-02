@@ -280,22 +280,33 @@ export async function keeperValuer({ kv, profile, advice, ranks, teamRosters, no
 const HOLD_FLOOR = { dollar: 3, round: 1 };
 // Where the team sits: contending (the default) or rebuilding ('out').
 export const stanceKey = (leagueId) => `teamStance:${leagueId}`;
-// This season's core that is never a drop: ranked, rest of season, inside this
-// share of the league's starting spots. The rest of the spots are a fringe.
-const CORE_SHARE = 0.8, SOFT_KEEPERS = 2;
+const SOFT_KEEPERS = 2;
+// How much each part counts in what losing a player would cost this team. All
+// three are compared within my own roster, so no league-wide cut-off is needed.
+const DROP_WEIGHTS = {
+  contending: { now: 1, fit: 0.5, keep: 0.35 },
+  out: { now: 0.5, fit: 0.25, keep: 1 }
+};
+const spread = (values) => {
+  const mean = values.reduce((a, b) => a + b, 0) / (values.length || 1);
+  const sd = Math.sqrt(values.reduce((a, b) => a + (b - mean) ** 2, 0) / (values.length || 1));
+  return (v) => (sd ? (v - mean) / sd : 0);
+};
 
 // Who on my roster waiver advice won't offer as the drop.
-// - Core players are always held.
-// - Contending: the two best keepers, and the fringe starters, are held softly:
-//   a pickup that is better both to keep and right now releases them. Further
-//   keepers are not held for being keepers.
+// - Players are ranked against each other: rest-of-season value, what they add
+//   in the roto categories still in play (`fit`, name -> score), and keeper
+//   value, weighted by contending or rebuilding. Only the weakest quarter of
+//   the roster (at least three) can be offered, so a better player never comes
+//   up while weaker ones remain.
+// - Contending: the two best keepers are held softly; a pickup that is better
+//   both to keep and right now releases them.
 // - Rebuilding: every keeper worth at least breaking even is held.
 // Returns { holds: [names], releases: { pickupName: [names it may replace] } }.
-export function keeperHolds(roster, advice, valuer, { ranks, stance, available, explain } = {}) {
+export function keeperHolds(roster, advice, valuer, { ranks, stance, available, fit, explain } = {}) {
   const profile = advice.profile, dollar = profile.keeperCostType === 'dollar';
   const rebuilding = stance === 'out';
   const teams = Number(profile.teams) || 12;
-  const starters = Object.values(profile.starters || {}).reduce((a, n) => a + (Number(n) || 0), 0) || 9;
   const place = new Map((ranks?.names || []).map((n, i) => [Rules.nameKey(n), i]));
   const at = (p) => place.get(Rules.nameKey(p.name)) ?? Infinity;
   const keeping = (p) => {
@@ -307,19 +318,37 @@ export function keeperHolds(roster, advice, valuer, { ranks, stance, available, 
   const floor = rebuilding ? 0 : HOLD_FLOOR[dollar ? 'dollar' : 'round'];
   const keepers = players.filter((p) => p.keep != null && p.keep >= floor).sort((a, b) => b.keep - a.keep);
   const best = keepers.slice(0, rebuilding ? keepers.length : Math.min(SOFT_KEEPERS, profile.maxKeepers || SOFT_KEEPERS));
-  const hard = new Set(players.filter((p) => p.place < Math.round(teams * starters * CORE_SHARE)).map((p) => p.name));
+
+  // Without rest-of-season ranks only keeper value is known.
+  const hard = new Set(), soft = new Set();
+  if (place.size) {
+    // What a place is worth: its auction price, or else how early it is.
+    const slots = teams * (Number(profile.rounds || profile.rosterSize) || 16);
+    const curve = dollar ? auctionCurve(profile, advice.basis, slots) : null;
+    const worth = (p) => p.place === Infinity ? 0 : curve ? (curve[p.place] ?? Number(profile.minBid) ?? 1) : Math.max(0, slots - p.place);
+    const w = DROP_WEIGHTS[rebuilding ? 'out' : 'contending'];
+    const zNow = spread(players.map(worth)), zKeep = spread(players.map((p) => Math.max(0, p.keep || 0)));
+    const zFit = spread(players.map((p) => fit?.get(p.name) || 0));
+    players.forEach((p) => {
+      p.score = w.now * zNow(worth(p)) + w.fit * zFit(fit?.get(p.name) || 0) + w.keep * zKeep(Math.max(0, p.keep || 0));
+    });
+    const open = new Set([...players].sort((a, b) => a.score - b.score).slice(0, Math.max(3, Math.round(players.length / 4))));
+    players.filter((p) => !open.has(p)).forEach((p) => hard.add(p.name));
+  }
   if (rebuilding) best.forEach((p) => hard.add(p.name));
-  const soft = players.filter((p) => !hard.has(p.name) && (p.place < teams * starters || best.includes(p)));
+  else best.forEach((p) => { hard.delete(p.name); soft.add(p.name); });
+
   const releases = {};
   for (const pickup of available || []) {
     const now = at(pickup), keep = keeping(pickup);
     if (keep == null) continue;
-    const beaten = soft.filter((p) => now < p.place && keep > (p.keep ?? -Infinity)).map((p) => p.name);
+    const beaten = players.filter((p) => soft.has(p.name) && now < p.place && keep > (p.keep ?? -Infinity)).map((p) => p.name);
     if (beaten.length) releases[pickup.name] = beaten;
   }
   players.forEach((p) => explain?.push({ name: p.name, rosRank: p.place === Infinity ? null : p.place + 1, keep: p.keep,
-    status: hard.has(p.name) ? 'held' : soft.includes(p) ? 'held unless beaten' : 'droppable' }));
-  return { holds: [...hard, ...soft.map((p) => p.name)], releases };
+    fit: fit?.get(p.name) ?? null, score: p.score == null ? null : Math.round(p.score * 100) / 100,
+    status: hard.has(p.name) ? 'held' : soft.has(p.name) ? 'held unless beaten' : 'droppable' }));
+  return { holds: [...hard, ...soft], releases };
 }
 
 // Moves waiver bids (and, where there are none, the order) by what each pickup

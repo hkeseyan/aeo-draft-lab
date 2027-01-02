@@ -128,18 +128,22 @@ try {
   const onlyKeeper = await claim([spare(4, 'Player 4')]);
   assert.deepEqual([onlyKeeper.recommendations[0].suggestedDrop, onlyKeeper.recommendations[0].heldDrop], [null, 'Player 4']);
   assert.match(onlyKeeper.recommendations[0].reasons.join(' '), /worth holding/);
-  // Drop holds. One team, five starting spots: ranks 1-4 are core, 5 is fringe.
-  const holdRanks = { names: ['Core', 'x', 'y', 'z', 'Fringe', 'Better', 'Gem', 'Decent', 'Third'] };
-  const keep = { Core: -20, Fringe: -2, Gem: 30, Decent: 10, Third: 5, Poor: -1, Better: 20, Worse: -5 };
-  const holdsFor = (stance) => keeperHolds(['Core', 'Fringe', 'Gem', 'Decent', 'Third', 'Poor'].map((name, i) => ({ name, player_key: '1.p.' + (i + 1) })),
-    { profile: { keeperCostType: 'dollar', teams: 1, starters: { G: 5 } }, player: () => ({ canKeep: true }) }, { value: (name) => keep[name] },
-    { ranks: holdRanks, stance, available: [{ name: 'Better', player_key: '1.p.20' }, { name: 'Worse', player_key: '1.p.21' }] });
-  // Contending: core, the fringe and the two best keepers; a third keeper is free.
-  const contending = holdsFor('contending');
-  assert.deepEqual(contending.holds, ['Core', 'Fringe', 'Gem', 'Decent']);
-  assert.deepEqual(contending.releases, { Better: ['Decent'] }, 'better to keep and right now than Decent, but not Fringe or Gem');
-  // Rebuilding: every keeper that at least breaks even.
-  assert.deepEqual(holdsFor('out').holds, ['Core', 'Gem', 'Decent', 'Third', 'Fringe']);
+  // Drop holds rank my own players against each other; only the weakest quarter
+  // (at least three of these eight) can be offered.
+  const holdRanks = { names: ['Star', 'Good', 'Big', 'Mid', 'x', 'y', 'Better', 'Low', 'Lower', 'Gem', 'Worse'] };
+  const keep = { Star: -20, Good: 0, Big: -4, Mid: 0, Low: -1, Lower: -1, Gem: 12, Poor: -3, Better: 20, Worse: -5 };
+  const squad = ['Star', 'Good', 'Big', 'Mid', 'Low', 'Lower', 'Gem', 'Poor'].map((name, i) => ({ name, player_key: '1.p.' + (i + 1) }));
+  const holdsFor = (stance, fit) => keeperHolds(squad,
+    { profile: { keeperCostType: 'round', teams: 2, rounds: 8 }, player: () => ({ canKeep: true }) }, { value: (name) => keep[name] },
+    { ranks: holdRanks, stance, fit, available: [{ name: 'Better', player_key: '1.p.20' }, { name: 'Worse', player_key: '1.p.21' }] });
+  const plain = holdsFor('contending');
+  assert.ok(['Star', 'Good', 'Big', 'Mid'].every((name) => plain.holds.includes(name)), plain.holds.join());
+  assert.ok(!plain.holds.includes('Poor') && !plain.holds.includes('Lower'));
+  assert.deepEqual(plain.releases, { Better: ['Gem'] }, 'a top keeper is released only by a pickup better to keep and now');
+  // A player who matters in the contested categories outlasts a higher-ranked one.
+  const needed = holdsFor('contending', new Map([['Low', 6], ['Mid', -6]]));
+  assert.ok(needed.holds.includes('Low') && !needed.holds.includes('Mid'), needed.holds.join());
+  assert.ok(holdsFor('out').holds.includes('Gem'));
 
   // Next season's value from rest-of-season ranks: rounds saved in a snake
   // league, with other teams' likely keepers off the board.

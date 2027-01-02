@@ -137,7 +137,7 @@ function rosterActiveCapacity(profile, settingsRecord) {
   return Number.isFinite(profSize) && profSize > 0 ? profSize : null;
 }
 
-function buildContestedNeeds(rotoCurrent, sport, profile) {
+export function buildContestedNeeds(rotoCurrent, sport, profile) {
   if (!rotoCurrent || !Array.isArray(rotoCurrent.teams) || rotoCurrent.teams.length < 2) return [];
   if (sport !== 'nba' && sport !== 'nhl') return [];
   const categories = SportConfig.rotoCategories(sport, profile);

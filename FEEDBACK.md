@@ -204,6 +204,11 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
 
 ## Entries
 
+- 🔧 2027-01-02 — **Drop advice must be relative and category-aware, with no
+  fixed top-X cut and no hand-kept never-drop list** (the user). A good player
+  (Clingan) should never come up while several weaker ones are on the roster, and
+  his categories matter to the roto race. A way to give feedback on exceptions can
+  come later, as a backup.
 - 🔧 2027-01-02 — **Drop rules depend on where the team sits between contending
   and rebuilding** (the user). Contending: softly keep the 2 best keepers; a
   third that is only a short rental can be dropped, and even a top-2 keeper can

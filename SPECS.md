@@ -439,13 +439,17 @@ player in the keeper table and in that advice, including who is assumed kept.
   capped at 10% either way, net of the suggested drop, and claims are reordered
   by the new bid. A pickup who would not crack your keepers adds nothing. A bid
   or verdict set by hand, and a player with no rank, are left alone.
-- **Drops (the user, 2027-01-02):** rest-of-season core (ranked inside 80% of
-  the league's starting spots) is never suggested. **Contending:** the two best
-  keepers and the remaining starting-spot ranks are held softly, released by a
-  pickup that is better both to keep and on rest-of-season rank; further keepers
-  are not held. **Rebuilding:** every keeper at least breaking even is held. The
-  lean is **My season** on Pending trade offers, saved per league. A drop set by
-  hand is left alone. The report names who is held. This covers Waiver
+- **Drops (the user, 2027-01-02):** players are ranked against the rest of the
+  roster on rest-of-season value, contribution to the roto categories still in
+  play (basketball: live season rates after ten games, else the pool's
+  projection) and keeper value, weighted by contending or rebuilding
+  (`DROP_WEIGHTS`, unfitted). Only the weakest quarter (at least three) can be
+  offered; there is no league-wide top-X cut and no hand-kept list.
+  **Contending:** the two best keepers are held softly, released by a pickup
+  better both to keep and on rank. **Rebuilding:** every keeper at least
+  breaking even is held. The lean is **My season** on Pending trade offers, saved
+  per league. Without rest-of-season ranks only keeper value holds anyone. A
+  drop set by hand is left alone. The report names who is held. This covers Waiver
   Lab reports, the scheduled ones included, and the assistant's waiver
   opportunities tool.
 - **Basketball waiver reports** have no suggested bid, so keeper value only

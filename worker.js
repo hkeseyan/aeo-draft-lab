@@ -59,7 +59,7 @@ import { diffTransactions, txnScanContentHash, txnScanKey } from './transaction-
 import { auditMultiDayLineups, falseNegativesKey, lineupAuditContentHash, lineupAuditKey, normalizeIntentionalBench, starterCountsFromSettings } from './lineup-audit.js';
 import { deriveRecentFormFromHashtag, evaluateRotoRosterWorthiness } from './games-cap-worthiness.js';
 import { mergeYahooStatBuckets, parseYahooPlayerStatsPayload, rosterStatsKey } from './yahoo-player-stats.js';
-import { evaluateWaiverOpportunities } from './waiver-opportunities.js';
+import { buildContestedNeeds, evaluateWaiverOpportunities } from './waiver-opportunities.js';
 import { FinanceLedger } from './finance-store.js';
 import { HASHTAG_MODES, hashtagRosKey, parseNbaHashtag, validateHashtagSnapshot } from './hashtag-parser.js';
 import {
@@ -1285,7 +1285,7 @@ async function withKeeperCosts(env, kv, originUrl, profile, input, analyze) {
         if (advice) {
           let ranks;
           ({ valuer, note, ranks } = await yahooKeeperValues(kv, token, profile, key, advice));
-          if (valuer?.value) ({ holds, releases } = keeperHolds(input.roster, advice, valuer, { ranks, stance: await kv.get(stanceKey(profile.id), { type: "json" }), available: input.available }));
+          if (valuer?.value) ({ holds, releases } = keeperHolds(input.roster, advice, valuer, { ranks, stance: await kv.get(stanceKey(profile.id), { type: "json" }), available: input.available, fit: await rosterCategoryFit(kv, profile, input.roster) }));
         }
       }
     } catch (e) {
@@ -2017,6 +2017,32 @@ async function refreshYahooRosterStats(env, kv, originUrl, profile, snapshot, se
   return { stats: stored, written: true };
 }
 __name(refreshYahooRosterStats, "refreshYahooRosterStats");
+// What each rostered basketball player adds in the roto categories still in
+// play, against his own teammates: live season rates once he has ten games,
+// else the league pool's projection. null when there is no category race.
+async function rosterCategoryFit(kv, profile, roster) {
+  if (profile.sport !== "nba" || !roster?.length) return null;
+  try {
+    const [rotoCurrent, live] = await Promise.all([
+      kv.get(rotoCurrentKey(profile.id), { type: "json" }),
+      kv.get(rosterStatsKey(profile.id), { type: "json" })
+    ]);
+    const contested = buildContestedNeeds(rotoCurrent, "nba", profile);
+    if (!contested.length) return null;
+    const pool = loadSportPool("nba", { playersCsv: profile.playersCsv, platformEligibility: profile.platformEligibility });
+    const players = roster.map((p) => {
+      const row = live?.season?.byKey?.[p.player_key || p.provider_player_id];
+      const listed = SportConfig.findPlayer(pool, p.name, p.pos, "yahoo", PlayerPools);
+      const perGameStats = row?.gp >= 10 ? row.perGameStats : listed && SportConfig.scaledStats("nba", listed, 1, SportConfig.statGames(listed));
+      return { id: p.name, group: "player", priority: 0, perGameStats };
+    }).filter((p) => p.perGameStats);
+    const scores = CategoryFit.fitScores({ players }, SportConfig.rotoCategories("nba", profile), contested);
+    return new Map(scores.map((s) => [s.playerId, s.categoryFitZ]));
+  } catch {
+    return null;
+  }
+}
+__name(rosterCategoryFit, "rosterCategoryFit");
 // Who on the synced roster is worth keeping, in a Yahoo keeper league, and why
 // nobody could be judged when that is so: the drop list is then as it was.
 async function snapshotKeeperHolds(env, kv, profile, roster, available) {
@@ -2032,7 +2058,9 @@ async function snapshotKeeperHolds(env, kv, profile, roster, available) {
     if (!valuer?.value) return none(`Keeper value was not checked. ${[note, ...(advice.summary.notes || [])].filter(Boolean).join(" ")}`.trim());
     const explain = [];
     const stance = await kv.get(stanceKey(profile.id), { type: "json" }) || "contending";
-    const { holds, releases } = keeperHolds(roster, advice, valuer, { ranks, stance, available, explain });
+    // A player parked on IL can't be the drop, so he isn't one of the comparisons.
+    const active = roster.filter((p) => !/^(IR|IL)/i.test(p.roster_slot || ""));
+    const { holds, releases } = keeperHolds(active, advice, valuer, { ranks, stance, available, explain, fit: await rosterCategoryFit(kv, profile, active) });
     const priced = roster.some((p) => advice.player({ key: p.player_key || p.provider_player_id, pos: p.pos }));
     return { holds, releases, explain, stance, note: priced ? null : `Keeper value was not checked. ${(advice.summary.notes || []).join(" ")}`.trim() };
   } catch (e) {
