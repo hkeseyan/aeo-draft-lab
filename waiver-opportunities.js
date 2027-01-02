@@ -226,7 +226,8 @@ export function evaluateWaiverOpportunities({
   playerPool = null,
   opinionsDoc = null,
   yahooRosterStats = null,
-  keeperHolds = [], // names worth keeping next season: never offered as a drop
+  keeperHolds = [], // names not offered as a drop
+  holdReleases = {}, // pickup name -> held names it may replace
   now = Date.now(),
   limit = 15,
 } = {}) {
@@ -668,6 +669,7 @@ export function evaluateWaiverOpportunities({
       clearLabel: c.clearLabel,
       requiredDrops: requiredDropsForOneAdd,
       suggestedDrops: pairingDropNames,
+      ...(holdReleases[c.name] && { couldAlsoDrop: holdReleases[c.name] }),
       usableGames7d: c.usableGames7d,
       helpsCategories: c.helpsCategories,
     }));

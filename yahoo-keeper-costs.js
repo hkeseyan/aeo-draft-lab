@@ -276,46 +276,50 @@ export async function keeperValuer({ kv, profile, advice, ranks, teamRosters, no
     parts: price, value: (name, keeper, pos) => price(name, keeper, pos).value };
 }
 
-// A player saving this much is worth keeping, where there is no keeper limit.
+// A player saving this much is worth keeping (dollars, or rounds).
 const HOLD_FLOOR = { dollar: 3, round: 1 };
-// The players on my roster that waiver advice never offers as the drop, taking
-// me to be contending:
-// - this season's core: ranked, rest of season, inside the league's starting spots;
-// - in an auction league in season, anyone whose value this season plus half his
-//   keeper value reaches that of the last core player. A cheap keeper who does
-//   little now can still be dropped;
-// - otherwise, the best players to keep, up to the league's keeper limit.
-// `explain`, when given, collects why: each player's rest-of-season place, value
-// this season, keeper value and the line to reach.
-export function keeperHolds(roster, advice, valuer, { now, ranks, explain } = {}) {
+// Where the team sits: contending (the default) or rebuilding ('out').
+export const stanceKey = (leagueId) => `teamStance:${leagueId}`;
+// This season's core that is never a drop: ranked, rest of season, inside this
+// share of the league's starting spots. The rest of the spots are a fringe.
+const CORE_SHARE = 0.8, SOFT_KEEPERS = 2;
+
+// Who on my roster waiver advice won't offer as the drop.
+// - Core players are always held.
+// - Contending: the two best keepers, and the fringe starters, are held softly:
+//   a pickup that is better both to keep and right now releases them. Further
+//   keepers are not held for being keepers.
+// - Rebuilding: every keeper worth at least breaking even is held.
+// Returns { holds: [names], releases: { pickupName: [names it may replace] } }.
+export function keeperHolds(roster, advice, valuer, { ranks, stance, available, explain } = {}) {
   const profile = advice.profile, dollar = profile.keeperCostType === 'dollar';
+  const rebuilding = stance === 'out';
   const teams = Number(profile.teams) || 12;
   const starters = Object.values(profile.starters || {}).reduce((a, n) => a + (Number(n) || 0), 0) || 9;
   const place = new Map((ranks?.names || []).map((n, i) => [Rules.nameKey(n), i]));
-  const core = (p) => place.get(Rules.nameKey(p.name)) < teams * starters;
+  const at = (p) => place.get(Rules.nameKey(p.name)) ?? Infinity;
   const keeping = (p) => {
     const key = p.provider_player_id || p.player_key;
     const keeper = playerId(key) && advice.player({ key, pos: p.pos });
     return keeper?.canKeep ? valuer.value(p.name, keeper, p.pos) : null;
   };
-  const players = roster || [];
-  const curve = now && auctionCurve(profile, advice.basis, teams * (Number(profile.rounds || profile.rosterSize) || 16));
-  if (curve) {
-    const line = Math.max(1, (curve[teams * starters - 1] ?? 0) - (Number(profile.minBid) || 1));
-    const w = Rules.TRADE_WEIGHTS.contending;
-    return players.filter((p) => {
-      const season = now(p.name, p.pos), keep = keeping(p);
-      const held = core(p) || w.now * (season || 0) + w.keep * Math.max(0, keep || 0) >= line;
-      const at = place.get(Rules.nameKey(p.name));
-      explain?.push({ name: p.name, rosRank: at == null ? null : at + 1, coreRanks: teams * starters, now: season, keep, line, held });
-      return held;
-    }).map((p) => p.name);
+  const players = (roster || []).map((p) => ({ name: p.name, place: at(p), keep: keeping(p) }));
+  const floor = rebuilding ? 0 : HOLD_FLOOR[dollar ? 'dollar' : 'round'];
+  const keepers = players.filter((p) => p.keep != null && p.keep >= floor).sort((a, b) => b.keep - a.keep);
+  const best = keepers.slice(0, rebuilding ? keepers.length : Math.min(SOFT_KEEPERS, profile.maxKeepers || SOFT_KEEPERS));
+  const hard = new Set(players.filter((p) => p.place < Math.round(teams * starters * CORE_SHARE)).map((p) => p.name));
+  if (rebuilding) best.forEach((p) => hard.add(p.name));
+  const soft = players.filter((p) => !hard.has(p.name) && (p.place < teams * starters || best.includes(p)));
+  const releases = {};
+  for (const pickup of available || []) {
+    const now = at(pickup), keep = keeping(pickup);
+    if (keep == null) continue;
+    const beaten = soft.filter((p) => now < p.place && keep > (p.keep ?? -Infinity)).map((p) => p.name);
+    if (beaten.length) releases[pickup.name] = beaten;
   }
-  const floor = HOLD_FLOOR[dollar ? 'dollar' : 'round'];
-  const worth = players.flatMap((p) => { const value = keeping(p); return value >= floor ? [{ name: p.name, value }] : []; })
-    .sort((a, b) => b.value - a.value);
-  const kept = worth.slice(0, profile.maxKeepers || worth.length).map((p) => p.name);
-  return [...new Set([...players.filter(core).map((p) => p.name), ...kept])];
+  players.forEach((p) => explain?.push({ name: p.name, rosRank: p.place === Infinity ? null : p.place + 1, keep: p.keep,
+    status: hard.has(p.name) ? 'held' : soft.includes(p) ? 'held unless beaten' : 'droppable' }));
+  return { holds: [...hard, ...soft.map((p) => p.name)], releases };
 }
 
 // Moves waiver bids (and, where there are none, the order) by what each pickup

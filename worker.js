@@ -2,7 +2,7 @@ import { analyzeScheduleWaivers, planningWindow, localDate, shiftDate } from './
 import { advanceNbaSeasonRefresh, currentNbaSeason, fetchGameSchedule, manualGameSchedule, nbaSeasonKey, nbaTeamsScheduleResponse } from './waiver-schedules.js';
 import { buildYahooHockeyWaiverExport } from './yahoo-hockey-export.js';
 import { normalizeYahooPendingTrades } from './yahoo-pending-trades.js';
-import { isKeeperLeague, keeperAdvice, keeperHolds, keeperSeasons, keeperValuer, labelWaiverReport, myPricesKey, rosRanks, rosRanksKey, thisSeason } from './yahoo-keeper-costs.js';
+import { isKeeperLeague, keeperAdvice, keeperHolds, keeperSeasons, keeperValuer, labelWaiverReport, myPricesKey, rosRanks, rosRanksKey, stanceKey, thisSeason } from './yahoo-keeper-costs.js';
 import { chooseSleeperDraft, needsSleeperPlayerLookup, normalizeSleeperDraft } from './sleeper-draft.js';
 import { extractSleeperSettingsSummary, findSleeperInjuryMismatches, nextSleeperIrState, normalizeSleeperRosterSnapshot, normalizeSleeperTransactions } from './sleeper-inseason.js';
 import { normalizeFantraxDraft } from './fantrax-draft.js';
@@ -708,6 +708,7 @@ function analyzeFaab(input, profile = {}) {
     const upgrade = Math.max(0, withPlayer.total - baseLineup.total);
     const displaced = baseLineup.starters.find((x) => !withPlayer.starters.some((y) => y.name === x.name));
     const holds = new Set(input.keeperHolds || []);
+    (input.holdReleases?.[p.name] || []).forEach((name) => holds.delete(name));
     const modelDrop = suggestedWaiverDrop(roster, baseLineup, p, holds);
     const manager = overrides.get(p.name.toLowerCase()) || {};
     const suggestedDropName = manager.primaryDrop || (modelDrop ? modelDrop.name : null);
@@ -1274,7 +1275,7 @@ __name(yahooKeeperAdvice, "yahooKeeperAdvice");
 // Runs a waiver analysis and adds next season's keeper costs to its report in a
 // Yahoo keeper league. Players worth keeping are never offered as the drop.
 async function withKeeperCosts(env, kv, originUrl, profile, input, analyze) {
-  let advice = null, valuer, note, failed, holds = [];
+  let advice = null, valuer, note, failed, holds = [], releases = {};
   if (isKeeperLeague(profile) && (profile.yahooLeagueKey || profile.yahooLeagueId || profile.platform === "yahoo")) {
     try {
       const token = await getYahooAccessToken(env, kv, originUrl);
@@ -1282,22 +1283,22 @@ async function withKeeperCosts(env, kv, originUrl, profile, input, analyze) {
         const key = input.dataSourceStatus?.yahoo?.yahooLeagueKey || await resolveYahooLeagueKey(token, profile);
         advice = await yahooKeeperAdvice(token, kv, profile, key);
         if (advice) {
-          let now, ranks;
-          ({ valuer, note, now, ranks } = await yahooKeeperValues(kv, token, profile, key, advice));
-          if (valuer?.value) holds = keeperHolds(input.roster, advice, valuer, { now, ranks });
+          let ranks;
+          ({ valuer, note, ranks } = await yahooKeeperValues(kv, token, profile, key, advice));
+          if (valuer?.value) ({ holds, releases } = keeperHolds(input.roster, advice, valuer, { ranks, stance: await kv.get(stanceKey(profile.id), { type: "json" }), available: input.available }));
         }
       }
     } catch (e) {
       failed = e;
     }
   }
-  const report = analyze({ ...input, keeperHolds: holds });
+  const report = analyze({ ...input, keeperHolds: holds, holdReleases: releases });
   if (advice) {
     try {
       labelWaiverReport(report, input, advice, valuer);
       const said = [
         note || (valuer?.from && `Keeper value is from ${valuer.from.source} (${valuer.from.date}).`),
-        holds.length && `Not suggested as drops, for what they're worth this season and for keeping: ${holds.join(", ")}.`
+        holds.length && `Held from drops (a better pickup can release some): ${holds.join(", ")}.`
       ].filter(Boolean);
       if (said.length) report.keeper = { ...report.keeper, notes: [...(report.keeper.notes || []), ...said] };
     } catch (e) {
@@ -2018,8 +2019,8 @@ async function refreshYahooRosterStats(env, kv, originUrl, profile, snapshot, se
 __name(refreshYahooRosterStats, "refreshYahooRosterStats");
 // Who on the synced roster is worth keeping, in a Yahoo keeper league, and why
 // nobody could be judged when that is so: the drop list is then as it was.
-async function snapshotKeeperHolds(env, kv, profile, roster) {
-  const none = (note) => ({ holds: [], note });
+async function snapshotKeeperHolds(env, kv, profile, roster, available) {
+  const none = (note) => ({ holds: [], releases: {}, note });
   if (!env || !roster?.length || !isKeeperLeague(profile) || !(profile.yahooLeagueKey || profile.yahooLeagueId || profile.platform === "yahoo")) return none(null);
   try {
     const originUrl = new URL(env.PUBLIC_ORIGIN || "https://aeo-draft-lab.hkeseyan.workers.dev");
@@ -2027,12 +2028,13 @@ async function snapshotKeeperHolds(env, kv, profile, roster) {
     if (!token) return none("Yahoo is not connected, so keeper value was not checked.");
     const key = await resolveYahooLeagueKey(token, profile);
     const advice = await yahooKeeperAdvice(token, kv, profile, key);
-    const { valuer, note, now, ranks } = await yahooKeeperValues(kv, token, profile, key, advice);
+    const { valuer, note, ranks } = await yahooKeeperValues(kv, token, profile, key, advice);
     if (!valuer?.value) return none(`Keeper value was not checked. ${[note, ...(advice.summary.notes || [])].filter(Boolean).join(" ")}`.trim());
     const explain = [];
-    const holds = keeperHolds(roster, advice, valuer, { now, ranks, explain });
+    const stance = await kv.get(stanceKey(profile.id), { type: "json" }) || "contending";
+    const { holds, releases } = keeperHolds(roster, advice, valuer, { ranks, stance, available, explain });
     const priced = roster.some((p) => advice.player({ key: p.player_key || p.provider_player_id, pos: p.pos }));
-    return { holds, explain, note: priced ? null : `Keeper value was not checked. ${(advice.summary.notes || []).join(" ")}`.trim() };
+    return { holds, releases, explain, stance, note: priced ? null : `Keeper value was not checked. ${(advice.summary.notes || []).join(" ")}`.trim() };
   } catch (e) {
     return none(`Keeper value was not checked (${e.message}).`);
   }
@@ -2062,7 +2064,7 @@ async function computeWaiverOpportunitiesForLeague(kv, targetId, { limit = 15, n
   const schedulesByTeam = sport === "nba"
     ? (nbaSeasonSnap?.teams || null)
     : (sport === "nhl" ? (nhlSched7d?.teams || nhlSched3d?.teams || null) : null);
-  const keeping = await snapshotKeeperHolds(env, kv, resolvedProfile, snapshot?.roster);
+  const keeping = await snapshotKeeperHolds(env, kv, resolvedProfile, snapshot?.roster, snapshot?.available);
   const report = evaluateWaiverOpportunities({
     leagueId: targetId,
     profile: resolvedProfile,
@@ -2075,13 +2077,14 @@ async function computeWaiverOpportunitiesForLeague(kv, targetId, { limit = 15, n
     opinionsDoc,
     yahooRosterStats,
     keeperHolds: keeping.holds,
+    holdReleases: keeping.releases,
     now,
     limit
   });
   return {
     ...report,
     ...(keeping.note && { keeperNote: keeping.note }),
-    ...(keeping.explain?.length && { holdDetail: keeping.explain }),
+    ...(keeping.explain?.length && { holdDetail: keeping.explain, teamStance: keeping.stance === "out" ? "rebuilding" : "contending" }),
     provenance: {
       readOnly: true,
       source: "kv:inseason_waiver_opportunities",
@@ -5645,6 +5648,16 @@ var worker_default = {
           }
         } else if (request.method !== "GET") return J({ error: "method" }, 405);
         return J(await kv.get(storeKey, { type: "json" }) || { text: "", prices: {} });
+      }
+      if (path === "/api/team-stance") {
+        const denied = requireAdmin();
+        if (denied) return denied;
+        if (request.method === "PUT") {
+          let body;
+          try { body = await request.json(); } catch { return J({ error: "bad json" }, 400); }
+          await kv.put(stanceKey(lg), JSON.stringify(body.stance === "out" ? "out" : "contending"));
+        } else if (request.method !== "GET") return J({ error: "method" }, 405);
+        return J({ stance: await kv.get(stanceKey(lg), { type: "json" }) || "contending" });
       }
       if (path === "/api/ros-ranks") {
         const denied = requireAdmin();

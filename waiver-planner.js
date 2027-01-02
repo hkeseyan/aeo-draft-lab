@@ -130,7 +130,8 @@ export function analyzeScheduleWaivers(input,profile,parseRows,now=new Date()) {
     return {name:p.name,pos:p.pos,team:p.team,rosterSlot:p.rosterSlot,dropClass:p.dropClass,dropNotes:p.dropNotes||'',scheduledDates:p.gameDates,scheduledGames:p.gameDates.length,usableGames:p.unavailable?0:p.unknown?null:usableDates.length,usableDates,contingentDates,contingentGames:contingentDates.length,contingentCredit:Number((contingentDates.length*0.1).toFixed(1)),firstUsableDate:usableDates[0]||null,lastUsableDate:usableDates.at(-1)||null,injuryStatus:p.status||'',reserve:['IR','IR+','IL','IL+','NA'].includes(p.rosterSlot)};
   });
   const held=new Set(input.keeperHolds||[]); // worth keeping next season
-  const droppable=roster.filter(p=>['dead','replaceable','conditional'].includes(p.dropClass)&&!p.unknown&&!held.has(p.name)).sort((a,b)=>base.counts.get(a).length-base.counts.get(b).length||b.rosRank-a.rosRank);
+  const movable=roster.filter(p=>['dead','replaceable','conditional'].includes(p.dropClass)&&!p.unknown).sort((a,b)=>base.counts.get(a).length-base.counts.get(b).length||b.rosRank-a.rosRank);
+  const droppable=movable.filter(p=>!held.has(p.name));
   const drops=droppable.map(p=>({name:p.name,pos:p.pos,dropClass:p.dropClass,scheduledGames:p.gameDates.length,usableGames:base.counts.get(p).length,usableDates:base.counts.get(p),benchedGames:p.dates.length-base.counts.get(p).length,rosRank:p.rosRank}));
   const openSpots=Math.max(0,number(input.openRosterSpots));
   const addsRemaining=input.acquisitionsRemaining===''||input.acquisitionsRemaining==null?null:Math.max(0,number(input.acquisitionsRemaining));
@@ -152,7 +153,8 @@ export function analyzeScheduleWaivers(input,profile,parseRows,now=new Date()) {
     const projected=evaluate([...roster,p],profile,window);
     const potentialDates=projected.counts.get(p);
     let best=null;
-    const paths=openSpots?[null]:droppable.filter(drop=>drop.dropClass!=='conditional'||(p.rosRank<999&&p.rosRank<drop.rosRank));
+    const released=input.holdReleases?.[p.name]||[]; // a better pickup frees a soft hold
+    const paths=openSpots?[null]:movable.filter(d=>!held.has(d.name)||released.includes(d.name)).filter(drop=>drop.dropClass!=='conditional'||(p.rosRank<999&&p.rosRank<drop.rosRank));
     for(const drop of paths){
       // Preserve games from the departing player before the transaction takes effect.
       const outgoing=drop?{...drop,dates:drop.dates.filter(d=>effectiveFrom&&d<effectiveFrom)}:null;

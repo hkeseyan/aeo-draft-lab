@@ -204,6 +204,13 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
 
 ## Entries
 
+- 🔧 2027-01-02 — **Drop rules depend on where the team sits between contending
+  and rebuilding** (the user). Contending: softly keep the 2 best keepers; a
+  third that is only a short rental can be dropped, and even a top-2 keeper can
+  go for a pickup that is better both to keep and right now. Never hold a player
+  just for being one of the best available keepers. Rebuilding: hold any decent
+  or possible keeper, even the 5th best. Byes, short injuries and matchups make
+  the weakest player the natural drop.
 - 🔧 2027-01-02 — **Drop protection must weigh this season, not only keeping**
   (the user, actively contending): core players are never drops whatever their
   keeper cost; a cheap keeper who isn't producing can be. Built; 🔧 until
