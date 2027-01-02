@@ -149,7 +149,35 @@ fewer settings need pulling and unoffered ones (6-pt pass TD) can be covered.
   settings held out of the fit, and which settings still need pulling.
 - Keep fitted numbers and private market snapshots out of this repository.
 
-## Still open
+## Still open (handoff, 2027-01-02)
 
-- Whether SBCFBL gets the `contract` type, and its contract list and rules.
-- How to blend additional dynasty market sources (including KeepTradeCut) alongside FantasyCalc.
+What the app does today is in `SPECS.md` → "Dynasty values".
+
+Waiting on the user:
+
+- Is the contending/rebuilding swing (up to 30%) the right size?
+- SBCFBL: the `contract` type, its contract list, cap, cut cost, whether
+  contracts move in trades, and the rookie and extension rules.
+
+Known weaknesses, raised with the user and not fixed:
+
+- Stats and DynastyProcess ranks are priced on the market's own curve, so the
+  market's top players can only be marked down (Gibbs is the example).
+- The stats model declines running backs 15% a year after 25 over seven seasons,
+  which may be harsh.
+- DynastyProcess assumes 12-team full PPR (its 2020 methodology page), and how it
+  builds superflex values today is not public.
+- The 800 package value was fitted on 39 superflex trades with present-day
+  values; it is untested on 1QB.
+
+To build, in the user's order:
+
+- Cuts view, then rookie drafts. Picks have no stats-based value.
+- How to blend further market sources, including KeepTradeCut. The user believes
+  most leaguemates go by KeepTradeCut and wants Market to reflect that.
+- The modelling task above (also on the Daily OS board).
+
+Upkeep:
+
+- After week 18, rebuild the stats file:
+  `node scripts/build-nfl-production.mjs 2026` (it runs through 16 games).
