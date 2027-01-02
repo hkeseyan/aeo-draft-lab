@@ -468,6 +468,7 @@
         </label>
       </div>
       <div class="cues small muted" id="clockCues"></div>
+      <div class="small muted" id="rivalLeanNote" style="display:none">Rivals follow how this league drafts. Switch it on Teams &amp; Keepers.</div>
     </div>
     <div class="card" id="snakeBoardCard">
       <h2>Draft board <span class="muted small">(dashed = keeper · click a filled cell to rewind there · scrolls for later rounds)</span></h2>
@@ -609,7 +610,7 @@
       <div class="small muted" style="margin-top:6px" id="keeperTally"></div>
       <div class="small muted" id="keeperBasis" style="display:none;margin-top:6px"><label style="cursor:pointer"><input type="checkbox" id="projectKeepers"> Assume likely keepers for teams with none ticked</label> · <span id="keeperBasisNote"></span></div>
       <div class="small muted" id="draftLeanBox" style="display:none;margin-top:6px">
-        <label style="cursor:pointer" id="draftLeanSwitch"><input type="checkbox" id="draftLeanOn"> “Goes” follows how this league drafts</label>
+        <label style="cursor:pointer" id="draftLeanSwitch"><input type="checkbox" id="draftLeanOn"> “Goes” and mock rivals follow how this league drafts</label>
         <button class="btn ghost" id="draftLeanRead">Read past drafts from Yahoo</button>
         <span id="draftLeanStatus"></span>
         <details id="draftLeanDetails" style="margin-top:4px"><summary>What it changes compared with ADP only</summary><div id="draftLeanDiff" style="overflow-x:auto"></div></details>
@@ -5133,8 +5134,19 @@ function needScoreFor(counts,p){
 const RIVAL_W={need:26,tendency:8,lateKDST:90};
 // ADP is the backbone; need, tendency, and a K/DST lateness rule bend it. Shared by
 // the live Draft Room and the Strategy Lab so their results don't diverge.
-function rivalScore(p,counts,owner,round,noise){
-  let s=-marketAdp(p);
+// Where this league would take each player, when its past drafts have been read
+// and the habit is on: his place, among everyone not kept, in the same mix of
+// positions "Goes" uses. Counted from the start of the draft, so it holds through
+// a mock. Need and each owner's tendencies still bend it. null = go by ADP.
+function leaguePlaces(){
+  const lean=LEAGUE.draftType==='auction'?null:activeLean();
+  if(!lean||!globalThis.DraftLean)return null;
+  const free=PLAYERS.filter(p=>!p.keeper).sort((a,b)=>marketAdp(a)-marketAdp(b));
+  return new Map(DraftLean.order(free,lean).map((p,i)=>[p.id,i+1]));
+}
+const placeOf=(p,places)=>(places&&places.get(p.id))||marketAdp(p);
+function rivalScore(p,counts,owner,round,noise,places){
+  let s=-placeOf(p,places);
   s+=RIVAL_W.need*needScoreFor(counts,p);
   if(SPORT.lateRoundPositions.includes(p.pos)&&round<LEAGUE.rounds-2)s-=RIVAL_W.lateKDST;
   const t=TENDENCIES[owner];
@@ -5145,19 +5157,20 @@ function rivalScore(p,counts,owner,round,noise){
 // Best-scoring player from a realistic consideration set (nobody scans all 300).
 // Positions at their depth cap are vetoed outright rather than merely penalized, so
 // even a strong tendency bias can't make a team stockpile a 4th QB.
-function bestRivalChoice(pool,counts,owner,round,noise){
-  const cands=pool.slice(0,40);
+function bestRivalChoice(pool,counts,owner,round,noise,places){
+  // pool arrives in ADP order; the league's habit can reach well past its top 40.
+  const cands=(places?pool.slice().sort((a,b)=>placeOf(a,places)-placeOf(b,places)):pool).slice(0,40);
   const ok=cands.filter(p=>needScoreFor(counts,p)>-1);
   const set=ok.length?ok:cands;
   let best=set[0],bestS=-Infinity;
-  set.forEach(p=>{const s=rivalScore(p,counts,owner,round,noise); if(s>bestS){bestS=s;best=p;}});
+  set.forEach(p=>{const s=rivalScore(p,counts,owner,round,noise,places); if(s>bestS){bestS=s;best=p;}});
   return best;
 }
 function rivalPick(ov,noise){
   const pool=available(); if(!pool.length)return;
   const {round}=slotForOverall(ov);
   const slot=ownerOf(ov);
-  const choice=bestRivalChoice(pool,countsOf(rosterOf(slot)),SLOT_OWNER[slot],round,noise);
+  const choice=bestRivalChoice(pool,countsOf(rosterOf(slot)),SLOT_OWNER[slot],round,noise,leaguePlaces());
   if(choice)makePick(choice.id,ov);
 }
 function advanceOne(){
@@ -6317,6 +6330,7 @@ function renderNhlLivePicks(drawControls=true){
 }
 function renderCues(){
   const box=el('clockCues'); if(!box)return;
+  const note=el('rivalLeanNote'); if(note)note.style.display=activeLean()&&LEAGUE.draftType!=='auction'?'':'none';
   const parts=[];
   // Run detection: what's come off the board since my most recent pick.
   const mineDone=picks.filter(p=>!p.keeper&&ownerOf(p.overall)===mySlot).map(p=>p.overall).sort((a,b)=>a-b);
@@ -6343,7 +6357,9 @@ function renderCues(){
   const up=myUpcomingPicks();
   const target=(up[0]===nextOpenPick(curPick))?up[1]:up[0];
   if(target){
-    const risk=available().filter(p=>marketAdp(p)<target);
+    // Goes by what rivals go by, so the league's habit shows here too.
+    const places=leaguePlaces();
+    const risk=available().filter(p=>placeOf(p,places)<target).sort((a,b)=>placeOf(a,places)-placeOf(b,places));
     if(risk.length){
       const names=risk.slice(0,3).map(p=>`${queued.has(p.name)?'★':''}${p.name}`).join(', ');
       parts.push(`<span><b>${risk.length}</b> likely gone before your #${target}: ${names}${risk.length>3?'…':''}</span>`);
@@ -7063,6 +7079,7 @@ function runLab(){
   const myRounds=[]; for(let r=1;r<=LEAGUE.rounds;r++){const ov=overall(r,mySlot); if(!pickTakenAt(ov))myRounds.push({r,ov});}
   const results=STRATS.map(s=>({name:s.name, plan:s.plan, landed:s.plan.map(()=>({}))}));
   const baseDrafted=new Set(picks.map(p=>p.playerId));
+  const places=leaguePlaces();
   for(let sim=0;sim<nSims;sim++){
     STRATS.forEach((s,si)=>{
       const taken=new Set(baseDrafted);
@@ -7089,7 +7106,7 @@ function runLab(){
           planIdx++;
         } else {
           const c=cnt[slot]=cnt[slot]||blankCounts();
-          const pick=bestRivalChoice(pool,c,SLOT_OWNER[slot],slotForOverall(o).round,noise);
+          const pick=bestRivalChoice(pool,c,SLOT_OWNER[slot],slotForOverall(o).round,noise,places);
           taken.add(pick.id); if(c[pick.pos]!==undefined)c[pick.pos]++;
         }
       }

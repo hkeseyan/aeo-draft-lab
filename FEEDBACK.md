@@ -190,6 +190,7 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
 
 ## Entries
 
+- ✅ 2027-01-02 — **Apply the league's draft habits to mock drafts** (the user). Mock rivals now rank players by where the league takes them; roster need and owner tendencies still decide who takes whom (SPECS.md → "Opponent model").
 - ✅ 2026-12-31 — **Don't hard-code draft habits; calibrate to what is observed** (the user, on the one-RB-one-WR rule):
   - Teams tend to balance RB and WR, often because they keep 1-2 RBs and must start at least 3 WRs.
   - Some still take 2 RBs after keeping 1. Nobody takes 2 RBs with their first 2 picks after keeping 2.
