@@ -439,7 +439,13 @@ player in the keeper table and in that advice, including who is assumed kept.
   capped at 10% either way, net of the suggested drop, and claims are reordered
   by the new bid. A pickup who would not crack your keepers adds nothing. A bid
   or verdict set by hand, and a player with no rank, are left alone.
-- **Drops:** a player worth keeping is never suggested as the drop. That is the
+- **Drops (the user, 2027-01-02: contending, so this season counts too):**
+  never suggested are players ranked, rest of season, inside the league's
+  starting spots (teams × starters). In an auction league in season, so is
+  anyone whose value this season plus half his keeper value reaches that of the
+  last of those, so a cheap keeper doing little now can be dropped. The "out of
+  it" setting is not read here yet. Elsewhere (snake, out of season) the keeper
+  rule also holds: the
   best of the roster up to the keeper limit, saving at least a round (auction:
   $3, so every such player where there is no limit). The report names them. If
   only those could be dropped it suggests no drop, and the cheapest of them still
