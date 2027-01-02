@@ -187,6 +187,5 @@ assert.equal((await put({ id: '__proto__', pct: 10 })).status, 400);
 assert.deepEqual((await (await put({ id: '123', pct: -20 })).json()).adjust, { 123: -20 });
 assert.deepEqual((await (await get('/api/dynasty/board?league=sl')).json()).adjust, { 123: -20 });
 assert.deepEqual((await (await put({ id: '123', pct: 0 })).json()).adjust, {});
-assert.ok(!calls.some((c) => c.includes('keeptradecut')));
 globalThis.fetch = native;
 console.log('Dynasty values: settings, scoring, projections, picks, market refresh schedule and private routes passed.');

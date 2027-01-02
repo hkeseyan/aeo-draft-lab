@@ -8,7 +8,7 @@ export const marketHistoryKey = (date) => `${MARKET_KEY}:${date}`;
 export const MARKET_CREDIT = { source: 'FantasyCalc', url: 'https://fantasycalc.com' };
 
 // FantasyCalc allows one refresh per parameter set every 3 hours, and only
-// GET /values/current. KeepTradeCut bans automated collection: never add it here.
+// GET /values/current.
 export const MARKET_MAX_AGE_MS = 4 * 60 * 60 * 1000;
 export const MARKET_GRID = [1, 2].flatMap((qbs) => [0, 0.5, 1].flatMap((ppr) =>
   ['none', 'te+', 'te++'].map((tep) => ({ qbs, teams: 12, ppr, tep }))));

@@ -53,8 +53,7 @@ value in waiver bids and order. The keeper rules live in
    players worth 72 and 45 (117 raw) score 64.5; five worth 30 (150 raw) score
    about 22.8. **Never checked against real completed trades.** Dynasty values
    used on a keeper or redraft league are only a stand-in, and should say so.
-   *Needs:* a market source whose terms allow it. KeepTradeCut bans automated
-   collection; see `docs/DYNASTY_VALUATION.md`.
+   *Needs:* market values (see `docs/DYNASTY_VALUATION.md`).
 7. **A saved record of each auction's prices.** Keyed by Yahoo league and
    season, a new copy only when Yahoo's answer changes, so keeper costs survive
    Yahoo dropping or changing old data. `main` reads the draft live and caches
