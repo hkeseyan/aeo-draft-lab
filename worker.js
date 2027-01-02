@@ -792,7 +792,7 @@ function analyzeFaab(input, profile = {}) {
     if (p.rosterPct != null) reasons.push(`${p.rosterPct.toFixed(1)}% rostered`);
     if (p.rosterTrend != null) reasons.push(p.trendMetric === "adds" ? `${Math.round(p.rosterTrend)} recent adds` : p.trendMetric === "roster_pct_delta" ? `${p.rosterTrend >= 0 ? "+" : ""}${p.rosterTrend.toFixed(1)} ownership-point trend` : `market trend ${p.rosterTrend}`);
     if (suggestedDropName) reasons.push(`drop candidate: ${suggestedDropName} (${suggestedDropClass})`);
-    if (heldDrop) reasons.push("no drop suggested: everyone droppable is worth keeping");
+    if (heldDrop) reasons.push("no drop suggested: everyone droppable is worth holding");
     else reasons.push("drop path is unresolved; do not infer a cut from lineup displacement");
     if (manager.secondaryDrop) reasons.push(`backup claim: $${backupBid} dropping ${manager.secondaryDrop}`);
     if (historicalMarket.sampleSize) reasons.push(`${historicalMarket.match} history: $${historicalMarket.competitiveBid} competitive / $${historicalMarket.winningBid} winner (${historicalMarket.sampleSize} observation${historicalMarket.sampleSize === 1 ? "" : "s"})`);
@@ -1282,8 +1282,9 @@ async function withKeeperCosts(env, kv, originUrl, profile, input, analyze) {
         const key = input.dataSourceStatus?.yahoo?.yahooLeagueKey || await resolveYahooLeagueKey(token, profile);
         advice = await yahooKeeperAdvice(token, kv, profile, key);
         if (advice) {
-          ({ valuer, note } = await yahooKeeperValues(kv, token, profile, key, advice));
-          if (valuer?.value) holds = keeperHolds(input.roster, advice, valuer);
+          let now, ranks;
+          ({ valuer, note, now, ranks } = await yahooKeeperValues(kv, token, profile, key, advice));
+          if (valuer?.value) holds = keeperHolds(input.roster, advice, valuer, { now, ranks });
         }
       }
     } catch (e) {
@@ -1296,7 +1297,7 @@ async function withKeeperCosts(env, kv, originUrl, profile, input, analyze) {
       labelWaiverReport(report, input, advice, valuer);
       const said = [
         note || (valuer?.from && `Keeper value is from ${valuer.from.source} (${valuer.from.date}).`),
-        holds.length && `Not suggested as drops, because they are worth keeping: ${holds.join(", ")}.`
+        holds.length && `Not suggested as drops, for what they're worth this season and for keeping: ${holds.join(", ")}.`
       ].filter(Boolean);
       if (said.length) report.keeper = { ...report.keeper, notes: [...(report.keeper.notes || []), ...said] };
     } catch (e) {
@@ -1311,7 +1312,7 @@ async function yahooKeeperValues(kv, token, profile, key, advice) {
   try {
     const ranks = await rosRanks(kv, profile, hashtagRosKey("ros"));
     const valuer = await keeperValuer({ kv, profile, advice, ranks, teamRosters: () => yahooTeamRosters(token, key, profile.sport || "nfl") });
-    return { valuer, note: valuer.why, now: thisSeason({ profile, advice, ranks }) };
+    return { valuer, ranks, note: valuer.why, now: thisSeason({ profile, advice, ranks }) };
   } catch (e) {
     return { note: `Next-season values could not be worked out (${e.message}).` };
   }
@@ -2026,9 +2027,9 @@ async function snapshotKeeperHolds(env, kv, profile, roster) {
     if (!token) return none("Yahoo is not connected, so keeper value was not checked.");
     const key = await resolveYahooLeagueKey(token, profile);
     const advice = await yahooKeeperAdvice(token, kv, profile, key);
-    const { valuer, note } = await yahooKeeperValues(kv, token, profile, key, advice);
+    const { valuer, note, now, ranks } = await yahooKeeperValues(kv, token, profile, key, advice);
     if (!valuer?.value) return none(`Keeper value was not checked. ${[note, ...(advice.summary.notes || [])].filter(Boolean).join(" ")}`.trim());
-    const holds = keeperHolds(roster, advice, valuer);
+    const holds = keeperHolds(roster, advice, valuer, { now, ranks });
     const priced = roster.some((p) => advice.player({ key: p.player_key || p.provider_player_id, pos: p.pos }));
     return { holds, note: priced ? null : `Keeper value was not checked. ${(advice.summary.notes || []).join(" ")}`.trim() };
   } catch (e) {

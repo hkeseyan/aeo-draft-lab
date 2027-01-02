@@ -124,10 +124,10 @@ try {
   const spare = (id, name) => ({ name, pos: 'TE', provider_player_id: '461.p.' + id, drop_class: 'replaceable' });
   const protectedOne = await claim([spare(4, 'Player 4'), spare(9, 'Player 9')]);
   assert.equal(protectedOne.recommendations[0].suggestedDrop, 'Player 9');
-  assert.match(protectedOne.keeper.notes.join(' '), /worth keeping: Player 4\./);
+  assert.match(protectedOne.keeper.notes.join(' '), /for keeping: Player 4\./);
   const onlyKeeper = await claim([spare(4, 'Player 4')]);
   assert.deepEqual([onlyKeeper.recommendations[0].suggestedDrop, onlyKeeper.recommendations[0].heldDrop], [null, 'Player 4']);
-  assert.match(onlyKeeper.recommendations[0].reasons.join(' '), /worth keeping/);
+  assert.match(onlyKeeper.recommendations[0].reasons.join(' '), /worth holding/);
   // Holds stop at the keeper limit, best first, and need a real saving.
   const saving = { A: 5, B: 9, C: 2, D: 0 };
   const held = (profile) => keeperHolds(Object.keys(saving).map((name) => ({ name, player_key: '1.p.' + name.charCodeAt(0) })),
@@ -135,6 +135,14 @@ try {
   assert.deepEqual(held({ keeperCostType: 'round', maxKeepers: 2 }), ['B', 'A']);
   assert.deepEqual(held({ keeperCostType: 'round' }), ['B', 'A', 'C']);
   assert.deepEqual(held({ keeperCostType: 'dollar' }), ['B', 'A']);
+
+  // Contending, in season: the core is never a drop, even at a losing keeper
+  // price; a cheap keeper doing little now can be.
+  const now = { Star: 40, Stash: 0, Gem: 0, Solid: 8 }, keep = { Star: -20, Stash: 6, Gem: 30, Solid: 6 };
+  const inSeason = keeperHolds(Object.keys(now).map((name, i) => ({ name, player_key: '1.p.' + (i + 1) })),
+    { profile: { keeperCostType: 'dollar', teams: 1, starters: { G: 2 }, rounds: 3, playersCsv: 'name,custom_value\nA,50\nB,11\nC,2' }, player: () => ({ canKeep: true }) },
+    { value: (name) => keep[name] }, { now: (name) => now[name], ranks: { names: ['Star', 'Other'] } });
+  assert.deepEqual(inSeason, ['Star', 'Gem', 'Solid']);
 
   // Next season's value from rest-of-season ranks: rounds saved in a snake
   // league, with other teams' likely keepers off the board.

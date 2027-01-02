@@ -204,6 +204,10 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
 
 ## Entries
 
+- 🔧 2027-01-02 — **Drop protection must weigh this season, not only keeping**
+  (the user, actively contending): core players are never drops whatever their
+  keeper cost; a cheap keeper who isn't producing can be. Built; 🔧 until
+  checked on the real Game of Zones roster.
 - ✅ 2027-01-02 — **Apply the league's draft habits to mock drafts** (the user). Mock rivals now rank players by where the league takes them; roster need and owner tendencies still decide who takes whom (SPECS.md → "Opponent model").
 - ✅ 2026-12-31 — **Don't hard-code draft habits; calibrate to what is observed** (the user, on the one-RB-one-WR rule):
   - Teams tend to balance RB and WR, often because they keep 1-2 RBs and must start at least 3 WRs.

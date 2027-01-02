@@ -278,17 +278,36 @@ export async function keeperValuer({ kv, profile, advice, ranks, teamRosters, no
 
 // A player saving this much is worth keeping, where there is no keeper limit.
 const HOLD_FLOOR = { dollar: 3, round: 1 };
-// The players on my roster worth keeping, so waiver advice never offers them as
-// the drop: the best of them up to the league's keeper limit.
-export function keeperHolds(roster, advice, valuer) {
-  const floor = HOLD_FLOOR[advice.profile.keeperCostType === 'dollar' ? 'dollar' : 'round'];
-  const worth = (roster || []).flatMap((p) => {
+// The players on my roster that waiver advice never offers as the drop, taking
+// me to be contending:
+// - this season's core: ranked, rest of season, inside the league's starting spots;
+// - in an auction league in season, anyone whose value this season plus half his
+//   keeper value reaches that of the last core player. A cheap keeper who does
+//   little now can still be dropped;
+// - otherwise, the best players to keep, up to the league's keeper limit.
+export function keeperHolds(roster, advice, valuer, { now, ranks } = {}) {
+  const profile = advice.profile, dollar = profile.keeperCostType === 'dollar';
+  const teams = Number(profile.teams) || 12;
+  const starters = Object.values(profile.starters || {}).reduce((a, n) => a + (Number(n) || 0), 0) || 9;
+  const place = new Map((ranks?.names || []).map((n, i) => [Rules.nameKey(n), i]));
+  const core = (p) => place.get(Rules.nameKey(p.name)) < teams * starters;
+  const keeping = (p) => {
     const key = p.provider_player_id || p.player_key;
     const keeper = playerId(key) && advice.player({ key, pos: p.pos });
-    const value = keeper?.canKeep ? valuer.value(p.name, keeper, p.pos) : null;
-    return value >= floor ? [{ name: p.name, value }] : [];
-  }).sort((a, b) => b.value - a.value);
-  return worth.slice(0, advice.profile.maxKeepers || worth.length).map((p) => p.name);
+    return keeper?.canKeep ? valuer.value(p.name, keeper, p.pos) : null;
+  };
+  const players = roster || [];
+  const curve = now && auctionCurve(profile, advice.basis, teams * (Number(profile.rounds || profile.rosterSize) || 16));
+  if (curve) {
+    const line = Math.max(1, (curve[teams * starters - 1] ?? 0) - (Number(profile.minBid) || 1));
+    const w = Rules.TRADE_WEIGHTS.contending;
+    return players.filter((p) => core(p) || w.now * (now(p.name, p.pos) || 0) + w.keep * Math.max(0, keeping(p) || 0) >= line).map((p) => p.name);
+  }
+  const floor = HOLD_FLOOR[dollar ? 'dollar' : 'round'];
+  const worth = players.flatMap((p) => { const value = keeping(p); return value >= floor ? [{ name: p.name, value }] : []; })
+    .sort((a, b) => b.value - a.value);
+  const kept = worth.slice(0, profile.maxKeepers || worth.length).map((p) => p.name);
+  return [...new Set([...players.filter(core).map((p) => p.name), ...kept])];
 }
 
 // Moves waiver bids (and, where there are none, the order) by what each pickup
