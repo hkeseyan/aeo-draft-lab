@@ -71,7 +71,7 @@ rules.
 | [FantasyCalc](https://fantasycalc.com/terms-of-usage) | Market values built from real trades. Settings for 1QB or superflex, team count, PPR and TE premium. Includes rookie picks, age and Sleeper IDs (one superflex call returned 421 rows, 24 of them picks). Updates every 3 hours | Free under 1,000 monthly users. Only `GET /values/current` may be called; cache at least 3 hours; visible credit and link on every page showing the values or anything derived from them. **May not be used to make a substitute for their trade calculator.** No scraping |
 | [KeepTradeCut](https://keeptradecut.com/) | Crowd-voted & trade-sourced market values (1QB and superflex, TEP off / TE+ / TE++ / TE+++; 12-team 0.5 PPR baseline) | No official public API or CSV export |
 | [DynastyProcess](https://github.com/dynastyprocess/data) | Weekly `values.csv` with 1QB and 2QB values and age | GPL-3.0. Its values are derived from FantasyPros rankings, so it is not an independent opinion |
-| Sleeper API (already used) | Rosters, ages, league settings, traded picks | Public, no key. See the terms note under "Replicating KeepTradeCut" |
+| Sleeper API (already used) | Rosters, ages, league settings, traded picks | Public, no key |
 
 ### Basketball
 
@@ -118,15 +118,8 @@ three parts:
 | Part | What KeepTradeCut does | What we can do |
 |---|---|---|
 | Crowd | "Keep, trade, cut" votes scored with an adapted Elo | Build the same vote screen. It reflects only who votes, so it tunes Mine rather than measuring the market |
-| Trades | A private formula over millions of real trades | Not on our own. The six leagues hold 230 completed trades (193 players), and collecting other leagues' trades runs into Sleeper's terms. Use FantasyCalc, which is already built from real trades |
+| Trades | A private formula over millions of real trades | Not on our own. The six leagues hold 230 completed trades (193 players), too few to price players. Use FantasyCalc, which is already built from real trades |
 | Package adjustment | Adds value to the side giving up the better player; no formula published | Built: a side's extra pieces count only above 800, fitted on 39 uneven 2026 trades from those leagues |
-
-**Sleeper's terms.** The [API docs](https://docs.sleeper.com/) say the API is
-free for non-commercial use, under 1,000 calls a minute. The
-[terms of use](https://support.sleeper.com/en/articles/5486620-terms-of-use)
-(updated 2026-12-22, section 12) bar automated access to data from the service
-without Sleeper's written consent. Ask Sleeper before collecting trades from
-leagues the user is not in.
 
 **Private storage note.** Keep any external market snapshots or fitted models in private storage (KV), never committed into this public repository or exposed on a public page.
 
