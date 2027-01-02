@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import worker from '../worker.js';
 import {
-  MARKET_GRID, MARKET_KEY, OUTLOOK_LIMIT, availability, blendMine, blendedRate, blendedReplacement, buildDynastyBoard, dueMarketKeys, marketHistoryKey, marketKey,
+  EXPERT_KEY, MARKET_GRID, MARKET_KEY, OUTLOOK_LIMIT, expertName, parseExpertValues, refreshExpert, availability, blendMine, blendedRate, blendedReplacement, buildDynastyBoard, dueMarketKeys, marketHistoryKey, marketKey,
   outlookFactor, ownedPicks, projectYears, refreshMarket, replacementLevels, seasonPoints, settingsFromSleeper, uncountedScoring,
 } from '../dynasty-values.js';
 import { NFL_PRODUCTION } from '../nfl-production.js';
@@ -65,15 +65,35 @@ assert.equal(outlookFactor({ market: 1000, redraft: 0, pos: 'RB', age: 33 }, 're
 assert.equal(outlookFactor({ market: 1000, redraft: null, pos: 'WR', age: 22 }, 'rebuilding'), 1.2);
 assert.equal(outlookFactor({ market: 1000, pos: 'PICK' }, 'contending'), 1 - OUTLOOK_LIMIT);
 
-// Mine starts from the market: stats move it, a player without stats keeps the
-// market value, and production never lifts a player with none above replacement.
+// Mine starts from the market: stats and experts each move it, a missing part
+// leaves its share with the market, and a zero never lifts a player.
 const flat = (n) => ({ contending: n, neutral: n, rebuilding: n });
 const mixed = blendMine({ a: { market: 1000, stats: flat(0) }, b: { market: 500, stats: flat(90) }, c: { market: 100, stats: flat(0) }, d: { market: 800, stats: null }, e: { market: null, stats: flat(50) } });
-assert.equal(mixed.b.mine.neutral, 650);
-assert.equal(mixed.a.mine.neutral, 850);
+assert.equal(mixed.b.mine.neutral, 600);
+assert.equal(mixed.a.mine.neutral, 900);
 assert.equal(mixed.c.mine.neutral, 100);
 assert.equal(mixed.d.mine.neutral, 800);
 assert.equal(mixed.e.mine, null);
+const judged = blendMine({ a: { market: 1000, stats: null, expert: 10 }, b: { market: 500, stats: null, expert: 90 } });
+assert.equal(judged.a.mine.neutral, 900);
+assert.equal(judged.b.mine.neutral, 600);
+
+// The expert file: both formats, picks skipped, a short file rejected, once a day.
+const sheet = (n) => ['"player","pos","team","age","draft_year","ecr_1qb","ecr_2qb","ecr_pos","value_1qb","value_2qb","scrape_date","fp_id"',
+  '"2027 Pick 1.01","PICK",NA,NA,NA,1,1,NA,6158,7831,"2027-01-01",NA',
+  ...Array.from({ length: n }, (_, i) => `"P${i} Jr.","WR","SEA",24.9,2023,1,1,1,${i},${i * 2},"2027-01-01","${i}"`)].join('\n');
+const parsed = parseExpertValues(sheet(300));
+assert.equal(parsed.date, '2027-01-01');
+assert.deepEqual(parsed.values[expertName('P7', 'WR')], [7, 14]);
+assert.equal(Object.keys(parsed.values).length, 300);
+assert.throws(() => parseExpertValues(sheet(10)), /too few/);
+const opinions = {};
+const textOk = async () => ({ ok: true, text: async () => sheet(300) });
+assert.equal(await refreshExpert(opinions, textOk, 1e12), true);
+assert.equal(await refreshExpert(opinions, textOk, 1e12 + 3600000), false);
+await refreshExpert(opinions, async () => ({ ok: false, status: 500 }), 1e12 + 90000000);
+assert.equal(Object.keys(opinions.values).length, 300);
+assert.match(opinions.error, /500/);
 
 // Picks follow Sleeper's trades.
 const rosters = [{ roster_id: 1, owner_id: 'a', players: [] }, { roster_id: 2, owner_id: 'b', players: [] }];
@@ -125,6 +145,7 @@ globalThis.fetch = async (input) => {
   const url = new URL(input);
   calls.push(url.href);
   if (url.hostname === 'api.fantasycalc.com') return ok();
+  if (url.hostname === 'raw.githubusercontent.com') return textOk();
   if (url.hostname === 'api.sleeper.app') {
     const body = url.pathname.endsWith('/rosters') ? [{ roster_id: 1, owner_id: 'a', players: [starId] }]
       : url.pathname.endsWith('/users') ? [{ user_id: 'a', display_name: 'Alpha' }]
@@ -145,6 +166,8 @@ assert.ok(market.every((c) => c.startsWith('https://api.fantasycalc.com/values/c
 assert.equal(new Set(market).size, 18);
 assert.equal(Object.keys((await kv.get(MARKET_KEY, { type: 'json' })).combos).length, 18);
 assert.ok(data.has(marketHistoryKey('2027-01-01')));
+assert.equal(calls.filter((c) => c.includes('dynastyprocess')).length, 1);
+assert.equal(Object.keys((await kv.get(EXPERT_KEY, { type: 'json' })).values).length, 300);
 
 const get = (path, extra = {}) => worker.fetch(new Request(`https://lab.test${path}`), { ...env, ...extra }, {});
 assert.equal((await get('/api/dynasty/board?league=sl', { AUTH_TOKEN: 'fixture' })).status, 401);

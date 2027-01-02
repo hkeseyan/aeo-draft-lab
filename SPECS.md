@@ -756,11 +756,16 @@ Each player has two values, built this way:
   KV `market:dynasty:nfl`, with one dated copy a day. It does not reflect passing
   TD points. Only `GET /values/current` is called. Every page showing it carries
   a FantasyCalc credit link. KeepTradeCut is never pulled.
-- **Mine:** 70% Market, 30% the stats rank priced on Market's own curve, then the
-  user's adjustment (-50% to +50% per player, shared by all leagues, saved in KV
-  `dynasty:adjust` through `PUT /api/dynasty/adjust`). A player with under 6 games
-  is all Market. A player with no points above replacement can be lowered by the
-  stats, never raised.
+- **Mine:** 60% Market, 20% our stats rank, 20% the DynastyProcess rank (both
+  ranks priced on Market's own curve), then outlook, then the user's adjustment
+  (-50% to +50% per player, shared by all leagues, saved in KV `dynasty:adjust`
+  through `PUT /api/dynasty/adjust`). A missing part (under 6 games, not listed)
+  leaves its share with Market. A player with no points above replacement can be
+  lowered by the stats, never raised.
+- **DynastyProcess** `values.csv` (GPL-3.0, from expert rankings) is fetched once
+  a day into KV `market:dynasty:dp`, matched by name and position, superflex or
+  1QB. It has no PPR or TE premium settings, so tight ends skip it in TE-premium
+  leagues. It is never part of Market.
 - **Stats rank:** players are ranked by projected points, from points per game over the last two seasons (latest counts
   double) under the league's scoring, above a replacement halfway between the best
   player no lineup needs and the best unowned ones, over seven seasons of 15

@@ -7,7 +7,7 @@ import { chooseSleeperDraft, needsSleeperPlayerLookup, normalizeSleeperDraft } f
 import { extractSleeperSettingsSummary, nextSleeperIrState, normalizeSleeperRosterSnapshot, normalizeSleeperTransactions } from './sleeper-inseason.js';
 import { normalizeFantraxDraft } from './fantrax-draft.js';
 import { auditFantraxWeeklyLineup, extractFantraxSettingsSummary, fantraxScoringWeekDates, normalizeFantraxRosterSnapshot } from './fantrax-inseason.js';
-import { MARKET_GRID, MARKET_KEY, buildDynastyBoard, dueMarketKeys, marketHistoryKey, marketKey, refreshMarket, settingsFromSleeper } from './dynasty-values.js';
+import { EXPERT_KEY, MARKET_GRID, MARKET_KEY, buildDynastyBoard, dueMarketKeys, marketHistoryKey, marketKey, refreshExpert, refreshMarket, settingsFromSleeper } from './dynasty-values.js';
 import { NFL_PRODUCTION } from './nfl-production.js';
 import { IR_SLOTS, nextIrState } from './ir-alerts.js';
 import { INJURY_LOG_CRON, INJURY_LOG_KEY, INJURY_LOG_SPORTS, isInjuryLogTime, nextInjuryLog } from './injury-log.js';
@@ -2600,11 +2600,18 @@ async function runInjuryLog(env, date) {
 __name(runInjuryLog, "runInjuryLog");
 // Keeps every QB/PPR/TE-premium market combination current, a few per 15-minute
 // tick so one run never makes many requests. One dated copy a day is kept.
+// DynastyProcess, for Mine only: fetched once a day.
+async function loadExpert(kv, now) {
+  const store = await kv.get(EXPERT_KEY, { type: "json" }) || {};
+  if (await refreshExpert(store, fetch, now)) await kv.put(EXPERT_KEY, JSON.stringify(store));
+  return store;
+}
 async function runDynastyMarket(env, date) {
   if (!env.MOCKS) return;
   const kv = env.MOCKS;
   try {
     const now = date.getTime();
+    await loadExpert(kv, now);
     const store = await kv.get(MARKET_KEY, { type: "json" }) || {};
     const due = dueMarketKeys(store, now, 3);
     if (!due.length) return;
@@ -2636,7 +2643,8 @@ async function dynastyBoard(kv, sleeperLeagueId) {
     await kv.put(MARKET_KEY, JSON.stringify(store));
   }
   const adjust = await kv.get(DYNASTY_ADJUST_KEY, { type: "json" }) || {};
-  return buildDynastyBoard({ league, rosters, users, traded, store, production: NFL_PRODUCTION, adjust });
+  const expert = await loadExpert(kv, now);
+  return buildDynastyBoard({ league, rosters, users, traded, store, production: NFL_PRODUCTION, adjust, expert });
 }
 // The user's own percentage adjustment per player, shared by every league.
 const DYNASTY_ADJUST_KEY = "dynasty:adjust";
