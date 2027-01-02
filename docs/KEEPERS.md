@@ -90,7 +90,11 @@ checks in `tests/boot-smoke.mjs`, and `tests/yahoo-keeper-costs.test.mjs`.
    built and removed the same day. Over 200 mocks on the built-in rosters the
    mock rivals already behave as described: teams keeping 1 RB took 2 RBs with
    their first two picks 17% of the time, teams keeping 2+ did so 2% of the
-   time. Not yet compared with the past drafts' own figures. No one in AEO keeps a kicker or a defence (the
+   time. Since 2027-01-02 mock rivals also rank players by where the league
+   takes them. A nudge to keep each position on the league's pace was tried and
+   dropped: teams keeping 1 RB then took 2 about 40% of the time. With a made-up
+   RB-heavy history, teams keeping no RB take 2 about 70% of the time, which may
+   be more than the user expects. Not yet compared with the real past drafts. No one in AEO keeps a kicker or a defence (the
    user, 2026-12-31): built, on screen and in trade and waiver advice.
    - **Next season's "Goes"** uses the early 2027 estimate for the order within
      each position (the user's choice, 2026-12-31). The estimate rates Sean

@@ -1253,6 +1253,13 @@ ok &= check('no errors in NBA auction',()=>errors.slice(0,3).join(' | '),'');
     v => v.includes('From the 2026 draft') && v.includes('past drafts · this board · ADP only') && /change round|No rostered/.test(v));
   ev('var cb = document.getElementById("draftLeanOn"); cb.checked = false; cb.onchange({target:cb})');
   ok &= check('switching it off goes back to ADP only', () => ev('keeperDraftBoard([])(qbs[0]) === plainBoard(qbs[0])'), true);
+  // Mock rivals rank players by where the league takes them, when that's known.
+  ev('var pool = PLAYERS.filter(p => !p.keeper).sort((a,b) => marketAdp(a) - marketAdp(b)); var pickOne = () => bestRivalChoice(pool, blankCounts(), "nobody", 1, 0, leaguePlaces());');
+  ok &= check('switched off, mock rivals go by ADP', () => ev('[leaguePlaces(), pickOne() === pool[0]].join()'), ',true');
+  ev('localStorage.removeItem("draftLeanOff:aeo-keepers"); var firstQb = pool.find(p => p.pos === "QB");');
+  ok &= check('switched on, they reach for what the league takes early', () => ev('[leaguePlaces().get(firstQb.id), pickOne() === firstQb].join()'), '1,true');
+  ok &= check('need still counts: a team full at the position passes', () => ev('bestRivalChoice(pool, {...blankCounts(), QB:5}, "nobody", 1, 0, leaguePlaces()).pos !== "QB"'), true);
+  ev('localStorage.setItem("draftLeanOff:aeo-keepers","1")');
   ev('LEAGUE.draftLean = {...habit, counts:[{season:"2026", picks:180, keepers:30}]}; renderTeams()');
   ok &= check('the status says what was read', () => w.document.getElementById('draftLeanStatus').textContent, v => v.includes('2026: 180 picks, 30 of them keepers'));
   ok &= check('a dynasty league shows none of the last league\'s "Goes" controls',

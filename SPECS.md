@@ -1142,8 +1142,8 @@ not pushed down when they are not.
 A switch turns it off (remembered in the browser), and **What it changes compared
 with ADP only** shows QB/RB/WR/TE gone by the end of rounds 2, 4, 6, 9 and 12
 (each cell: past drafts · this board · ADP only) and every rostered player who changes
-round. It affects keeper values and assumed rival keepers, not the mock draft's
-rival picks. The line beside the switch says how many picks and keeper picks
+round. It affects keeper values, assumed rival keepers and mock rivals (see
+"Opponent model"). The line beside the switch says how many picks and keeper picks
 were read from each season. Code: `public/draft-lean.js`.
 
 **Next season's "Goes" uses the early 2027 estimate (the user, 2026-12-31).**
@@ -1208,6 +1208,14 @@ score = −ADP                       // ADP is the backbone
       − 90 if K/DST before round 14
       ± noise-slider jitter
 ```
+
+**The league's draft habit (2027-01-02).** When a snake league's past drafts
+have been read and its switch is on ("League draft habit"), "ADP" in the score,
+the top 40 and the "likely gone before your pick" cue are instead the player's
+place in that league's mix of positions, among everyone not kept, counted from
+the start of the draft. Need and owner tendencies still apply, so nothing is
+forced: a team keeping two running backs rarely takes two more early. The Draft
+Room says when this is on.
 
 **`needScore`** answers "how badly does this team need another of this
 position?" — `1` while a starting slot is unfilled, `0.6` if it can still fill
