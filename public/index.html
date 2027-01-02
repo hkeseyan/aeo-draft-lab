@@ -334,7 +334,7 @@
       <div class="row" style="margin-bottom:10px">
         <button class="btn" id="yahooTradeRefresh">Refresh pending offers</button>
         <button class="btn ghost" id="yahooTradeCopy" disabled>Copy JSON for analysis</button>
-        <label class="small">My season <select id="tradeStance"><option value="contending">contending</option><option value="out">out of it</option></select></label>
+        <label class="small">My season <select id="tradeStance"><option value="contending">contending</option><option value="out">rebuilding</option></select></label>
         <span class="small muted" id="yahooTradeStatus">Select a connected Yahoo league.</span>
       </div>
       <div id="yahooTradeList" class="small"></div>
@@ -8285,6 +8285,11 @@ async function loadYahooPendingTrades(){
   const selected=CURRENT_LEAGUE_ID,profile=LEAGUES[selected]||{};
   YAHOO_PENDING_TRADES=null;copy.disabled=true;list.textContent='';
   el('tradeStance').value=tradeStance();
+  // The server's copy is the one waiver drop advice reads, so it leads.
+  if(ME.admin){try{
+    const r=await fetch('/api/team-stance?league='+encodeURIComponent(selected));
+    if(r.ok&&selected===CURRENT_LEAGUE_ID){localStorage.setItem('aeoTradeStance:'+selected,(await r.json()).stance);el('tradeStance').value=tradeStance();}
+  }catch(e){}}
   if(!ME.admin){refresh.disabled=true;status.textContent='Private trade offers are available only to the Draft Lab admin.';return;}
   if(profile.platform!=='yahoo'&&!profile.yahooLeagueId&&!profile.yahooLeagueKey){
     refresh.disabled=true;status.textContent='This league profile has no Yahoo connection.';return;
@@ -9182,7 +9187,12 @@ document.querySelectorAll('#workspaceNav [data-area]').forEach(b=>b.onclick=()=>
 el('openPlayerRanker').onclick=()=>{if(SPORT.id!=='nfl')switchSport('nfl');showAppPage('ranker');};
 el('faabYahooRun').onclick=()=>runFaab(true);
 el('yahooTradeRefresh').onclick=loadYahooPendingTrades;
-el('tradeStance').onchange=()=>{localStorage.setItem('aeoTradeStance:'+CURRENT_LEAGUE_ID,el('tradeStance').value);loadYahooPendingTrades();};
+el('tradeStance').onchange=async()=>{
+  const stance=el('tradeStance').value;
+  localStorage.setItem('aeoTradeStance:'+CURRENT_LEAGUE_ID,stance);
+  try{await fetch('/api/team-stance?league='+encodeURIComponent(CURRENT_LEAGUE_ID),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({stance})});}catch(e){}
+  loadYahooPendingTrades();
+};
 el('yahooTradeCopy').onclick=copyYahooPendingTrades;
 el('faabManualRun').onclick=()=>runFaab(false);
 el('faabSave').onclick=()=>saveFaabState().catch(e=>el('faabStatus').textContent='⚠ '+e.message);

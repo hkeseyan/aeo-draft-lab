@@ -431,7 +431,7 @@ player in the keeper table and in that advice, including who is assumed kept.
   draft is under way and ROS ranks are pasted, each traded player is worth the
   auction price of his rank, above the minimum, times the share of 17 weeks
   left. The verdict then reads overall: this season in full plus keeping at
-  half; with **My season: out of it** (kept in the browser, per league) this
+  half; with **My season: rebuilding** (saved per league) this
   season counts a quarter. These weights are starting choices, not fitted.
   Snake verdicts cover keeping only.
 - **FAAB bids (first pass, not fitted to data):** the suggested bid moves by 1%
@@ -439,17 +439,13 @@ player in the keeper table and in that advice, including who is assumed kept.
   capped at 10% either way, net of the suggested drop, and claims are reordered
   by the new bid. A pickup who would not crack your keepers adds nothing. A bid
   or verdict set by hand, and a player with no rank, are left alone.
-- **Drops (the user, 2027-01-02: contending, so this season counts too):**
-  never suggested are players ranked, rest of season, inside the league's
-  starting spots (teams × starters). In an auction league in season, so is
-  anyone whose value this season plus half his keeper value reaches that of the
-  last of those, so a cheap keeper doing little now can be dropped. The "out of
-  it" setting is not read here yet. Elsewhere (snake, out of season) the keeper
-  rule also holds: the
-  best of the roster up to the keeper limit, saving at least a round (auction:
-  $3, so every such player where there is no limit). The report names them. If
-  only those could be dropped it suggests no drop, and the cheapest of them still
-  counts against the pickup. A drop set by hand is left alone. This covers Waiver
+- **Drops (the user, 2027-01-02):** rest-of-season core (ranked inside 80% of
+  the league's starting spots) is never suggested. **Contending:** the two best
+  keepers and the remaining starting-spot ranks are held softly, released by a
+  pickup that is better both to keep and on rest-of-season rank; further keepers
+  are not held. **Rebuilding:** every keeper at least breaking even is held. The
+  lean is **My season** on Pending trade offers, saved per league. A drop set by
+  hand is left alone. The report names who is held. This covers Waiver
   Lab reports, the scheduled ones included, and the assistant's waiver
   opportunities tool.
 - **Basketball waiver reports** have no suggested bid, so keeper value only
