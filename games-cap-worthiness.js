@@ -863,6 +863,28 @@ export function evaluateRotoRosterWorthiness({
     if (matchedNk && !evaluationsByName[matchedNk]) evaluationsByName[matchedNk] = ev;
   }
 
+  // A score line alone can bench so many that the cap goes unused. The remaining
+  // games are a budget: the best players, in order, start until it is spent.
+  if (capPressure === 'tight') {
+    const playable = new Map(activeMatched.map((p) => [normPlayerKey(p.name), Number(p.games) || 0]));
+    let used = 0;
+    for (const ev of evaluations.filter((e) => e.score != null).sort((a, b) => b.score - a.score)) {
+      const games = playable.get(normPlayerKey(ev.name));
+      if (!games) continue;
+      if (used >= capCapacity) break;
+      // A player who clearly hurts the contested categories isn't worth a start
+      // just to use one up.
+      const hurts = (Number(ev.categoryFitZ) || 0) / Math.sqrt(totalContestedWeight || 1) <= -0.5;
+      // Nor is a slumping player who isn't one of the core starters.
+      if (hurts || (ev.slumpSignal.isSlumping && !(ev.stashSignal.score > 0))) continue;
+      used += games;
+      if (ev.verdict === 'SKIP_CAP_PRESERVE') {
+        ev.verdict = 'START_WORTHY';
+        ev.reasons = ['needed to use the games left under the cap', ...ev.reasons.slice(1)];
+      }
+    }
+  }
+
   return {
     leagueId,
     sport,

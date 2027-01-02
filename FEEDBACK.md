@@ -204,6 +204,11 @@ Status legend: 🆕 new · 🔧 in progress · ✅ done (see SPECS.md) · ⛔ wo
 
 ## Entries
 
+- 🔧 2027-01-02 — **Tell me who to bench** (the user): learning from my benchings
+  is secondary; the assistant should work out who should start. The start check
+  was benching so many that the games cap went unused; it now fills the remaining
+  games with the best players, still sitting anyone who clearly hurts the
+  contested categories or is a non-core player in a slump. 🔧 until checked.
 - ✅ 2027-01-02 — **Relative drop ranking checked on Game of Zones** (the user):
   the five it offers are agreed; Herro is borderline and Sharpe an unlikely but
   fair candidate. All five are players the user chooses not to start day to day,

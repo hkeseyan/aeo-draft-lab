@@ -1774,5 +1774,8 @@ coverage contract from `docs/IN_SEASON_OPERATIONS_ROADMAP.md` (`VERIFIED_SAFE`,
     deduplicated Pacific `(date, slot)` sends and `brief:YYYY-MM-DD:night` persistence,
     configurable directly from **Safety & Coverage** alongside sport/status/archive
     filters, 1-click **Re-check flagged**, and collapsible **Weekly starter games**.
+    Under a tight cap the best-scored players start until the remaining games
+    are used, whatever the score line says; a clear category hurt or a non-core
+    slump still sits.
 
 
