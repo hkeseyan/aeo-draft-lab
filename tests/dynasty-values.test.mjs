@@ -130,6 +130,25 @@ assert.equal(board.teams[0].picks.find((p) => p.name === '2027 1st').market, 300
 assert.deepEqual(board.teams[0].picks.find((p) => p.name === '2027 1st').mine, { contending: 2100, neutral: 3000, rebuilding: 3900 });
 assert.equal(board.unmatched, 1);
 
+// Taxi squad metadata and player IDs pass through buildDynastyBoard cleanly.
+const taxiLeague = {
+  ...league,
+  settings: { ...league.settings, taxi_slots: 4, taxi_years: 2, taxi_deadline: 4, taxi_allow_vets: 1 },
+};
+const taxiBoard = buildDynastyBoard({
+  league: taxiLeague,
+  users: [{ user_id: 'a', display_name: 'Alpha' }],
+  traded: [],
+  rosters: [{ roster_id: 1, owner_id: 'a', players: [starId, 'x0'], taxi: ['x0', 'unmatched_id'] }],
+  store,
+  production: NFL_PRODUCTION,
+});
+assert.equal(taxiBoard.league.taxiSlots, 4);
+assert.equal(taxiBoard.league.taxiYears, 2);
+assert.equal(taxiBoard.league.taxiDeadline, 4);
+assert.equal(taxiBoard.league.taxiAllowVets, 1);
+assert.deepEqual(taxiBoard.teams[0].taxi, ['x0']);
+
 // Worker: the schedule pulls a few combinations per tick from GET values/current
 // only, and the routes are private.
 const data = new Map([['league:sl', JSON.stringify({ id: 'sl', name: 'Sleeper League', sport: 'nfl', sleeperLeagueId: '123' })]]);

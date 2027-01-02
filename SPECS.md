@@ -1750,8 +1750,20 @@ coverage contract from `docs/IN_SEASON_OPERATIONS_ROADMAP.md` (`VERIFIED_SAFE`,
     and Best Ball leagues. Honestly remains `PARTIAL` when clean while Fantrax
     transactions/FA pool remain unscanned.
   - `sleeper-inseason.js` evaluates Sleeper IR slots against each league's exact
-    `reserve_allow_*` flags and escalates ineligible players to `ACTION_REQUIRED`
-    (`sleeper_stuck_ir_blocks_lineup`) because Sleeper blocks lineup changes/adds.
+    `reserve_allow_*` flags, escalates ineligible players to `ACTION_REQUIRED`
+    (`sleeper_stuck_ir_blocks_lineup`) because Sleeper blocks lineup changes/adds,
+    tracks `taxiRules` (`taxi_slots`, `taxi_years`, `taxi_deadline`, `taxi_allow_vets`),
+    exposes `taxiSquad` / `taxiSlots` on coverage entries and `team.taxi` /
+    `league.taxi*` on Dynasty boards (with dedicated **Taxi Squad** UI sections
+    in both Web and iOS), and cross-checks NFL starters/IR against 20-minute
+    KV-cached ESPN NFL injuries (`espn:injuries:nfl`) whenever `sleeper:players:cache`
+    is ≥ 2h old to trigger a bounded single refresh of `/v1/players/nfl` on
+    status mismatches. `diffLeagueSettings()` skips `ilEligibility` / `taxiRules`
+    keys when absent on a pre-schema baseline snapshot.
+  - `fantrax-inseason.js` also computes the exact Mon–Sun `weeklySchedule`
+    (this week on Monday PT, next week Tue–Sun PT) grouped by position across
+    both starters and bench, rendered in both Web Safety & Coverage and iOS
+    **League Detail**.
   - `daily-briefing.js` supports `cadence: "morning" | "morning_and_night"` with
     deduplicated Pacific `(date, slot)` sends and `brief:YYYY-MM-DD:night` persistence,
     configurable directly from **Safety & Coverage** alongside sport/status/archive

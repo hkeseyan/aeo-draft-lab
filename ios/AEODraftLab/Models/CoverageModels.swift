@@ -193,6 +193,9 @@ struct CoverageLeagueEntry: Codable, Sendable, Identifiable, Hashable {
     let advisories: [CoverageAdvisory]
     let uncertainty: [String]
     let weeklyGames: [WeeklyStarterGame]
+    let weeklySchedule: WeeklyScheduleSummary?
+    let taxiSquad: [TaxiSquadPlayer]
+    let taxiSlots: Int
     let checkedAt: Double?
 
     init(
@@ -217,6 +220,9 @@ struct CoverageLeagueEntry: Codable, Sendable, Identifiable, Hashable {
         advisories: [CoverageAdvisory] = [],
         uncertainty: [String] = [],
         weeklyGames: [WeeklyStarterGame] = [],
+        weeklySchedule: WeeklyScheduleSummary? = nil,
+        taxiSquad: [TaxiSquadPlayer] = [],
+        taxiSlots: Int = 0,
         checkedAt: Double? = nil
     ) {
         self.leagueId = leagueId
@@ -240,6 +246,9 @@ struct CoverageLeagueEntry: Codable, Sendable, Identifiable, Hashable {
         self.advisories = advisories
         self.uncertainty = uncertainty
         self.weeklyGames = weeklyGames
+        self.weeklySchedule = weeklySchedule
+        self.taxiSquad = taxiSquad
+        self.taxiSlots = taxiSlots
         self.checkedAt = checkedAt
     }
 
@@ -266,7 +275,16 @@ struct CoverageLeagueEntry: Codable, Sendable, Identifiable, Hashable {
         advisories = try c.decodeIfPresent([CoverageAdvisory].self, forKey: .advisories) ?? []
         uncertainty = try c.decodeIfPresent([String].self, forKey: .uncertainty) ?? []
         weeklyGames = try c.decodeIfPresent([WeeklyStarterGame].self, forKey: .weeklyGames) ?? []
+        weeklySchedule = try c.decodeIfPresent(WeeklyScheduleSummary.self, forKey: .weeklySchedule)
+        taxiSquad = try c.decodeIfPresent([TaxiSquadPlayer].self, forKey: .taxiSquad) ?? []
+        taxiSlots = try c.decodeIfPresent(Int.self, forKey: .taxiSlots) ?? 0
         checkedAt = try c.decodeIfPresent(Double.self, forKey: .checkedAt)
+    }
+
+    var resolvedTaxiSlots: Int {
+        if taxiSlots > 0 { return taxiSlots }
+        if let raw = settings?.taxiRules["taxi_slots"], let n = Int(raw), n > 0 { return n }
+        return 0
     }
 
     var isRoto: Bool {
@@ -371,6 +389,7 @@ struct IRStatusSummary: Codable, Sendable, Hashable {
 struct CoverageSettingsSummary: Codable, Sendable, Hashable {
     let checkedAt: Double?
     let ilSlots: [ILSlot]
+    let taxiRules: [String: String]
     let manualIlEligibleStatuses: String?
     let manualIlNote: String?
     let rules: [String: JSONValue]
@@ -385,6 +404,7 @@ struct CoverageSettingsSummary: Codable, Sendable, Hashable {
     init(
         checkedAt: Double? = nil,
         ilSlots: [ILSlot] = [],
+        taxiRules: [String: String] = [:],
         manualIlEligibleStatuses: String? = nil,
         manualIlNote: String? = nil,
         rules: [String: JSONValue] = [:],
@@ -393,6 +413,7 @@ struct CoverageSettingsSummary: Codable, Sendable, Hashable {
     ) {
         self.checkedAt = checkedAt
         self.ilSlots = ilSlots
+        self.taxiRules = taxiRules
         self.manualIlEligibleStatuses = manualIlEligibleStatuses
         self.manualIlNote = manualIlNote
         self.rules = rules
@@ -404,11 +425,26 @@ struct CoverageSettingsSummary: Codable, Sendable, Hashable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         checkedAt = try c.decodeIfPresent(Double.self, forKey: .checkedAt)
         ilSlots = try c.decodeIfPresent([ILSlot].self, forKey: .ilSlots) ?? []
+        taxiRules = try c.decodeIfPresent([String: String].self, forKey: .taxiRules) ?? [:]
         manualIlEligibleStatuses = try c.decodeIfPresent(String.self, forKey: .manualIlEligibleStatuses)
         manualIlNote = try c.decodeIfPresent(String.self, forKey: .manualIlNote)
         rules = try c.decodeIfPresent([String: JSONValue].self, forKey: .rules) ?? [:]
         unacknowledgedChangeCount = try c.decodeIfPresent(Int.self, forKey: .unacknowledgedChangeCount) ?? 0
         recentChanges = try c.decodeIfPresent([SettingChangeRecord].self, forKey: .recentChanges) ?? []
+    }
+
+    var taxiRulesMeta: [String] {
+        var parts: [String] = []
+        if let yrs = taxiRules["taxi_years"], !yrs.isEmpty, yrs != "0" {
+            parts.append("up to \(yrs) yr\(yrs == "1" ? "" : "s")")
+        }
+        if let deadline = taxiRules["taxi_deadline"], !deadline.isEmpty, deadline != "0" {
+            parts.append("locks Wk \(deadline)")
+        }
+        if taxiRules["taxi_allow_vets"] == "1" {
+            parts.append("vets allowed")
+        }
+        return parts
     }
 }
 
@@ -574,16 +610,28 @@ struct CoverageAdvisory: Codable, Sendable, Hashable, Identifiable {
 }
 
 struct WeeklyStarterGame: Codable, Sendable, Hashable, Identifiable {
-    var id: String { "\(slot)|\(name)|\(team)" }
+    var id: String { "\(slot)|\(posGroup ?? "")|\(name)|\(team)" }
     let name: String
     let slot: String
+    let posGroup: String?
+    let isStarter: Bool?
     let team: String
     let status: String?
     let gamesInWindow: Int?
 
-    init(name: String, slot: String, team: String = "", status: String? = nil, gamesInWindow: Int? = nil) {
+    init(
+        name: String,
+        slot: String,
+        posGroup: String? = nil,
+        isStarter: Bool? = nil,
+        team: String = "",
+        status: String? = nil,
+        gamesInWindow: Int? = nil
+    ) {
         self.name = name
         self.slot = slot
+        self.posGroup = posGroup
+        self.isStarter = isStarter
         self.team = team
         self.status = status
         self.gamesInWindow = gamesInWindow
@@ -593,9 +641,69 @@ struct WeeklyStarterGame: Codable, Sendable, Hashable, Identifiable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
         slot = try c.decodeIfPresent(String.self, forKey: .slot) ?? ""
+        posGroup = try c.decodeIfPresent(String.self, forKey: .posGroup)
+        isStarter = try c.decodeIfPresent(Bool.self, forKey: .isStarter)
         team = try c.decodeIfPresent(String.self, forKey: .team) ?? ""
         status = try c.decodeIfPresent(String.self, forKey: .status)
         gamesInWindow = try c.decodeIfPresent(Int.self, forKey: .gamesInWindow)
+    }
+}
+
+struct WeeklyScheduleSummary: Codable, Sendable, Hashable {
+    let label: String
+    let start: String
+    let end: String
+    let players: [WeeklyStarterGame]
+
+    init(label: String = "", start: String = "", end: String = "", players: [WeeklyStarterGame] = []) {
+        self.label = label
+        self.start = start
+        self.end = end
+        self.players = players
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
+        start = try c.decodeIfPresent(String.self, forKey: .start) ?? ""
+        end = try c.decodeIfPresent(String.self, forKey: .end) ?? ""
+        players = try c.decodeIfPresent([WeeklyStarterGame].self, forKey: .players) ?? []
+    }
+}
+
+struct TaxiSquadPlayer: Codable, Sendable, Hashable, Identifiable {
+    var id: String { playerKey }
+    let playerKey: String
+    let name: String
+    let pos: String
+    let team: String
+    let status: String?
+    let yearsExp: Int?
+
+    init(
+        playerKey: String,
+        name: String,
+        pos: String = "",
+        team: String = "",
+        status: String? = nil,
+        yearsExp: Int? = nil
+    ) {
+        self.playerKey = playerKey
+        self.name = name
+        self.pos = pos
+        self.team = team
+        self.status = status
+        self.yearsExp = yearsExp
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        playerKey = try c.decodeIfPresent(String.self, forKey: .playerKey) ?? name
+        pos = try c.decodeIfPresent(String.self, forKey: .pos) ?? ""
+        team = try c.decodeIfPresent(String.self, forKey: .team) ?? ""
+        status = try c.decodeIfPresent(String.self, forKey: .status)
+        yearsExp = try c.decodeIfPresent(Int.self, forKey: .yearsExp)
     }
 }
 

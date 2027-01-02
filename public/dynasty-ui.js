@@ -122,10 +122,40 @@
       low: (r) => -(gap(r.id, me) ?? 1e9),
     }[sort];
     rows.sort((a, b) => by(b) - by(a));
-    $('dynastyPlayers').innerHTML = `<table><thead><tr><th>Player</th><th>Market</th><th>Mine</th><th title="Mine minus Market">Gap</th><th title="Your own adjustment to Mine">Adjust</th><th></th></tr></thead><tbody>${rows.map(({ id, t, p }) => {
+    const taxiSets = new Map(board.teams.map((t) => [t.rosterId, new Set(Array.isArray(t.taxi) ? t.taxi : [])]));
+    const isTaxi = (t, id) => taxiSets.get(t.rosterId)?.has(id) || false;
+    const renderTable = (list) => `<table><thead><tr><th>Player</th><th>Market</th><th>Mine</th><th title="Mine minus Market">Gap</th><th title="Your own adjustment to Mine">Adjust</th><th></th></tr></thead><tbody>${list.map(({ id, t, p }) => {
       const g = gap(id, me);
-      return `<tr><td style="white-space:normal;min-width:96px">${esc(p.name)} <span class="muted">${esc(p.pos)}${p.age != null ? ' · ' + p.age : ''}${scope === 'all' ? ' · ' + esc(t.name) : ''}</span></td><td>${num(p.market)}</td><td>${num(mine(id, me))}</td><td>${g == null ? '—' : signed(g)}</td><td>${adjuster(id)}</td><td>${button(id, t.rosterId)}</td></tr>`;
+      const taxiTag = isTaxi(t, id) ? ' <span class="tag" style="font-size:10px;padding:1px 5px">TAXI</span>' : '';
+      return `<tr><td style="white-space:normal;min-width:96px">${esc(p.name)}${taxiTag} <span class="muted">${esc(p.pos)}${p.age != null ? ' · ' + p.age : ''}${scope === 'all' ? ' · ' + esc(t.name) : ''}</span></td><td>${num(p.market)}</td><td>${num(mine(id, me))}</td><td>${g == null ? '—' : signed(g)}</td><td>${adjuster(id)}</td><td>${button(id, t.rosterId)}</td></tr>`;
     }).join('')}</tbody></table>`;
+
+    $('dynastyPlayers').innerHTML = renderTable(rows);
+
+    const taxiWrap = $('dynastyTaxiWrap');
+    const taxiBox = $('dynastyTaxi');
+    const taxiHeading = $('dynastyTaxiHeading');
+    if (taxiWrap && taxiBox) {
+      const taxiRows = rows.filter(({ id, t }) => isTaxi(t, id));
+      const slots = Number(board.league.taxiSlots) || 0;
+      const showTaxi = slots > 0 || taxiRows.length > 0;
+      taxiWrap.style.display = showTaxi ? '' : 'none';
+      if (showTaxi) {
+        if (taxiHeading) {
+          const capNote = scope !== 'all' && slots > 0 ? ` (${taxiRows.length}/${slots})` : ` (${taxiRows.length})`;
+          const ruleParts = [
+            board.league.taxiYears ? `up to ${board.league.taxiYears} yr${board.league.taxiYears === 1 ? '' : 's'}` : '',
+            board.league.taxiDeadline ? `locks Wk ${board.league.taxiDeadline}` : '',
+            board.league.taxiAllowVets ? 'vets allowed' : '',
+          ].filter(Boolean).join(' · ');
+          taxiHeading.innerHTML = `Taxi Squad${esc(capNote)}${ruleParts ? ` <span class="small muted" style="font-weight:400">· ${esc(ruleParts)}</span>` : ''}`;
+        }
+        taxiBox.innerHTML = taxiRows.length
+          ? renderTable(taxiRows)
+          : '<p class="muted">No players currently on Taxi for this selection.</p>';
+      }
+    }
+
     $('dynastyPicks').innerHTML = teams.map((t) => `<div style="margin-bottom:6px"><b>${esc(t.name)}</b> ${t.picks.map((k) => `<span style="display:inline-block;margin:2px 10px 2px 0">${esc(k.name)}${k.from === t.rosterId ? '' : ' <span class="muted">from ' + esc(team(k.from)?.name || k.from) + '</span>'} <span class="muted" title="market · Mine">${num(k.market)} · ${num(k.mine?.[direction(me)])}</span> ${button(k.id, t.rosterId)}</span>`).join('')}</div>`).join('');
   }
 

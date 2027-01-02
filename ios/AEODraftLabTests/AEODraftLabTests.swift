@@ -1493,4 +1493,121 @@ final class AEODraftLabTests: XCTestCase {
         XCTAssertEqual(recent.filter { $0.sport == "nhl" }.map(\.player), ["Player B"])
         XCTAssertEqual(recent.filter { $0.sport == "nba" }.map(\.player), ["Player A"])
     }
+
+    func testTaxiSquadCoverageAndRosterSlotSeparation() throws {
+        let covJSON = """
+        {
+          "leagueId": "peak-d24-dynasty-25",
+          "leagueName": "Peak D24 Dynasty",
+          "platform": "sleeper",
+          "sport": "nfl",
+          "format": "Dynasty / Superflex",
+          "pilot": false,
+          "status": "VERIFIED_SAFE",
+          "settings": {
+            "taxiRules": {
+              "taxi_slots": "4",
+              "taxi_years": "2",
+              "taxi_deadline": "4",
+              "taxi_allow_vets": "1"
+            }
+          },
+          "taxiSlots": 4,
+          "taxiSquad": [
+            { "playerKey": "12498", "name": "Mason Taylor", "pos": "TE", "team": "NYJ", "status": null, "yearsExp": 1 },
+            { "playerKey": "13269", "name": "Fernando Mendoza", "pos": "QB", "team": "LV", "status": "Q", "yearsExp": 0 }
+          ]
+        }
+        """
+        let entry = try JSONDecoder().decode(CoverageLeagueEntry.self, from: Data(covJSON.utf8))
+        XCTAssertEqual(entry.resolvedTaxiSlots, 4)
+        XCTAssertEqual(entry.taxiSquad.count, 2)
+        XCTAssertEqual(entry.taxiSquad[0].name, "Mason Taylor")
+        XCTAssertEqual(entry.taxiSquad[0].yearsExp, 1)
+        XCTAssertEqual(entry.taxiSquad[1].status, "Q")
+        XCTAssertEqual(entry.settings?.taxiRulesMeta, ["up to 2 yrs", "locks Wk 4", "vets allowed"])
+
+        // Verify RosterPlayerRow keeps TAXI distinct from IR/IL reserve slots.
+        let taxiRow = RosterPlayerRow(playerKey: "12498", name: "Mason Taylor", pos: "TE", team: "NYJ", rosterSlot: "TAXI", yearsExp: 1)
+        let irRow = RosterPlayerRow(playerKey: "4983", name: "DJ Moore", pos: "WR", team: "CHI", rosterSlot: "IR", injuryStatus: "Out")
+        XCTAssertTrue(taxiRow.isTaxi)
+        XCTAssertFalse(taxiRow.isReserve)
+        XCTAssertFalse(taxiRow.isBench)
+        XCTAssertTrue(irRow.isReserve)
+        XCTAssertFalse(irRow.isTaxi)
+    }
+
+    func testFantraxWeeklyScheduleGroupedByPositionAndBenchDecoding() throws {
+        let covJSON = """
+        {
+          "leagueId": "trax50-classic-draft-76",
+          "leagueName": "TRAX50 Classic Draft (76)",
+          "platform": "fantrax",
+          "sport": "nhl",
+          "format": "Points / Weekly",
+          "pilot": false,
+          "status": "PARTIAL",
+          "weeklySchedule": {
+            "label": "Next week (Mon 2027-01-04 – Sun 2027-01-10)",
+            "start": "2027-01-04",
+            "end": "2027-01-10",
+            "players": [
+              { "name": "Connor McDavid", "slot": "F", "posGroup": "F", "isStarter": true, "team": "EDM", "status": null, "gamesInWindow": 4 },
+              { "name": "Logan Cooley", "slot": "BN", "posGroup": "F", "isStarter": false, "team": "UTA", "status": null, "gamesInWindow": 4 },
+              { "name": "Cale Makar", "slot": "D", "posGroup": "D", "isStarter": true, "team": "COL", "status": null, "gamesInWindow": 3 }
+            ]
+          }
+        }
+        """
+        let entry = try JSONDecoder().decode(CoverageLeagueEntry.self, from: Data(covJSON.utf8))
+        let sched = try XCTUnwrap(entry.weeklySchedule)
+        XCTAssertEqual(sched.label, "Next week (Mon 2027-01-04 – Sun 2027-01-10)")
+        XCTAssertEqual(sched.players.count, 3)
+        XCTAssertEqual(sched.players[1].posGroup, "F")
+        XCTAssertEqual(sched.players[1].isStarter, false)
+        XCTAssertEqual(sched.players[1].slot, "BN")
+    }
+
+    func testDynastyBoardTaxiAndDynastyProcessSharesDecoding() throws {
+        let json = """
+        {
+          "league": {
+            "name": "Peak D24",
+            "season": "2026",
+            "dynasty": true,
+            "settings": { "qbs": 2, "teams": 12, "ppr": 1, "tep": "te+" },
+            "passTd": 6,
+            "tePremium": 0.5,
+            "taxiSlots": 4,
+            "taxiYears": 2,
+            "taxiDeadline": 4,
+            "taxiAllowVets": 1
+          },
+          "market": { "source": "FantasyCalc", "url": "https://fantasycalc.com", "key": "q2-t12-p1-te+", "fetchedAt": 1798650000000, "error": "" },
+          "production": { "season": 2026, "maxGames": 17 },
+          "uncounted": [],
+          "shares": { "market": 0.6, "stats": 0.2, "expert": 0.2 },
+          "expert": { "source": "DynastyProcess", "url": "https://github.com/dynastyprocess/data", "date": "2027-01-01" },
+          "adjust": {},
+          "teams": [
+            { "rosterId": 1, "name": "kyos", "players": ["4046", "12498"], "taxi": ["12498"], "picks": [] }
+          ],
+          "players": {
+            "4046": { "name": "Josh Allen", "pos": "QB", "age": 30, "expert": 9500, "market": 9000, "mine": { "contending": 9400, "neutral": 9200, "rebuilding": 8800 } },
+            "12498": { "name": "Mason Taylor", "pos": "TE", "age": 22, "expert": null, "market": 2350, "mine": { "contending": 1950, "neutral": 2400, "rebuilding": 2950 } }
+          },
+          "unmatched": 0
+        }
+        """
+        let board = try JSONDecoder().decode(DynastyBoardResponse.self, from: Data(json.utf8))
+        XCTAssertEqual(board.resolvedShares, .init(market: 0.6, stats: 0.2, expert: 0.2))
+        XCTAssertEqual(board.expert?.source, "DynastyProcess")
+        XCTAssertEqual(board.expert?.date, "2027-01-01")
+        XCTAssertEqual(board.league.taxiSlots, 4)
+        XCTAssertEqual(board.league.taxiRuleSummary, "up to 2 yrs · locks Wk 4 · vets allowed")
+        XCTAssertTrue(board.teams[0].isTaxi("12498"))
+        XCTAssertFalse(board.teams[0].isTaxi("4046"))
+        XCTAssertEqual(board.players["4046"]?.expert, 9500)
+        XCTAssertNil(board.players["12498"]?.expert)
+    }
 }

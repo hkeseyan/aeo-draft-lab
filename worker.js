@@ -4,7 +4,7 @@ import { buildYahooHockeyWaiverExport } from './yahoo-hockey-export.js';
 import { normalizeYahooPendingTrades } from './yahoo-pending-trades.js';
 import { isKeeperLeague, keeperAdvice, keeperHolds, keeperSeasons, keeperValuer, labelWaiverReport, myPricesKey, rosRanks, rosRanksKey, thisSeason } from './yahoo-keeper-costs.js';
 import { chooseSleeperDraft, needsSleeperPlayerLookup, normalizeSleeperDraft } from './sleeper-draft.js';
-import { extractSleeperSettingsSummary, nextSleeperIrState, normalizeSleeperRosterSnapshot, normalizeSleeperTransactions } from './sleeper-inseason.js';
+import { extractSleeperSettingsSummary, findSleeperInjuryMismatches, nextSleeperIrState, normalizeSleeperRosterSnapshot, normalizeSleeperTransactions } from './sleeper-inseason.js';
 import { normalizeFantraxDraft } from './fantrax-draft.js';
 import { auditFantraxWeeklyLineup, extractFantraxSettingsSummary, fantraxScoringWeekDates, normalizeFantraxRosterSnapshot } from './fantrax-inseason.js';
 import { EXPERT_KEY, MARKET_GRID, MARKET_KEY, buildDynastyBoard, dueMarketKeys, marketHistoryKey, marketKey, refreshExpert, refreshMarket, settingsFromSleeper } from './dynasty-values.js';
@@ -2277,20 +2277,43 @@ async function runLineupAudit(env, kv, originUrl, profile, snapshot, txnScanStat
   return { audit: stored, written: true };
 }
 __name(runLineupAudit, "runLineupAudit");
-async function loadSleeperPlayersCached(kv, sport = "nfl") {
+const SLEEPER_PLAYERS_TTL_MS = 24 * 60 * 60 * 1e3;
+const SLEEPER_INJURY_REFRESH_COOLDOWN_MS = 2 * 60 * 60 * 1e3;
+const ESPN_NFL_INJURIES_TTL_SEC = 20 * 60;
+
+async function loadEspnNflInjuriesCached(kv) {
+  const cacheKey = "espn:injuries:nfl";
+  try {
+    const cached = await kv.get(cacheKey, { type: "json" });
+    if (Array.isArray(cached?.players)) return cached.players;
+    const players = await espnInjuries("nfl");
+    await kv.put(cacheKey, JSON.stringify({ fetchedAt: new Date().toISOString(), players }), { expirationTtl: ESPN_NFL_INJURIES_TTL_SEC });
+    return players;
+  } catch {
+    return [];
+  }
+}
+__name(loadEspnNflInjuriesCached, "loadEspnNflInjuriesCached");
+
+async function loadSleeperPlayersCached(kv, sport = "nfl", { forceRefresh = false, now = Date.now() } = {}) {
   const cacheKey = sport === "nfl" ? "sleeper:players:cache" : `sleeper:players:${sport}:cache`;
   const tsKey = sport === "nfl" ? "sleeper:players:ts" : `sleeper:players:${sport}:ts`;
-  let players = await kv.get(cacheKey, { type: "json" });
-  const cachedAt = await kv.get(tsKey);
-  const stale = !cachedAt || Date.now() - Number(cachedAt) > 24 * 60 * 60 * 1e3;
+  let players = forceRefresh ? null : await kv.get(cacheKey, { type: "json" });
+  const rawTs = await kv.get(tsKey);
+  const parsedTs = rawTs == null ? NaN : Number(String(rawTs).replace(/^"|"$/g, ""));
+  let cachedAt = Number.isFinite(parsedTs) ? parsedTs : 0;
+  const stale = !cachedAt || now - cachedAt > SLEEPER_PLAYERS_TTL_MS;
+  let refreshed = false;
   if (!players || stale) {
     const r = await fetch(`https://api.sleeper.app/v1/players/${encodeURIComponent(sport)}`);
     if (!r.ok) throw new Error(`Sleeper players HTTP ${r.status}`);
     players = await r.json();
+    cachedAt = now;
+    refreshed = true;
     await kv.put(cacheKey, JSON.stringify(players));
-    await kv.put(tsKey, String(Date.now()));
+    await kv.put(tsKey, String(cachedAt));
   }
-  return players;
+  return { players, cachedAt, refreshed };
 }
 __name(loadSleeperPlayersCached, "loadSleeperPlayersCached");
 async function syncSleeperInseason(kv, profile, { now = Date.now(), forceSettings = false } = {}) {
@@ -2312,9 +2335,9 @@ async function syncSleeperInseason(kv, profile, { now = Date.now(), forceSetting
   const state = stateRes.ok ? await stateRes.json() : null;
   const trendingAdds = addTrendRes && addTrendRes.ok ? await addTrendRes.json().catch(() => null) : null;
   const trendingDrops = dropTrendRes && dropTrendRes.ok ? await dropTrendRes.json().catch(() => null) : null;
-  const playersById = await loadSleeperPlayersCached(kv, sport);
+  let { players: playersById, cachedAt } = await loadSleeperPlayersCached(kv, sport, { now });
 
-  const snapshot = normalizeSleeperRosterSnapshot({
+  let snapshot = normalizeSleeperRosterSnapshot({
     leagueId: profile.id,
     league,
     users,
@@ -2325,6 +2348,35 @@ async function syncSleeperInseason(kv, profile, { now = Date.now(), forceSetting
     trendingDrops,
     now
   });
+
+  // If the 24h Sleeper player dictionary is >= 2h old, cross-check our active starters
+  // and IR-slotted players against ESPN's lightweight NFL injury feed (20m KV cache).
+  // When ESPN shows a newer status (e.g. Questionable -> Out), perform one bounded
+  // refresh of Sleeper's dictionary so Sleeper IR locks & OUT starters stay current.
+  if (sport === "nfl" && snapshot.sourceStatus?.sleeper?.ok && now - cachedAt >= SLEEPER_INJURY_REFRESH_COOLDOWN_MS) {
+    const espnNfl = await loadEspnNflInjuriesCached(kv);
+    const mismatches = findSleeperInjuryMismatches(snapshot.roster, espnNfl);
+    if (mismatches.length > 0) {
+      try {
+        const refreshed = await loadSleeperPlayersCached(kv, sport, { forceRefresh: true, now });
+        playersById = refreshed.players;
+        snapshot = normalizeSleeperRosterSnapshot({
+          leagueId: profile.id,
+          league,
+          users,
+          rosters,
+          playersById,
+          meOwner: profile.meOwner || "",
+          trendingAdds,
+          trendingDrops,
+          now
+        });
+      } catch {
+        // Keep existing cached snapshot if Sleeper /players refresh transiently fails.
+      }
+    }
+  }
+
   await kv.put(leagueSnapshotKey(profile.id), JSON.stringify(snapshot));
 
   // Settings baseline & commissioner change diff (24h TTL unless forced).
@@ -3263,7 +3315,7 @@ __name(nhlTeamSeasonSchedule, "nhlTeamSeasonSchedule");
 // a day-to-day case can get a near-term placeholder too -- callers should
 // treat it as a rough planning signal, not a guarantee.
 async function espnInjuries(sport) {
-  const apiPath = sport === "nba" ? "basketball/nba" : "hockey/nhl";
+  const apiPath = sport === "nba" ? "basketball/nba" : (sport === "nfl" ? "football/nfl" : "hockey/nhl");
   const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${apiPath}/injuries`, { headers: { "User-Agent": NBA_UA } });
   if (!r.ok) throw new Error(`ESPN injuries for ${sport} returned ${r.status}`);
   const data = await r.json();
@@ -3274,7 +3326,7 @@ async function espnInjuries(sport) {
     fantasyStatus: p.details?.fantasyStatus?.abbreviation || "",
     returnDate: p.details?.returnDate || "",
     comment: p.shortComment || ""
-  })).filter((p) => p.name && p.returnDate));
+  })).filter((p) => p.name && (sport === "nfl" ? Boolean(p.status) : Boolean(p.returnDate))));
   return players;
 }
 __name(espnInjuries, "espnInjuries");
