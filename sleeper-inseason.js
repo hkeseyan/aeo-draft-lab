@@ -58,9 +58,14 @@ export function extractSleeperSettingsSummary(league = {}) {
   for (const fk of reserveFlagKeys) {
     if (s[fk] != null) ilEligibility[fk] = String(s[fk]);
   }
+  const taxiRules = {};
+  for (const fk of ['taxi_slots', 'taxi_years', 'taxi_deadline', 'taxi_allow_vets']) {
+    if (s[fk] != null) taxiRules[fk] = String(s[fk]);
+  }
   return {
     ilSlots: irCount > 0 ? [{ position: 'IR', positionType: '', count: irCount, isStarting: false }] : [],
     ilEligibility,
+    taxiRules,
     rosterPositions: Object.fromEntries(Object.entries(starterCounts).map(([k, v]) => [k, String(v)])),
     rules,
     scoring: league?.scoring_settings || {},
@@ -160,6 +165,7 @@ function playerMeta(playersById, pid) {
   const pos = String(m.position || (Array.isArray(m.fantasy_positions) ? m.fantasy_positions[0] : '') || '').toUpperCase();
   const team = String(m.team || '').toUpperCase();
   const inj = String(m.injury_status || '').trim();
+  const yearsExp = m.years_exp != null && Number.isFinite(Number(m.years_exp)) ? Number(m.years_exp) : null;
   return {
     player_key: String(pid),
     name: full,
@@ -167,7 +173,63 @@ function playerMeta(playersById, pid) {
     team,
     injury_status: inj,
     status: inj,
+    ...(yearsExp != null ? { years_exp: yearsExp } : {}),
   };
+}
+
+function normPlayerNameKey(raw) {
+  return String(raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\b(jr|sr|ii|iii|iv|v)\b\.?/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+export function normalizeInjuryBucket(raw) {
+  const s = String(raw || '').trim().toUpperCase();
+  if (!s || s === 'ACTIVE' || s === 'HEALTHY') return 'HEALTHY';
+  if (/^(IR|IR-R|LTIR|INJURED RESERVE|OFS)$/.test(s)) return 'IR';
+  if (/^(OUT|O)$/.test(s)) return 'OUT';
+  if (/^(DOUBTFUL|D)$/.test(s)) return 'DOUBTFUL';
+  if (/^(QUESTIONABLE|Q|DTD|GTD|DAY-TO-DAY)$/.test(s)) return 'QUESTIONABLE';
+  if (/^(PUP|NFI)$/.test(s)) return 'PUP';
+  if (/^(SUS|SUSP|SUSPENDED)$/.test(s)) return 'SUS';
+  return s;
+}
+
+// Compare active starters and IR-slotted players on a Sleeper roster against an
+// external lightweight injury list (e.g. ESPN NFL injuries). Returns any player
+// whose injury bucket differs from our cached Sleeper player dictionary so the
+// Worker can perform a bounded refresh of Sleeper's `/v1/players/nfl` cache.
+export function findSleeperInjuryMismatches(roster = [], externalInjuries = []) {
+  const byName = new Map();
+  for (const item of Array.isArray(externalInjuries) ? externalInjuries : []) {
+    const key = normPlayerNameKey(item?.name);
+    if (!key) continue;
+    const bucket = normalizeInjuryBucket(item?.status || item?.fantasyStatus);
+    if (bucket !== 'HEALTHY') byName.set(key, { raw: item?.status || item?.fantasyStatus || '', bucket });
+  }
+  const mismatches = [];
+  for (const p of Array.isArray(roster) ? roster : []) {
+    const slot = String(p?.roster_slot || '').trim().toUpperCase();
+    if (!slot || slot === 'BN' || slot === 'TAXI') continue;
+    const key = normPlayerNameKey(p?.name);
+    if (!key) continue;
+    const cachedBucket = normalizeInjuryBucket(p?.injury_status || p?.status);
+    const ext = byName.get(key);
+    if (ext && ext.bucket !== cachedBucket) {
+      mismatches.push({
+        playerKey: String(p.player_key || p.name),
+        name: p.name,
+        slot,
+        sleeperStatus: String(p?.injury_status || p?.status || ''),
+        espnStatus: ext.raw,
+      });
+    }
+  }
+  return mismatches;
 }
 
 function matchUser(users = [], meOwner = '') {

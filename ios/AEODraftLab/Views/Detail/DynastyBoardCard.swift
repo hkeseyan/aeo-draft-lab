@@ -28,7 +28,15 @@ struct DynastyBoardCard: View {
             }
 
             if let board {
-                Text("Market (\(board.market.source)) beside Mine (70% market / 30% scoring-matched production + outlook & your personal % adjustments).")
+                let sh = board.resolvedShares
+                let mPct = Int((sh.market * 100).rounded())
+                let sPct = Int((sh.stats * 100).rounded())
+                let ePct = Int((sh.expert * 100).rounded())
+                let expertName = board.expert?.source ?? "DynastyProcess"
+                let blendDesc = ePct > 0
+                    ? "\(mPct)% market / \(sPct)% stats / \(ePct)% \(expertName)"
+                    : "\(mPct)% market / \(sPct)% stats"
+                Text("Market (\(board.market.source)) beside Mine (\(blendDesc) + outlook & your personal % adjustments).")
                     .font(.caption)
                     .foregroundStyle(DLTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -54,6 +62,9 @@ struct DynastyBoardCard: View {
                                         .foregroundStyle(DLTheme.ink)
                                         .lineLimit(1)
                                     MetaTagPill(text: item.1.pos)
+                                    if firstTeam.isTaxi(item.0) {
+                                        MetaTagPill(text: "TAXI", tint: DLTheme.accent)
+                                    }
                                     Spacer()
                                     Text("Mkt \(formatVal(item.1.market))")
                                         .font(.caption2.monospacedDigit())
@@ -146,7 +157,13 @@ struct DynastyBoardSheet: View {
     @State private var tradeItems: [TradeAssetRef] = []
     @State private var statusNote: String?
 
-    private let positions = ["ALL", "QB", "RB", "WR", "TE", "PICKS"]
+    private var hasTaxiSupport: Bool {
+        board.league.taxiSlots > 0 || board.teams.contains(where: { !$0.taxi.isEmpty })
+    }
+
+    private var positions: [String] {
+        hasTaxiSupport ? ["ALL", "QB", "RB", "WR", "TE", "TAXI", "PICKS"] : ["ALL", "QB", "RB", "WR", "TE", "PICKS"]
+    }
     private let adjustChoices = [-50, -40, -30, -20, -10, 0, 10, 20, 30, 40, 50]
 
     enum SortMode: String, CaseIterable, Identifiable {
@@ -203,7 +220,9 @@ struct DynastyBoardSheet: View {
         let rows: [PlayerRow] = scopedTeams.flatMap { team in
             team.players.compactMap { id -> PlayerRow? in
                 guard let player = board.players[id] else { return nil }
-                if posFilter != "ALL" && posFilter != "PICKS" && player.pos.uppercased() != posFilter {
+                if posFilter == "TAXI" {
+                    if !team.isTaxi(id) { return nil }
+                } else if posFilter != "ALL" && posFilter != "PICKS" && player.pos.uppercased() != posFilter {
                     return nil
                 }
                 if !q.isEmpty {
@@ -260,6 +279,9 @@ struct DynastyBoardSheet: View {
                             picksSection
                         } else {
                             playersSection
+                            if posFilter != "TAXI" && hasTaxiSupport {
+                                taxiSquadSection
+                            }
                         }
 
                         methodologyFooter
@@ -536,90 +558,135 @@ struct DynastyBoardSheet: View {
         let meOutlook = outlook(for: myRosterId)
         return LazyVStack(spacing: 8) {
             ForEach(filteredPlayerRows.prefix(80)) { row in
-                let mineVal = DynastyTradeMath.mineValue(player: row.player, playerId: row.id, outlook: meOutlook, adjust: adjustMap)
-                let gapVal = DynastyTradeMath.gap(player: row.player, playerId: row.id, outlook: meOutlook, adjust: adjustMap)
-                let currentAdj = adjustMap[row.id] ?? 0
-                let inTrade = tradeItems.contains(where: { $0.assetKey == row.id && $0.ownerRosterId == row.team.rosterId })
-
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 5) {
-                                Text(row.player.name)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(DLTheme.ink)
-                                    .lineLimit(1)
-                                MetaTagPill(text: row.player.pos)
-                                if let age = row.player.age {
-                                    Text("\(age)y")
-                                        .font(.caption2)
-                                        .foregroundStyle(DLTheme.muted)
-                                }
-                            }
-                            HStack(spacing: 6) {
-                                if scopeRosterId == -1 {
-                                    Text(row.team.name)
-                                        .font(.caption2)
-                                        .foregroundStyle(DLTheme.muted)
-                                }
-                                if let ppg = row.player.ppg {
-                                    Text("\(String(format: "%.1f", ppg)) ppg")
-                                        .font(.caption2)
-                                        .foregroundStyle(DLTheme.muted)
-                                }
-                            }
-                        }
-
-                        Spacer(minLength: 4)
-
-                        // Personal adjustment menu (-50% .. +50%)
-                        Menu {
-                            ForEach(adjustChoices, id: \.self) { pct in
-                                Button {
-                                    Task { await updateAdjustment(playerId: row.id, pct: pct) }
-                                } label: {
-                                    Label(pct > 0 ? "+\(pct)%" : "\(pct)%", systemImage: pct == currentAdj ? "checkmark" : "slider.horizontal.3")
-                                }
-                            }
-                        } label: {
-                            Text(currentAdj == 0 ? "Adj" : (currentAdj > 0 ? "+\(currentAdj)%" : "\(currentAdj)%"))
-                                .font(.caption2.weight(.bold))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 4)
-                                .background(Capsule().fill(currentAdj == 0 ? DLTheme.surface : DLTheme.accent.opacity(0.2)))
-                                .overlay(Capsule().strokeBorder(currentAdj == 0 ? DLTheme.border : DLTheme.accent, lineWidth: 1))
-                                .foregroundStyle(currentAdj == 0 ? DLTheme.muted : DLTheme.accent)
-                        }
-
-                        Button {
-                            DLHaptics.selection()
-                            toggleTradeAsset(key: row.id, ownerRosterId: row.team.rosterId, isPick: false)
-                        } label: {
-                            Image(systemName: inTrade ? "checkmark.circle.fill" : "plus.circle")
-                                .font(.title3)
-                                .foregroundStyle(inTrade ? DLTheme.positive : DLTheme.accent)
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    HStack(spacing: 12) {
-                        valueChip(label: "Market", value: formatVal(row.player.market), tint: DLTheme.muted)
-                        valueChip(label: "Mine", value: formatVal(mineVal), tint: DLTheme.ink)
-                        if let gapVal {
-                            valueChip(
-                                label: "Gap",
-                                value: formatSigned(gapVal),
-                                tint: gapVal > 0 ? DLTheme.positive : (gapVal < 0 ? DLTheme.danger : DLTheme.muted)
-                            )
-                        }
-                        Spacer()
-                    }
-                }
-                .padding(10)
-                .background(RoundedRectangle(cornerRadius: 10).fill(DLTheme.surface))
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(inTrade ? DLTheme.positive.opacity(0.6) : DLTheme.border, lineWidth: 1))
+                dynastyPlayerCard(row: row, meOutlook: meOutlook)
             }
         }
+    }
+
+    private var taxiSquadSection: some View {
+        let meOutlook = outlook(for: myRosterId)
+        let taxiRows = filteredPlayerRows.filter { $0.team.isTaxi($0.id) }
+        let isSingleTeamScope = scopeRosterId != -1
+        let slots = board.league.taxiSlots
+        let countBadge = isSingleTeamScope && slots > 0 ? "\(taxiRows.count)/\(slots)" : "\(taxiRows.count)"
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Label("Taxi Squad", systemImage: "tray.full.fill")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(DLTheme.ink)
+                MetaTagPill(text: countBadge, tint: DLTheme.accent)
+                if let ruleSummary = board.league.taxiRuleSummary {
+                    Text(ruleSummary)
+                        .font(.caption2)
+                        .foregroundStyle(DLTheme.muted)
+                        .lineLimit(1)
+                }
+                Spacer()
+            }
+
+            if taxiRows.isEmpty {
+                Text("No players currently on Taxi for this selection.")
+                    .font(.caption)
+                    .foregroundStyle(DLTheme.muted)
+            } else {
+                VStack(spacing: 8) {
+                    ForEach(taxiRows) { row in
+                        dynastyPlayerCard(row: row, meOutlook: meOutlook)
+                    }
+                }
+            }
+        }
+        .dlCard()
+    }
+
+    private func dynastyPlayerCard(row: PlayerRow, meOutlook: DynastyOutlook) -> some View {
+        let mineVal = DynastyTradeMath.mineValue(player: row.player, playerId: row.id, outlook: meOutlook, adjust: adjustMap)
+        let gapVal = DynastyTradeMath.gap(player: row.player, playerId: row.id, outlook: meOutlook, adjust: adjustMap)
+        let currentAdj = adjustMap[row.id] ?? 0
+        let inTrade = tradeItems.contains(where: { $0.assetKey == row.id && $0.ownerRosterId == row.team.rosterId })
+        let onTaxi = row.team.isTaxi(row.id)
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text(row.player.name)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(DLTheme.ink)
+                            .lineLimit(1)
+                        MetaTagPill(text: row.player.pos)
+                        if onTaxi {
+                            MetaTagPill(text: "TAXI", tint: DLTheme.accent)
+                        }
+                        if let age = row.player.age {
+                            Text("\(age)y")
+                                .font(.caption2)
+                                .foregroundStyle(DLTheme.muted)
+                        }
+                    }
+                    HStack(spacing: 6) {
+                        if scopeRosterId == -1 {
+                            Text(row.team.name)
+                                .font(.caption2)
+                                .foregroundStyle(DLTheme.muted)
+                        }
+                        if let ppg = row.player.ppg {
+                            Text("\(String(format: "%.1f", ppg)) ppg")
+                                .font(.caption2)
+                                .foregroundStyle(DLTheme.muted)
+                        }
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                // Personal adjustment menu (-50% .. +50%)
+                Menu {
+                    ForEach(adjustChoices, id: \.self) { pct in
+                        Button {
+                            Task { await updateAdjustment(playerId: row.id, pct: pct) }
+                        } label: {
+                            Label(pct > 0 ? "+\(pct)%" : "\(pct)%", systemImage: pct == currentAdj ? "checkmark" : "slider.horizontal.3")
+                        }
+                    }
+                } label: {
+                    Text(currentAdj == 0 ? "Adj" : (currentAdj > 0 ? "+\(currentAdj)%" : "\(currentAdj)%"))
+                        .font(.caption2.weight(.bold))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(currentAdj == 0 ? DLTheme.surface : DLTheme.accent.opacity(0.2)))
+                        .overlay(Capsule().strokeBorder(currentAdj == 0 ? DLTheme.border : DLTheme.accent, lineWidth: 1))
+                        .foregroundStyle(currentAdj == 0 ? DLTheme.muted : DLTheme.accent)
+                }
+
+                Button {
+                    DLHaptics.selection()
+                    toggleTradeAsset(key: row.id, ownerRosterId: row.team.rosterId, isPick: false)
+                } label: {
+                    Image(systemName: inTrade ? "checkmark.circle.fill" : "plus.circle")
+                        .font(.title3)
+                        .foregroundStyle(inTrade ? DLTheme.positive : DLTheme.accent)
+                }
+                .buttonStyle(.plain)
+            }
+
+            HStack(spacing: 12) {
+                valueChip(label: "Market", value: formatVal(row.player.market), tint: DLTheme.muted)
+                valueChip(label: "Mine", value: formatVal(mineVal), tint: DLTheme.ink)
+                if let gapVal {
+                    valueChip(
+                        label: "Gap",
+                        value: formatSigned(gapVal),
+                        tint: gapVal > 0 ? DLTheme.positive : (gapVal < 0 ? DLTheme.danger : DLTheme.muted)
+                    )
+                }
+                Spacer()
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 10).fill(DLTheme.surface))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(inTrade ? DLTheme.positive.opacity(0.6) : DLTheme.border, lineWidth: 1))
     }
 
     private var picksSection: some View {
@@ -670,8 +737,22 @@ struct DynastyBoardSheet: View {
     }
 
     private var methodologyFooter: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Market: \(board.market.source) (\(board.league.settings.shortSummary)) · Mine = \(Int((board.marketShare * 100).rounded()))% market + \(Int(((1 - board.marketShare) * 100).rounded()))% scoring-matched production over 7 yrs, shifted up to ±30% by outlook, then your personal % adjustment.")
+        let sh = board.resolvedShares
+        let mPct = Int((sh.market * 100).rounded())
+        let sPct = Int((sh.stats * 100).rounded())
+        let ePct = Int((sh.expert * 100).rounded())
+        let expertLabel: String = {
+            guard ePct > 0 else { return "" }
+            let src = board.expert?.source ?? "DynastyProcess"
+            let datePart = (board.expert?.date.isEmpty == false) ? " (\(board.expert!.date))" : ""
+            return " + \(ePct)% \(src)\(datePart)"
+        }()
+        let teNote = (ePct > 0 && board.league.tePremium > 0)
+            ? " Tight ends omit \(board.expert?.source ?? "DynastyProcess") in TE-premium leagues."
+            : ""
+
+        return VStack(alignment: .leading, spacing: 4) {
+            Text("Market: \(board.market.source) (\(board.league.settings.shortSummary)) · Mine = \(mPct)% market + \(sPct)% scoring-matched production over 7 yrs\(expertLabel), shifted up to ±30% by outlook, then your personal % adjustment.\(teNote)")
                 .font(.caption2)
                 .foregroundStyle(DLTheme.muted)
             if !board.uncounted.isEmpty {

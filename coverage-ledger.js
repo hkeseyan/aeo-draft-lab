@@ -270,7 +270,12 @@ export function diffLeagueSettings(previous, next, detectedAt = Date.now()) {
     for (const k of keys) pushIfChanged(area, k, prevMap?.[k], nextMap?.[k]);
   };
 
-  diffMaps('ilEligibility', previous.ilEligibility, next.ilEligibility);
+  if (previous.ilEligibility != null) {
+    diffMaps('ilEligibility', previous.ilEligibility, next.ilEligibility);
+  }
+  if (previous.taxiRules != null) {
+    diffMaps('taxiRules', previous.taxiRules, next.taxiRules);
+  }
   diffMaps('rules', previous.rules, next.rules);
   diffMaps('seasonDates', previous.seasonDates, next.seasonDates);
 
@@ -581,6 +586,9 @@ export function buildCoverageEntry({
           hash: settingsRecord?.hash || null,
           ilSlots: settingsRecord?.summary?.ilSlots || [],
           ilEligibility: settingsRecord?.summary?.ilEligibility || {},
+          ...(settingsRecord?.summary?.taxiRules && Object.keys(settingsRecord.summary.taxiRules).length
+            ? { taxiRules: settingsRecord.summary.taxiRules }
+            : {}),
           manualIlEligibleStatuses: manualIlStatuses || null,
           manualIlNote: manualIlNote || null,
           manualIlUpdatedAt: settingsRecord?.manualIlUpdatedAt || null,
@@ -610,6 +618,26 @@ export function buildCoverageEntry({
     ...(lineupAudit?.weeklySchedule?.players?.length
       ? { weeklySchedule: lineupAudit.weeklySchedule }
       : {}),
+    ...(() => {
+      const taxiRows = (Array.isArray(snapshot?.roster) ? snapshot.roster : [])
+        .filter((p) => String(p?.roster_slot || '').trim().toUpperCase() === 'TAXI')
+        .map((p) => ({
+          playerKey: String(p.player_key || p.name),
+          name: p.name,
+          pos: p.pos || '',
+          team: p.team || '',
+          status: String(p.injury_status || p.status || '').trim() || null,
+          ...(p.years_exp != null ? { yearsExp: Number(p.years_exp) } : {}),
+        }));
+      const taxiSlots = Number(
+        settingsRecord?.summary?.taxiRules?.taxi_slots ?? settingsRecord?.summary?.rules?.taxi_slots ?? 0
+      ) || 0;
+      if (!taxiRows.length && taxiSlots <= 0) return {};
+      return {
+        taxiSquad: taxiRows,
+        taxiSlots,
+      };
+    })(),
     evidence: {
       rosterSource,
       availableSource,

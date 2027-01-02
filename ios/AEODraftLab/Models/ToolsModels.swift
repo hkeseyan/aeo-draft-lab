@@ -64,6 +64,7 @@ struct RosterPlayerRow: Codable, Sendable, Identifiable, Hashable {
     let injuryStatus: String
     let status: String
     let byeWeek: String?
+    let yearsExp: Int?
 
     enum CodingKeys: String, CodingKey {
         case playerKey = "player_key"
@@ -71,6 +72,7 @@ struct RosterPlayerRow: Codable, Sendable, Identifiable, Hashable {
         case rosterSlot = "roster_slot"
         case injuryStatus = "injury_status"
         case byeWeek = "bye_week"
+        case yearsExp = "years_exp"
     }
 
     init(
@@ -81,7 +83,8 @@ struct RosterPlayerRow: Codable, Sendable, Identifiable, Hashable {
         rosterSlot: String = "",
         injuryStatus: String = "",
         status: String = "",
-        byeWeek: String? = nil
+        byeWeek: String? = nil,
+        yearsExp: Int? = nil
     ) {
         self.playerKey = playerKey
         self.name = name
@@ -91,6 +94,7 @@ struct RosterPlayerRow: Codable, Sendable, Identifiable, Hashable {
         self.injuryStatus = injuryStatus
         self.status = status
         self.byeWeek = byeWeek
+        self.yearsExp = yearsExp
     }
 
     init(from decoder: Decoder) throws {
@@ -109,6 +113,7 @@ struct RosterPlayerRow: Codable, Sendable, Identifiable, Hashable {
         } else {
             byeWeek = nil
         }
+        yearsExp = try c.decodeIfPresent(Int.self, forKey: .yearsExp)
     }
 
     var displayInjuryStatus: String {
@@ -122,9 +127,13 @@ struct RosterPlayerRow: Codable, Sendable, Identifiable, Hashable {
         rosterSlot.uppercased() == "BN"
     }
 
+    var isTaxi: Bool {
+        rosterSlot.uppercased() == "TAXI"
+    }
+
     var isReserve: Bool {
         let upper = rosterSlot.uppercased()
-        return ["IR", "IR+", "IL", "IL+", "LTIR", "NA", "TAXI"].contains(upper)
+        return ["IR", "IR+", "IL", "IL+", "LTIR", "NA"].contains(upper)
     }
 }
 

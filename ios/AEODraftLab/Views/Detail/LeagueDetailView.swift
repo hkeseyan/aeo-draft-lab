@@ -45,6 +45,7 @@ struct LeagueDetailView: View {
     @State private var toolsNote: String?
 
     @State private var showWeeklyGames = true
+    @State private var showTaxiSquad = true
     @State private var showRoster = false
     @State private var showWaiverReport = false
     @State private var showControls = false
@@ -116,9 +117,14 @@ struct LeagueDetailView: View {
                             issuesSection(entry)
                         }
 
-                        // Weekly Starter Games Breakdown (Fantrax weekly-lock leagues)
-                        if !entry.weeklyGames.isEmpty {
+                        // Weekly Roster Games Breakdown (Fantrax weekly-lock leagues, Mon-Sun grouped by position)
+                        if !(entry.weeklySchedule?.players.isEmpty ?? true) || !entry.weeklyGames.isEmpty {
                             weeklyStarterGamesSection(entry)
+                        }
+
+                        // Dedicated Taxi Squad Section (Sleeper dynasty leagues)
+                        if !entry.taxiSquad.isEmpty || entry.resolvedTaxiSlots > 0 {
+                            taxiSquadSection(entry)
                         }
 
                         // Pending Yahoo Trade Offers (Yahoo leagues only, strictly read-only)
@@ -185,6 +191,8 @@ struct LeagueDetailView: View {
                                             production: current.production,
                                             uncounted: current.uncounted,
                                             marketShare: current.marketShare,
+                                            shares: current.shares,
+                                            expert: current.expert,
                                             adjust: updatedAdjust,
                                             teams: current.teams,
                                             players: current.players,
@@ -422,81 +430,131 @@ struct LeagueDetailView: View {
         .dlCard(borderColor: DLTheme.actionOrange.opacity(0.55))
     }
 
-    // MARK: - Weekly Starter Games (Fantrax Weekly Lock)
+    // MARK: - Weekly Roster Games (Fantrax Weekly Lock, Mon–Sun Grouped by Position)
 
     private func weeklyStarterGamesSection(_ entry: CoverageLeagueEntry) -> some View {
-        let sorted = entry.weeklyGames.sorted { lhs, rhs in
-            let lg = lhs.gamesInWindow ?? Int.max
-            let rg = rhs.gamesInWindow ?? Int.max
-            if lg != rg { return lg < rg }
-            if lhs.slot != rhs.slot { return lhs.slot < rhs.slot }
-            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+        let schedule = entry.weeklySchedule
+        let allPlayers: [WeeklyStarterGame] = {
+            if let sched = schedule, !sched.players.isEmpty {
+                return sched.players
+            }
+            return entry.weeklyGames
+        }()
+        let startersOnly = allPlayers.filter { $0.isStarter ?? true }
+        let benchCount = allPlayers.count - startersOnly.count
+        let zeroStarterCount = startersOnly.filter { $0.gamesInWindow == 0 }.count
+        let starterTotalGames = startersOnly.compactMap(\.gamesInWindow).reduce(0, +)
+
+        let posOrder: [String] = entry.sport.lowercased() == "nhl"
+            ? ["F", "D", "G", "OTHER"]
+            : ["G", "F", "C", "UTIL", "OTHER"]
+        let groupedDict = Dictionary(grouping: allPlayers) { row -> String in
+            let raw = (row.posGroup?.isEmpty == false ? row.posGroup! : row.slot).uppercased()
+            return raw.isEmpty ? "OTHER" : raw
         }
-        let zeroCount = sorted.filter { $0.gamesInWindow == 0 }.count
-        let totalGames = sorted.compactMap(\.gamesInWindow).reduce(0, +)
+        let orderedGroups = groupedDict.keys.sorted { a, b in
+            let ia = posOrder.firstIndex(of: a) ?? 99
+            let ib = posOrder.firstIndex(of: b) ?? 99
+            if ia != ib { return ia < ib }
+            return a < b
+        }
 
         return DisclosureGroup(isExpanded: $showWeeklyGames) {
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(sorted) { row in
-                    HStack(spacing: 8) {
-                        Text(row.slot.isEmpty ? "—" : row.slot)
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .frame(width: 40, alignment: .center)
-                            .padding(.vertical, 3)
-                            .background(RoundedRectangle(cornerRadius: 5).fill(DLTheme.surface))
+            VStack(alignment: .leading, spacing: 10) {
+                if let label = schedule?.label, !label.isEmpty {
+                    HStack(spacing: 6) {
+                        Text(label)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(DLTheme.accent)
+                        Spacer()
+                        Text(benchCount > 0 ? "\(startersOnly.count) start · \(benchCount) bench" : "\(startersOnly.count) starters")
+                            .font(.caption2)
+                            .foregroundStyle(DLTheme.muted)
+                    }
+                }
+
+                ForEach(orderedGroups, id: \.self) { groupKey in
+                    let groupRows = (groupedDict[groupKey] ?? []).sorted { lhs, rhs in
+                        let lg = lhs.gamesInWindow ?? -1
+                        let rg = rhs.gamesInWindow ?? -1
+                        if lg != rg { return lg > rg }
+                        let ls = lhs.isStarter ?? true
+                        let rs = rhs.isStarter ?? true
+                        if ls != rs { return ls && !rs }
+                        return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+                    }
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(groupKey)
+                            .font(.caption2.weight(.bold))
                             .foregroundStyle(DLTheme.muted)
 
-                        VStack(alignment: .leading, spacing: 1) {
-                            HStack(spacing: 5) {
-                                Text(row.name)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(DLTheme.ink)
-                                    .lineLimit(1)
-                                if let st = row.status?.uppercased(), !st.isEmpty {
-                                    Text(st)
-                                        .font(.system(size: 9, weight: .heavy))
-                                        .padding(.horizontal, 5)
-                                        .padding(.vertical, 1)
-                                        .background(Capsule().fill(injuryColor(st).opacity(0.22)))
-                                        .foregroundStyle(injuryColor(st))
+                        ForEach(groupRows) { row in
+                            let isStart = row.isStarter ?? true
+                            let roleLabel = isStart ? "START" : (row.slot.isEmpty ? "BN" : row.slot.uppercased())
+                            HStack(spacing: 8) {
+                                Text(roleLabel)
+                                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                    .frame(width: 42, alignment: .center)
+                                    .padding(.vertical, 3)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 5)
+                                            .fill(isStart ? DLTheme.accent.opacity(0.18) : DLTheme.surface)
+                                    )
+                                    .foregroundStyle(isStart ? DLTheme.accent : DLTheme.muted)
+
+                                VStack(alignment: .leading, spacing: 1) {
+                                    HStack(spacing: 5) {
+                                        Text(row.name)
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(isStart ? DLTheme.ink : DLTheme.ink.opacity(0.82))
+                                            .lineLimit(1)
+                                        if let st = row.status?.uppercased(), !st.isEmpty {
+                                            Text(st)
+                                                .font(.system(size: 9, weight: .heavy))
+                                                .padding(.horizontal, 5)
+                                                .padding(.vertical, 1)
+                                                .background(Capsule().fill(injuryColor(st).opacity(0.22)))
+                                                .foregroundStyle(injuryColor(st))
+                                        }
+                                    }
+                                    if !row.team.isEmpty {
+                                        Text(row.team)
+                                            .font(.caption2)
+                                            .foregroundStyle(DLTheme.muted)
+                                    }
                                 }
-                            }
-                            if !row.team.isEmpty {
-                                Text(row.team)
-                                    .font(.caption2)
-                                    .foregroundStyle(DLTheme.muted)
-                            }
-                        }
 
-                        Spacer(minLength: 4)
+                                Spacer(minLength: 4)
 
-                        let tint = weeklyGamesTint(row.gamesInWindow)
-                        Text(row.gamesInWindow.map { "\($0)g" } ?? "—")
-                            .font(.caption2.weight(.heavy))
+                                let tint = weeklyGamesTint(row.gamesInWindow)
+                                Text(row.gamesInWindow.map { "\($0)g" } ?? "—")
+                                    .font(.caption2.weight(.heavy))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Capsule().fill(tint.opacity(0.2)))
+                                    .foregroundStyle(tint)
+                            }
                             .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Capsule().fill(tint.opacity(0.2)))
-                            .foregroundStyle(tint)
+                            .padding(.vertical, 6)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(DLTheme.surfaceElevated))
+                        }
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(DLTheme.surfaceElevated))
                 }
             }
             .padding(.top, 8)
         } label: {
             HStack(spacing: 6) {
-                Label("Weekly Starter Games", systemImage: "calendar.badge.clock")
+                Label("Weekly Games", systemImage: "calendar.badge.clock")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(DLTheme.ink)
-                if zeroCount > 0 {
-                    MetaTagPill(text: "\(zeroCount) w/ 0g", tint: DLTheme.danger)
+                if zeroStarterCount > 0 {
+                    MetaTagPill(text: "\(zeroStarterCount) start w/ 0g", tint: DLTheme.danger)
                 }
-                MetaTagPill(text: "\(totalGames)g · \(sorted.count)", tint: DLTheme.accent)
+                MetaTagPill(text: "\(starterTotalGames)g · \(allPlayers.count) plyrs", tint: DLTheme.accent)
             }
         }
         .tint(DLTheme.muted)
-        .dlCard(borderColor: zeroCount > 0 ? DLTheme.danger.opacity(0.45) : DLTheme.border)
+        .dlCard(borderColor: zeroStarterCount > 0 ? DLTheme.danger.opacity(0.45) : DLTheme.border)
     }
 
     private func weeklyGamesTint(_ games: Int?) -> Color {
@@ -504,6 +562,112 @@ struct LeagueDetailView: View {
         if games == 0 { return DLTheme.danger }
         if games <= 2 { return DLTheme.warning }
         return DLTheme.positive
+    }
+
+    // MARK: - Dedicated Taxi Squad Section (Sleeper Dynasty)
+
+    private func taxiSquadSection(_ entry: CoverageLeagueEntry) -> some View {
+        let slots = entry.resolvedTaxiSlots
+        let countText = slots > 0 ? "\(entry.taxiSquad.count)/\(slots)" : "\(entry.taxiSquad.count)"
+        let ruleMeta = entry.settings?.taxiRulesMeta ?? []
+
+        return DisclosureGroup(isExpanded: $showTaxiSquad) {
+            VStack(alignment: .leading, spacing: 8) {
+                if !ruleMeta.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(ruleMeta, id: \.self) { tag in
+                                MetaTagPill(text: tag, tint: DLTheme.muted)
+                            }
+                        }
+                    }
+                }
+
+                if entry.taxiSquad.isEmpty {
+                    Text("No players currently stashed on Taxi.")
+                        .font(.caption)
+                        .foregroundStyle(DLTheme.muted)
+                } else {
+                    ForEach(entry.taxiSquad) { player in
+                        let otherLeagues = portfolioExposure?.otherLeagueCount(forPlayerName: player.name) ?? 0
+                        HStack(spacing: 8) {
+                            Text("TAXI")
+                                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                .frame(width: 40, alignment: .center)
+                                .padding(.vertical, 3)
+                                .background(RoundedRectangle(cornerRadius: 5).fill(DLTheme.accent.opacity(0.16)))
+                                .foregroundStyle(DLTheme.accent)
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 5) {
+                                    Text(player.name)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(DLTheme.ink)
+                                        .lineLimit(1)
+                                    if let st = player.status?.uppercased(), !st.isEmpty {
+                                        Text(st)
+                                            .font(.system(size: 9, weight: .heavy))
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1)
+                                            .background(Capsule().fill(injuryColor(st).opacity(0.22)))
+                                            .foregroundStyle(injuryColor(st))
+                                    }
+                                }
+                                HStack(spacing: 6) {
+                                    Text([player.pos, player.team].filter { !$0.isEmpty }.joined(separator: " · "))
+                                        .font(.caption2)
+                                        .foregroundStyle(DLTheme.muted)
+                                    if let yr = player.yearsExp {
+                                        Text("Yr \(yr)")
+                                            .font(.system(size: 9, weight: .bold))
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1)
+                                            .background(Capsule().fill(DLTheme.surface))
+                                            .foregroundStyle(DLTheme.muted)
+                                    }
+                                    if otherLeagues > 0 {
+                                        Text("+\(otherLeagues) lg\(otherLeagues == 1 ? "" : "s")")
+                                            .font(.system(size: 9, weight: .bold))
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1)
+                                            .background(Capsule().fill(DLTheme.accent.opacity(0.18)))
+                                            .foregroundStyle(DLTheme.accent)
+                                    }
+                                }
+                            }
+
+                            Spacer(minLength: 4)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(DLTheme.surfaceElevated))
+                        .contextMenu {
+                            Button {
+                                DLHaptics.selection()
+                                appState.openOpinionReview(sport: entry.sport, player: player.name)
+                            } label: {
+                                Label("Add / Review Opinion (P3)", systemImage: "text.bubble.fill")
+                            }
+                        }
+                    }
+                }
+
+                Text("In-season Taxi promotions are typically irreversible (league-dependent) and require an active roster spot.")
+                    .font(.caption2)
+                    .foregroundStyle(DLTheme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.top, 8)
+        } label: {
+            HStack(spacing: 6) {
+                Label("Taxi Squad", systemImage: "tray.full.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(DLTheme.ink)
+                MetaTagPill(text: countText, tint: DLTheme.accent)
+            }
+        }
+        .tint(DLTheme.muted)
+        .dlCard()
     }
 
     // MARK: - Pending Yahoo Trades (Read-Only)
@@ -839,9 +1003,11 @@ struct LeagueDetailView: View {
     // MARK: - Current Roster Preview
 
     private func rosterPreviewSection(_ entry: CoverageLeagueEntry) -> some View {
-        let starters = rosterRows.filter { !$0.isBench && !$0.isReserve }
+        let starters = rosterRows.filter { !$0.isBench && !$0.isReserve && !$0.isTaxi }
         let bench = rosterRows.filter(\.isBench)
         let reserve = rosterRows.filter(\.isReserve)
+        let taxi = rosterRows.filter(\.isTaxi)
+        let taxiCap = entry.resolvedTaxiSlots
 
         return DisclosureGroup(isExpanded: $showRoster) {
             VStack(alignment: .leading, spacing: 12) {
@@ -863,6 +1029,10 @@ struct LeagueDetailView: View {
                 }
                 if !reserve.isEmpty {
                     rosterGroup(title: "IR / IL (\(reserve.count))", players: reserve, allowBenchHold: false, entry: entry)
+                }
+                if !taxi.isEmpty {
+                    let taxiTitle = taxiCap > 0 ? "TAXI SQUAD (\(taxi.count)/\(taxiCap))" : "TAXI SQUAD (\(taxi.count))"
+                    rosterGroup(title: taxiTitle, players: taxi, allowBenchHold: false, entry: entry)
                 }
             }
             .padding(.top, 8)

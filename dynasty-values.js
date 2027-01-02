@@ -351,10 +351,13 @@ export function buildDynastyBoard({ league, rosters, users, traded, store, produ
       };
       ids.push(id);
     }
+    const taxiSet = new Set((Array.isArray(r.taxi) ? r.taxi : []).map(String));
+    const taxiIds = ids.filter((id) => taxiSet.has(String(id)));
     return {
       rosterId: r.roster_id,
       name: userName.get(r.owner_id) || `Team ${r.roster_id}`,
       players: ids,
+      taxi: taxiIds,
       picks: picks.filter((p) => p.owner === r.roster_id).map((p) => {
         const market = values[`pick:${p.name}`]?.[0] ?? null;
         return {
@@ -368,8 +371,14 @@ export function buildDynastyBoard({ league, rosters, users, traded, store, produ
 
   blendMine(players);
   return {
-    league: { name: league.name, season: league.season, dynasty: league.settings?.type === 2, settings,
-      passTd: Number(scoring.pass_td) || 0, tePremium: Number(scoring.bonus_rec_te) || 0 },
+    league: {
+      name: league.name, season: league.season, dynasty: league.settings?.type === 2, settings,
+      passTd: Number(scoring.pass_td) || 0, tePremium: Number(scoring.bonus_rec_te) || 0,
+      taxiSlots: Number(league.settings?.taxi_slots) || 0,
+      taxiYears: Number(league.settings?.taxi_years) || 0,
+      taxiDeadline: Number(league.settings?.taxi_deadline) || 0,
+      taxiAllowVets: Number(league.settings?.taxi_allow_vets) || 0,
+    },
     market: { ...MARKET_CREDIT, key, fetchedAt: store?.combos?.[key]?.fetchedAt || null, error: store?.combos?.[key]?.error || '' },
     production: { season: production.season, maxGames: production.maxGames, builtAt: production.builtAt },
     uncounted: uncountedScoring(scoring),

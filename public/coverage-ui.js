@@ -165,6 +165,24 @@
       weeklyGamesHtml = `<details class="small" style="margin-top:8px"><summary class="muted"><b>Weekly games — ${esc(weekTitle)}</b> (${esc(countNote)})</summary>${groupHtml}</details>`;
     }
 
+    const taxiList = Array.isArray(entry.taxiSquad) ? entry.taxiSquad : [];
+    const taxiSlots = Number(entry.taxiSlots || entry.settings?.taxiRules?.taxi_slots || entry.settings?.rules?.taxi_slots || 0) || 0;
+    const taxiRulesObj = entry.settings?.taxiRules || {};
+    const taxiRuleMeta = [
+      taxiRulesObj.taxi_years ? `up to ${taxiRulesObj.taxi_years} yr${taxiRulesObj.taxi_years === '1' ? '' : 's'}` : '',
+      taxiRulesObj.taxi_deadline ? `locks Wk ${taxiRulesObj.taxi_deadline}` : '',
+      taxiRulesObj.taxi_allow_vets === '1' ? 'vets allowed' : '',
+    ].filter(Boolean).join(' · ');
+    const taxiHtml = taxiList.length || taxiSlots > 0
+      ? `<details class="small" style="margin-top:8px"><summary class="muted"><b>Taxi Squad</b> (${taxiSlots > 0 ? `${taxiList.length}/${taxiSlots}` : taxiList.length}${taxiRuleMeta ? ` · ${esc(taxiRuleMeta)}` : ''})</summary>${
+          taxiList.length
+            ? `<ul class="small muted" style="margin:4px 0 0 18px;padding:0">${taxiList
+                .map((t) => `<li><b>${esc(t.name)}</b> ${esc([t.pos, t.team].filter(Boolean).join(' · '))}${t.yearsExp != null ? ` · Yr ${esc(t.yearsExp)}` : ''}${t.status ? ` [${esc(t.status)}]` : ''}</li>`)
+                .join('')}</ul>`
+            : '<div class="small muted" style="margin-top:4px">No players currently on Taxi.</div>'
+        }</details>`
+      : '';
+
     const ackBtn =
       (entry.settings?.unacknowledgedChangeCount || 0) > 0
         ? `<button type="button" class="btn ghost small" data-cov-ack="${esc(entry.leagueId)}">Acknowledge setting change (${entry.settings.unacknowledgedChangeCount})</button>`
@@ -219,6 +237,7 @@
       ${advHtml}
       ${uncHtml}
       ${weeklyGamesHtml}
+      ${taxiHtml}
       <div data-cov-guillotine-panel="${esc(entry.leagueId)}" style="margin-top:8px"></div>
       <div data-cov-worthiness-panel="${esc(entry.leagueId)}" style="margin-top:8px"></div>
       <div data-cov-progression-panel="${esc(entry.leagueId)}" style="margin-top:8px"></div>

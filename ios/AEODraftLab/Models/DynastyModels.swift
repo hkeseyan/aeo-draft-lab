@@ -24,10 +24,50 @@ struct DynastyBoardResponse: Codable, Sendable {
     let production: DynastyProductionMeta
     let uncounted: [String]
     let marketShare: Double
+    let shares: DynastyMineShares?
+    let expert: DynastyExpertMeta?
     let adjust: [String: Int]
     let teams: [DynastyTeam]
     let players: [String: DynastyPlayer]
     let unmatched: Int
+
+    struct DynastyMineShares: Codable, Sendable, Equatable {
+        let market: Double
+        let stats: Double
+        let expert: Double
+
+        init(market: Double = 0.6, stats: Double = 0.2, expert: Double = 0.2) {
+            self.market = market
+            self.stats = stats
+            self.expert = expert
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            market = try c.decodeIfPresent(Double.self, forKey: .market) ?? 0.6
+            stats = try c.decodeIfPresent(Double.self, forKey: .stats) ?? 0.2
+            expert = try c.decodeIfPresent(Double.self, forKey: .expert) ?? 0.2
+        }
+    }
+
+    struct DynastyExpertMeta: Codable, Sendable, Equatable {
+        let source: String
+        let url: String
+        let date: String
+
+        init(source: String = "DynastyProcess", url: String = "https://github.com/dynastyprocess/data", date: String = "") {
+            self.source = source
+            self.url = url
+            self.date = date
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            source = try c.decodeIfPresent(String.self, forKey: .source) ?? "DynastyProcess"
+            url = try c.decodeIfPresent(String.self, forKey: .url) ?? "https://github.com/dynastyprocess/data"
+            date = try c.decodeIfPresent(String.self, forKey: .date) ?? ""
+        }
+    }
 
     struct DynastyLeagueMeta: Codable, Sendable {
         let name: String
@@ -36,6 +76,10 @@ struct DynastyBoardResponse: Codable, Sendable {
         let settings: DynastySettingsMeta
         let passTd: Double
         let tePremium: Double
+        let taxiSlots: Int
+        let taxiYears: Int
+        let taxiDeadline: Int
+        let taxiAllowVets: Int
 
         init(
             name: String = "",
@@ -43,7 +87,11 @@ struct DynastyBoardResponse: Codable, Sendable {
             dynasty: Bool = true,
             settings: DynastySettingsMeta = DynastySettingsMeta(),
             passTd: Double = 4,
-            tePremium: Double = 0
+            tePremium: Double = 0,
+            taxiSlots: Int = 0,
+            taxiYears: Int = 0,
+            taxiDeadline: Int = 0,
+            taxiAllowVets: Int = 0
         ) {
             self.name = name
             self.season = season
@@ -51,6 +99,10 @@ struct DynastyBoardResponse: Codable, Sendable {
             self.settings = settings
             self.passTd = passTd
             self.tePremium = tePremium
+            self.taxiSlots = taxiSlots
+            self.taxiYears = taxiYears
+            self.taxiDeadline = taxiDeadline
+            self.taxiAllowVets = taxiAllowVets
         }
 
         init(from decoder: Decoder) throws {
@@ -67,6 +119,19 @@ struct DynastyBoardResponse: Codable, Sendable {
             settings = try c.decodeIfPresent(DynastySettingsMeta.self, forKey: .settings) ?? DynastySettingsMeta()
             passTd = try c.decodeIfPresent(Double.self, forKey: .passTd) ?? 4
             tePremium = try c.decodeIfPresent(Double.self, forKey: .tePremium) ?? 0
+            taxiSlots = try c.decodeIfPresent(Int.self, forKey: .taxiSlots) ?? 0
+            taxiYears = try c.decodeIfPresent(Int.self, forKey: .taxiYears) ?? 0
+            taxiDeadline = try c.decodeIfPresent(Int.self, forKey: .taxiDeadline) ?? 0
+            taxiAllowVets = try c.decodeIfPresent(Int.self, forKey: .taxiAllowVets) ?? 0
+        }
+
+        var taxiRuleSummary: String? {
+            let parts = [
+                taxiYears > 0 ? "up to \(taxiYears) yr\(taxiYears == 1 ? "" : "s")" : nil,
+                taxiDeadline > 0 ? "locks Wk \(taxiDeadline)" : nil,
+                taxiAllowVets > 0 ? "vets allowed" : nil,
+            ].compactMap { $0 }
+            return parts.isEmpty ? nil : parts.joined(separator: " · ")
         }
     }
 
@@ -154,7 +219,9 @@ struct DynastyBoardResponse: Codable, Sendable {
         market: DynastyMarketMeta,
         production: DynastyProductionMeta,
         uncounted: [String] = [],
-        marketShare: Double = 0.7,
+        marketShare: Double = 0.6,
+        shares: DynastyMineShares? = nil,
+        expert: DynastyExpertMeta? = nil,
         adjust: [String: Int] = [:],
         teams: [DynastyTeam] = [],
         players: [String: DynastyPlayer] = [:],
@@ -164,7 +231,9 @@ struct DynastyBoardResponse: Codable, Sendable {
         self.market = market
         self.production = production
         self.uncounted = uncounted
-        self.marketShare = marketShare
+        self.marketShare = shares?.market ?? marketShare
+        self.shares = shares
+        self.expert = expert
         self.adjust = adjust
         self.teams = teams
         self.players = players
@@ -177,11 +246,18 @@ struct DynastyBoardResponse: Codable, Sendable {
         market = try c.decodeIfPresent(DynastyMarketMeta.self, forKey: .market) ?? DynastyMarketMeta()
         production = try c.decodeIfPresent(DynastyProductionMeta.self, forKey: .production) ?? DynastyProductionMeta()
         uncounted = try c.decodeIfPresent([String].self, forKey: .uncounted) ?? []
-        marketShare = try c.decodeIfPresent(Double.self, forKey: .marketShare) ?? 0.7
+        let decodedShares = try c.decodeIfPresent(DynastyMineShares.self, forKey: .shares)
+        shares = decodedShares
+        marketShare = try c.decodeIfPresent(Double.self, forKey: .marketShare) ?? decodedShares?.market ?? 0.6
+        expert = try c.decodeIfPresent(DynastyExpertMeta.self, forKey: .expert)
         adjust = try c.decodeIfPresent([String: Int].self, forKey: .adjust) ?? [:]
         teams = try c.decodeIfPresent([DynastyTeam].self, forKey: .teams) ?? []
         players = try c.decodeIfPresent([String: DynastyPlayer].self, forKey: .players) ?? [:]
         unmatched = try c.decodeIfPresent(Int.self, forKey: .unmatched) ?? 0
+    }
+
+    var resolvedShares: DynastyMineShares {
+        shares ?? DynastyMineShares(market: marketShare, stats: max(0, 1 - marketShare), expert: 0)
     }
 }
 
@@ -190,12 +266,14 @@ struct DynastyTeam: Codable, Sendable, Identifiable, Hashable {
     let rosterId: Int
     let name: String
     let players: [String]
+    let taxi: [String]
     let picks: [DynastyPick]
 
-    init(rosterId: Int, name: String, players: [String] = [], picks: [DynastyPick] = []) {
+    init(rosterId: Int, name: String, players: [String] = [], taxi: [String] = [], picks: [DynastyPick] = []) {
         self.rosterId = rosterId
         self.name = name
         self.players = players
+        self.taxi = taxi
         self.picks = picks
     }
 
@@ -204,7 +282,12 @@ struct DynastyTeam: Codable, Sendable, Identifiable, Hashable {
         rosterId = try c.decodeIfPresent(Int.self, forKey: .rosterId) ?? 0
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? "Team \(rosterId)"
         players = try c.decodeIfPresent([String].self, forKey: .players) ?? []
+        taxi = try c.decodeIfPresent([String].self, forKey: .taxi) ?? []
         picks = try c.decodeIfPresent([DynastyPick].self, forKey: .picks) ?? []
+    }
+
+    func isTaxi(_ playerId: String) -> Bool {
+        taxi.contains(playerId)
     }
 }
 
@@ -232,6 +315,7 @@ struct DynastyPlayer: Codable, Sendable, Hashable {
     let name: String
     let pos: String
     let age: Int?
+    let expert: Double?
     let market: Double?
     let trend: Double?
     let redraft: Double?
@@ -242,6 +326,7 @@ struct DynastyPlayer: Codable, Sendable, Hashable {
         name: String,
         pos: String = "",
         age: Int? = nil,
+        expert: Double? = nil,
         market: Double? = nil,
         trend: Double? = nil,
         redraft: Double? = nil,
@@ -251,6 +336,7 @@ struct DynastyPlayer: Codable, Sendable, Hashable {
         self.name = name
         self.pos = pos
         self.age = age
+        self.expert = expert
         self.market = market
         self.trend = trend
         self.redraft = redraft

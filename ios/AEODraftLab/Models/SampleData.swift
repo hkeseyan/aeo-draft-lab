@@ -218,7 +218,22 @@ enum SampleData {
             lastSuccessfulReadAt: twelveMinAgoMs,
             lastTransactionScanAt: twelveMinAgoMs,
             lineupHorizonChecked: LineupHorizon(days: 1, dates: ["2026-12-29"], complete: true),
+            settings: CoverageSettingsSummary(
+                checkedAt: twelveMinAgoMs,
+                ilSlots: [.init(position: "IR", count: 3)],
+                taxiRules: [
+                    "taxi_slots": "4",
+                    "taxi_years": "2",
+                    "taxi_deadline": "4",
+                    "taxi_allow_vets": "1",
+                ]
+            ),
             uncertainty: ["Free-agent pool uses Sleeper trending snapshot; full wire not scanned."],
+            taxiSquad: [
+                TaxiSquadPlayer(playerKey: "12498", name: "Mason Taylor", pos: "TE", team: "NYJ", status: nil, yearsExp: 1),
+                TaxiSquadPlayer(playerKey: "13269", name: "Fernando Mendoza", pos: "QB", team: "LV", status: nil, yearsExp: 0),
+            ],
+            taxiSlots: 4,
             checkedAt: nowMs
         ),
         CoverageLeagueEntry(
@@ -250,11 +265,23 @@ enum SampleData {
             ),
             uncertainty: ["Fantrax transactions and FA wire are not scanned; weekly pre-lock audit active."],
             weeklyGames: [
-                WeeklyStarterGame(name: "Connor McDavid", slot: "F", team: "EDM", status: nil, gamesInWindow: 4),
-                WeeklyStarterGame(name: "Cale Makar", slot: "D", team: "COL", status: nil, gamesInWindow: 3),
-                WeeklyStarterGame(name: "Matthew Tkachuk", slot: "F", team: "FLA", status: "Q", gamesInWindow: 2),
-                WeeklyStarterGame(name: "Jake Oettinger", slot: "G", team: "DAL", status: nil, gamesInWindow: 0),
+                WeeklyStarterGame(name: "Connor McDavid", slot: "F", posGroup: "F", isStarter: true, team: "EDM", status: nil, gamesInWindow: 4),
+                WeeklyStarterGame(name: "Cale Makar", slot: "D", posGroup: "D", isStarter: true, team: "COL", status: nil, gamesInWindow: 3),
+                WeeklyStarterGame(name: "Matthew Tkachuk", slot: "F", posGroup: "F", isStarter: true, team: "FLA", status: "Q", gamesInWindow: 2),
+                WeeklyStarterGame(name: "Jake Oettinger", slot: "G", posGroup: "G", isStarter: true, team: "DAL", status: nil, gamesInWindow: 0),
             ],
+            weeklySchedule: WeeklyScheduleSummary(
+                label: "Next week (Mon 2027-01-04 – Sun 2027-01-10)",
+                start: "2027-01-04",
+                end: "2027-01-10",
+                players: [
+                    WeeklyStarterGame(name: "Connor McDavid", slot: "F", posGroup: "F", isStarter: true, team: "EDM", status: nil, gamesInWindow: 4),
+                    WeeklyStarterGame(name: "Logan Cooley", slot: "BN", posGroup: "F", isStarter: false, team: "UTA", status: nil, gamesInWindow: 4),
+                    WeeklyStarterGame(name: "Matthew Tkachuk", slot: "F", posGroup: "F", isStarter: true, team: "FLA", status: "Q", gamesInWindow: 2),
+                    WeeklyStarterGame(name: "Cale Makar", slot: "D", posGroup: "D", isStarter: true, team: "COL", status: nil, gamesInWindow: 3),
+                    WeeklyStarterGame(name: "Jake Oettinger", slot: "G", posGroup: "G", isStarter: true, team: "DAL", status: nil, gamesInWindow: 0),
+                ]
+            ),
             checkedAt: nowMs
         ),
         CoverageLeagueEntry(
@@ -606,6 +633,15 @@ enum SampleData {
                 RosterPlayerRow(playerKey: "p4", name: "Tee Higgins", pos: "WR", team: "CIN", rosterSlot: "BN"),
                 RosterPlayerRow(playerKey: "p5", name: "Jauan Jennings", pos: "WR", team: "SF", rosterSlot: "BN"),
                 RosterPlayerRow(playerKey: "p6", name: "Rashee Rice", pos: "WR", team: "KC", rosterSlot: "IR", injuryStatus: "IR"),
+            ]
+        case "peak-d23-dynasty-25":
+            return [
+                RosterPlayerRow(playerKey: "4046", name: "Josh Allen", pos: "QB", team: "BUF", rosterSlot: "QB"),
+                RosterPlayerRow(playerKey: "7564", name: "Ja'Marr Chase", pos: "WR", team: "CIN", rosterSlot: "WR"),
+                RosterPlayerRow(playerKey: "8138", name: "James Cook", pos: "RB", team: "BUF", rosterSlot: "RB"),
+                RosterPlayerRow(playerKey: "4983", name: "DJ Moore", pos: "WR", team: "CHI", rosterSlot: "IR", injuryStatus: "Out"),
+                RosterPlayerRow(playerKey: "12498", name: "Mason Taylor", pos: "TE", team: "NYJ", rosterSlot: "TAXI", yearsExp: 1),
+                RosterPlayerRow(playerKey: "13269", name: "Fernando Mendoza", pos: "QB", team: "LV", rosterSlot: "TAXI", yearsExp: 0),
             ]
         case "fantrax-classic-nhl":
             return [
@@ -965,17 +1001,31 @@ enum SampleData {
     )
 
     static let sampleDynastyBoard = DynastyBoardResponse(
-        league: .init(name: "Peak D23 Dynasty", season: "2026", dynasty: true, settings: .init(qbs: 2, teams: 12, ppr: 1.0, tep: "te+"), passTd: 6, tePremium: 0.5),
+        league: .init(
+            name: "Peak D23 Dynasty",
+            season: "2026",
+            dynasty: true,
+            settings: .init(qbs: 2, teams: 12, ppr: 1.0, tep: "te+"),
+            passTd: 6,
+            tePremium: 0.5,
+            taxiSlots: 4,
+            taxiYears: 2,
+            taxiDeadline: 4,
+            taxiAllowVets: 1
+        ),
         market: .init(source: "FantasyCalc", url: "https://fantasycalc.com", key: "q2-t12-p1-te+", fetchedAt: twelveMinAgoMs, error: ""),
         production: .init(season: 2025, maxGames: 17),
         uncounted: [],
-        marketShare: 0.7,
+        marketShare: 0.6,
+        shares: .init(market: 0.6, stats: 0.2, expert: 0.2),
+        expert: .init(source: "DynastyProcess", url: "https://github.com/dynastyprocess/data", date: "2027-01-01"),
         adjust: ["4046": 10],
         teams: [
             DynastyTeam(
                 rosterId: 1,
                 name: "kyos",
-                players: ["4046", "7564", "8138"],
+                players: ["4046", "7564", "8138", "12498", "13269"],
+                taxi: ["12498", "13269"],
                 picks: [
                     DynastyPick(id: "2027-1-1", name: "2027 1st", from: 1, market: 4800, mine: ["contending": 3360, "neutral": 4800, "rebuilding": 6240]),
                     DynastyPick(id: "2027-2-1", name: "2027 2nd", from: 1, market: 2200, mine: ["contending": 1540, "neutral": 2200, "rebuilding": 2860]),
@@ -985,6 +1035,7 @@ enum SampleData {
                 rosterId: 2,
                 name: "Contender FC",
                 players: ["4984", "6794"],
+                taxi: [],
                 picks: [
                     DynastyPick(id: "2027-1-2", name: "2027 1st", from: 2, market: 4800, mine: ["contending": 3360, "neutral": 4800, "rebuilding": 6240]),
                 ]
@@ -994,6 +1045,8 @@ enum SampleData {
             "4046": DynastyPlayer(name: "Josh Allen", pos: "QB", age: 29, market: 9400, trend: 120, redraft: 8900, ppg: 24.8, mine: ["contending": 9800, "neutral": 9600, "rebuilding": 9100]),
             "7564": DynastyPlayer(name: "Ja'Marr Chase", pos: "WR", age: 26, market: 9850, trend: 240, redraft: 9200, ppg: 22.1, mine: ["contending": 9700, "neutral": 9950, "rebuilding": 10300]),
             "8138": DynastyPlayer(name: "James Cook", pos: "RB", age: 26, market: 4950, trend: -80, redraft: 5200, ppg: 16.4, mine: ["contending": 5250, "neutral": 4850, "rebuilding": 4350]),
+            "12498": DynastyPlayer(name: "Mason Taylor", pos: "TE", age: 22, market: 2350, trend: 90, redraft: 1100, ppg: 8.4, mine: ["contending": 1950, "neutral": 2400, "rebuilding": 2950]),
+            "13269": DynastyPlayer(name: "Fernando Mendoza", pos: "QB", age: 22, market: 2600, trend: 180, redraft: 650, ppg: nil, mine: ["contending": 1900, "neutral": 2600, "rebuilding": 3380]),
             "4984": DynastyPlayer(name: "Jayden Daniels", pos: "QB", age: 25, market: 9100, trend: 310, redraft: 7800, ppg: 21.4, mine: ["contending": 8450, "neutral": 9250, "rebuilding": 10150]),
             "6794": DynastyPlayer(name: "Justin Jefferson", pos: "WR", age: 27, market: 9600, trend: -50, redraft: 9100, ppg: 21.5, mine: ["contending": 9500, "neutral": 9750, "rebuilding": 9900]),
         ],
